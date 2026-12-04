@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use chrono::{Duration, Utc};
 use kernel::{AppResult, InterruptedRunInfo, RunPhase, RunTraceEvent};
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, Row, Transaction};
 
 use crate::repo::{now_iso, opt_trimmed, query_opt, query_vec, ts_or_now, RowExt};
 use crate::sqlite::SqliteStore;
@@ -99,7 +99,7 @@ impl SqliteStore {
         limit: usize,
     ) -> AppResult<Vec<RunTraceEvent>> {
         let cap = limit.clamp(1, 2000) as i64;
-        self.with_conn(|c| {
+        self.with_read(|c| {
             let mut events = if let Some(rid) = opt_trimmed(run_id) {
                 let sql = format!("SELECT {TRACE_COLS} FROM run_trace WHERE run_id = ?1 OR parent_run_id = ?1 ORDER BY id ASC LIMIT ?2");
                 query_vec(c, &sql, params![rid, cap], map_trace)?
@@ -159,145 +159,16 @@ impl SqliteStore {
         })
     }
 
-    pub fn recover_interrupted_runs(&self) -> AppResult<Vec<InterruptedRunInfo>> {
-        self.in_tx(|tx| {
-            let now = now_iso();
-            let mut seen = HashSet::new();
-            let mut candidates = query_vec(
-                tx,
-                "SELECT run_id, parent_run_id, conversation_id, assistant_message_id, model_id, last_tool_name, last_tool_status
-                 FROM runs WHERE phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted') ORDER BY started_at ASC",
-                [],
-                |r| {
-                    let rid: String = r.col(0)?;
-                    seen.insert(rid.clone());
-                    let tool_in_prog = r.col::<Option<String>>(6)?.as_deref() == Some("in_progress");
-                    Ok((rid, r.col::<Option<String>>(1)?, r.col::<String>(2)?, r.col::<String>(3)?, r.col::<String>(4)?, r.col::<Option<String>>(5)?, tool_in_prog))
-                },
-            )?;
-
-            let trace_only = query_vec(
-                tx,
-                "SELECT rt.run_id, rt.parent_run_id, rt.conversation_id FROM run_trace rt
-                 INNER JOIN (
-                     SELECT run_id, MAX(id) AS max_id FROM run_trace
-                     WHERE run_id IN (SELECT DISTINCT run_id FROM run_trace WHERE event = 'run_start') GROUP BY run_id
-                 ) latest ON rt.id = latest.max_id
-                 WHERE rt.phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted') ORDER BY rt.id ASC",
-                [],
-                |r| Ok((r.col::<String>(0)?, r.col::<Option<String>>(1)?, r.col::<String>(2)?)),
-            )?;
-            for (rid, pid, cid) in trace_only {
-                if seen.insert(rid.clone()) {
-                    let msg_id = query_opt(
-                        tx,
-                        "SELECT id FROM message_nodes WHERE conversation_id = ?1 AND role = 'assistant' ORDER BY rowid DESC LIMIT 1",
-                        params![cid],
-                        |r| r.col::<String>(0),
-                    )?
-                    .unwrap_or_else(String::new);
-                    candidates.push((rid, pid, cid, msg_id, String::new(), None, false));
-                }
-            }
-
-            let mut recovered = Vec::with_capacity(candidates.len());
-            for (run_id, parent_run_id, conv_id, msg_id, model_id, mut last_tool, mut tool_in_prog) in candidates {
-                if !tool_in_prog {
-                    if let Some((ev, summary)) = query_opt(
-                        tx,
-                        "SELECT event, summary FROM run_trace WHERE run_id = ?1 AND event IN ('tool_start', 'tool_done', 'tool_error', 'tool_interrupted') ORDER BY id DESC LIMIT 1",
-                        params![run_id],
-                        |r| Ok((r.col::<String>(0)?, r.col::<String>(1)?)),
-                    )? {
-                        if ev == "tool_start" {
-                            tool_in_prog = true;
-                            if last_tool.is_none() {
-                                last_tool = summary
-                                    .strip_prefix("tool=")
-                                    .and_then(|s| s.split_whitespace().next())
-                                    .filter(|s| !s.is_empty())
-                                    .map(str::to_owned);
-                            }
-                        }
-                    }
-                }
-
-                let interruption = RunTraceEvent {
-                    run_id: run_id.clone(),
-                    parent_run_id: parent_run_id.clone(),
-                    conversation_id: conv_id.clone(),
-                    seq: 0,
-                    ts: now.clone(),
-                    phase: "interrupted".into(),
-                    turn: 0,
-                    attempt: 0,
-                    step: 0,
-                    role: Some("assistant".into()),
-                    event: "run_interrupted".into(),
-                    error_code: Some("RUN-056".into()),
-                    summary: "Run interrupted by process restart before completion; partial output preserved".into(),
-                };
-                if tool_in_prog {
-                    let label = last_tool.as_deref().unwrap_or("unknown_tool");
-                    insert_run_trace(tx, &RunTraceEvent {
-                        event: "tool_interrupted".into(),
-                        error_code: Some("RUN-066".into()),
-                        summary: format!("tool={label} outcome=unknown (process terminated before tool completion)"),
-                        ..interruption.clone()
-                    })?;
-                }
-                insert_run_trace(tx, &interruption)?;
-
-                tx.execute(
-                    "INSERT INTO runs (run_id, parent_run_id, conversation_id, assistant_message_id, model_id, phase, last_tool_name, last_tool_status, started_at, updated_at, ended_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted', ?6, ?7, ?8, ?8, ?8)
-                     ON CONFLICT(run_id) DO UPDATE SET
-                        phase = 'interrupted',
-                        last_tool_name = COALESCE(excluded.last_tool_name, runs.last_tool_name),
-                        last_tool_status = COALESCE(excluded.last_tool_status, runs.last_tool_status),
-                        updated_at = excluded.updated_at, ended_at = excluded.ended_at",
-                    params![run_id, parent_run_id, conv_id, msg_id, model_id, last_tool, tool_in_prog.then_some("interrupted_unknown"), now],
-                )
-                .db()?;
-                recovered.push(InterruptedRunInfo {
-                    run_id,
-                    conversation_id: conv_id,
-                    message_id: msg_id,
-                    last_tool_name: last_tool,
-                    had_in_progress_tool: tool_in_prog,
-                    interrupted_at: now.clone(),
-                });
-            }
-            Ok(recovered)
-        })
-    }
-
+    // integration-test-hook: asserted by crates/app/tests/integration_cases/run_lifecycle.rs
     pub fn count_in_progress_runs(&self) -> AppResult<usize> {
-        self.with_conn(|c| {
-            let count: i64 = c
-                .query_row(
-                    "SELECT COUNT(*) FROM (
-                        SELECT run_id FROM runs WHERE phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted')
-                        UNION
-                        SELECT rt.run_id FROM run_trace rt INNER JOIN (
-                            SELECT run_id, MAX(id) AS max_id FROM run_trace
-                            WHERE run_id IN (SELECT DISTINCT run_id FROM run_trace WHERE event = 'run_start') GROUP BY run_id
-                        ) latest ON rt.id = latest.max_id
-                        WHERE rt.phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted')
-                    )",
-                    [],
-                    |r| r.get(0),
-                )
-                .db()?;
-            Ok(count.max(0) as usize)
-        })
+        self.with_read(count_in_progress_runs_conn)
     }
 
     pub fn list_interrupted_runs(
         &self,
         conversation_id: &str,
     ) -> AppResult<Vec<InterruptedRunInfo>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT r.run_id, r.conversation_id, r.assistant_message_id, r.last_tool_name, r.last_tool_status, COALESCE(r.ended_at, r.updated_at)
@@ -319,4 +190,145 @@ impl SqliteStore {
             )
         })
     }
+}
+
+pub(crate) fn count_in_progress_runs_conn(c: &Connection) -> AppResult<usize> {
+    let count: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM (
+                SELECT run_id FROM runs WHERE phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted')
+                UNION
+                SELECT rt.run_id FROM run_trace rt INNER JOIN (
+                    SELECT run_id, MAX(id) AS max_id FROM run_trace
+                    WHERE run_id IN (SELECT DISTINCT run_id FROM run_trace WHERE event = 'run_start') GROUP BY run_id
+                ) latest ON rt.id = latest.max_id
+                WHERE rt.phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted')
+            )",
+            [],
+            |r| r.get(0),
+        )
+        .db()?;
+    Ok(count.max(0) as usize)
+}
+
+pub(crate) fn recover_interrupted_runs_tx(
+    tx: &Transaction<'_>,
+) -> AppResult<Vec<InterruptedRunInfo>> {
+    let now = now_iso();
+    let mut seen = HashSet::new();
+    let mut candidates = query_vec(
+        tx,
+        "SELECT run_id, parent_run_id, conversation_id, assistant_message_id, model_id, last_tool_name, last_tool_status
+         FROM runs WHERE phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted') ORDER BY started_at ASC",
+        [],
+        |r| {
+            let rid: String = r.col(0)?;
+            seen.insert(rid.clone());
+            let tool_in_prog = r.col::<Option<String>>(6)?.as_deref() == Some("in_progress");
+            Ok((rid, r.col::<Option<String>>(1)?, r.col::<String>(2)?, r.col::<String>(3)?, r.col::<String>(4)?, r.col::<Option<String>>(5)?, tool_in_prog))
+        },
+    )?;
+
+    let trace_only = query_vec(
+        tx,
+        "SELECT rt.run_id, rt.parent_run_id, rt.conversation_id FROM run_trace rt
+         INNER JOIN (
+             SELECT run_id, MAX(id) AS max_id FROM run_trace
+             WHERE run_id IN (SELECT DISTINCT run_id FROM run_trace WHERE event = 'run_start') GROUP BY run_id
+         ) latest ON rt.id = latest.max_id
+         WHERE rt.phase NOT IN ('completed', 'cancelled', 'failed', 'interrupted') ORDER BY rt.id ASC",
+        [],
+        |r| Ok((r.col::<String>(0)?, r.col::<Option<String>>(1)?, r.col::<String>(2)?)),
+    )?;
+    for (rid, pid, cid) in trace_only {
+        if seen.insert(rid.clone()) {
+            let msg_id = query_opt(
+                tx,
+                "SELECT id FROM message_nodes WHERE conversation_id = ?1 AND role = 'assistant' ORDER BY rowid DESC LIMIT 1",
+                params![cid],
+                |r| r.col::<String>(0),
+            )?
+            .unwrap_or_else(String::new);
+            candidates.push((rid, pid, cid, msg_id, String::new(), None, false));
+        }
+    }
+
+    let mut recovered = Vec::with_capacity(candidates.len());
+    for (run_id, parent_run_id, conv_id, msg_id, model_id, mut last_tool, mut tool_in_prog) in
+        candidates
+    {
+        if !tool_in_prog {
+            if let Some((ev, summary)) = query_opt(
+                tx,
+                "SELECT event, summary FROM run_trace WHERE run_id = ?1 AND event IN ('tool_start', 'tool_done', 'tool_error', 'tool_interrupted') ORDER BY id DESC LIMIT 1",
+                params![run_id],
+                |r| Ok((r.col::<String>(0)?, r.col::<String>(1)?)),
+            )? {
+                if ev == "tool_start" {
+                    tool_in_prog = true;
+                    if last_tool.is_none() {
+                        last_tool = summary
+                            .strip_prefix("tool=")
+                            .and_then(|s| s.split_whitespace().next())
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                    }
+                }
+            }
+        }
+
+        let interruption = RunTraceEvent {
+            run_id: run_id.clone(),
+            parent_run_id: parent_run_id.clone(),
+            conversation_id: conv_id.clone(),
+            seq: 0,
+            ts: now.clone(),
+            phase: "interrupted".into(),
+            turn: 0,
+            attempt: 0,
+            step: 0,
+            role: Some("assistant".into()),
+            event: "run_interrupted".into(),
+            error_code: Some("RUN-056".into()),
+            summary:
+                "Run interrupted by process restart before completion; partial output preserved"
+                    .into(),
+        };
+        if tool_in_prog {
+            let label = last_tool.as_deref().unwrap_or("unknown_tool");
+            insert_run_trace(
+                tx,
+                &RunTraceEvent {
+                    event: "tool_interrupted".into(),
+                    error_code: Some("RUN-066".into()),
+                    summary: format!(
+                        "tool={label} outcome=unknown (process terminated before tool completion)"
+                    ),
+                    ..interruption.clone()
+                },
+            )?;
+        }
+        insert_run_trace(tx, &interruption)?;
+
+        tx.execute(
+            "INSERT INTO runs (run_id, parent_run_id, conversation_id, assistant_message_id, model_id, phase, last_tool_name, last_tool_status, started_at, updated_at, ended_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted', ?6, ?7, ?8, ?8, ?8)
+             ON CONFLICT(run_id) DO UPDATE SET
+                phase = 'interrupted',
+                last_tool_name = COALESCE(excluded.last_tool_name, runs.last_tool_name),
+                last_tool_status = COALESCE(excluded.last_tool_status, runs.last_tool_status),
+                updated_at = excluded.updated_at, ended_at = excluded.ended_at",
+            params![run_id, parent_run_id, conv_id, msg_id, model_id, last_tool, tool_in_prog.then_some("interrupted_unknown"), now],
+        )
+        .db()?;
+        recovered.push(InterruptedRunInfo {
+            run_id,
+            conversation_id: conv_id,
+            message_id: msg_id,
+            last_tool_name: last_tool,
+            had_in_progress_tool: tool_in_prog,
+            interrupted_at: now.clone(),
+        });
+    }
+    Ok(recovered)
 }

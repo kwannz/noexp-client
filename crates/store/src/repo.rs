@@ -12,6 +12,18 @@ use uuid::Uuid;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 
+macro_rules! str_enum {
+    ($to_fn:ident, $from_fn:ident, $ty:ty, default = $def:expr; $( $pat:pat => $s:expr => $val:expr ),+ $(,)?) => {
+        pub(crate) fn $to_fn(v: $ty) -> &'static str {
+            match v { $( $pat => $s, )+ }
+        }
+        pub(crate) fn $from_fn(raw: &str) -> $ty {
+            match raw { $( $s => $val, )+ _ => $def }
+        }
+    };
+}
+pub(crate) use str_enum;
+
 pub(crate) fn decode_or<T: DeserializeOwned>(
     raw: &str,
     column: &str,
@@ -37,6 +49,20 @@ pub(crate) fn normalize_tags(tags: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+pub(crate) fn filter_by_tag<T>(
+    items: Vec<T>,
+    tag: Option<&str>,
+    tags_of: fn(&T) -> &[String],
+) -> Vec<T> {
+    match opt_trimmed(tag).map(str::to_lowercase) {
+        None => items,
+        Some(tf) => items
+            .into_iter()
+            .filter(|it| tags_of(it).iter().any(|t| t == &tf))
+            .collect(),
+    }
 }
 
 pub(crate) trait RowExt {
@@ -70,7 +96,7 @@ pub(crate) fn query_vec<T, P: Params>(
     params: P,
     mut map: impl FnMut(&Row<'_>) -> AppResult<T>,
 ) -> AppResult<Vec<T>> {
-    let mut stmt = conn.prepare(sql).db()?;
+    let mut stmt = conn.prepare_cached(sql).db()?;
     let mut rows = stmt.query(params).db()?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().db()? {
@@ -85,7 +111,7 @@ pub(crate) fn query_opt<T, P: Params>(
     params: P,
     map: impl FnOnce(&Row<'_>) -> AppResult<T>,
 ) -> AppResult<Option<T>> {
-    let mut stmt = conn.prepare(sql).db()?;
+    let mut stmt = conn.prepare_cached(sql).db()?;
     let mut rows = stmt.query(params).db()?;
     rows.next().db()?.map(map).transpose()
 }
@@ -194,7 +220,7 @@ impl SqliteStore {
         f(&*self.lock_conn()?)
     }
     pub(crate) fn with_read<T>(&self, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
-        f(&*self.lock_read_conn()?)
+        self.run_read(f)
     }
     pub(crate) fn in_tx<T>(
         &self,

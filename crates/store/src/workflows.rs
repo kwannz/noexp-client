@@ -6,11 +6,11 @@ use kernel::{
     AppError, AppResult, Conversation, FanoutBranchSummary, FanoutSessionView, Skill,
     SkillCategory, TokenUsage, WorkflowStage, WorkflowState, WorktreeMergeOutcome,
 };
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, Row, Transaction};
 
 use crate::repo::{
     decode_or, decode_strict, exec_bool, id_or_new, normalize_tags, now_iso, opt_trimmed,
-    query_opt, query_vec, require_non_empty, ts_or_now, RowExt, SqliteRepo,
+    query_opt, query_vec, require_non_empty, str_enum, ts_or_now, RowExt, SqliteRepo,
 };
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -33,50 +33,27 @@ const WORKFLOW_REPO: SqliteRepo<WorkflowState> = SqliteRepo {
     map: map_workflow_state,
 };
 
-fn category_str(cat: SkillCategory) -> &'static str {
-    match cat {
-        SkillCategory::General => "general",
-        SkillCategory::Research => "research",
-        SkillCategory::Development => "development",
-        SkillCategory::Operations => "operations",
-        SkillCategory::Analysis => "analysis",
-        SkillCategory::Custom => "custom",
-    }
-}
+str_enum!(category_str, parse_category, SkillCategory, default = SkillCategory::General;
+    SkillCategory::General => "general" => SkillCategory::General,
+    SkillCategory::Research => "research" => SkillCategory::Research,
+    SkillCategory::Development => "development" => SkillCategory::Development,
+    SkillCategory::Operations => "operations" => SkillCategory::Operations,
+    SkillCategory::Analysis => "analysis" => SkillCategory::Analysis,
+    SkillCategory::Custom => "custom" => SkillCategory::Custom,
+);
 
-fn parse_category(raw: &str) -> SkillCategory {
-    match raw {
-        "research" => SkillCategory::Research,
-        "development" => SkillCategory::Development,
-        "operations" => SkillCategory::Operations,
-        "analysis" => SkillCategory::Analysis,
-        "custom" => SkillCategory::Custom,
-        _ => SkillCategory::General,
-    }
-}
-
-fn workflow_stage_str(stage: WorkflowStage) -> &'static str {
-    match stage {
-        WorkflowStage::Plan => "plan",
-        WorkflowStage::AwaitingApproval => "awaiting_approval",
-        WorkflowStage::Execute => "execute",
-        WorkflowStage::Dispatched => "dispatched",
-        WorkflowStage::Verify => "verify",
-        WorkflowStage::Completed => "completed",
-        WorkflowStage::Cancelled => "cancelled",
-    }
-}
+str_enum!(workflow_stage_str, parse_stage_raw, WorkflowStage, default = WorkflowStage::Plan;
+    WorkflowStage::Plan => "plan" => WorkflowStage::Plan,
+    WorkflowStage::AwaitingApproval => "awaiting_approval" => WorkflowStage::AwaitingApproval,
+    WorkflowStage::Execute => "execute" => WorkflowStage::Execute,
+    WorkflowStage::Dispatched => "dispatched" => WorkflowStage::Dispatched,
+    WorkflowStage::Verify => "verify" => WorkflowStage::Verify,
+    WorkflowStage::Completed => "completed" => WorkflowStage::Completed,
+    WorkflowStage::Cancelled => "cancelled" => WorkflowStage::Cancelled,
+);
 
 fn parse_workflow_stage(raw: &str) -> WorkflowStage {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "awaiting_approval" => WorkflowStage::AwaitingApproval,
-        "execute" => WorkflowStage::Execute,
-        "dispatched" => WorkflowStage::Dispatched,
-        "verify" => WorkflowStage::Verify,
-        "completed" => WorkflowStage::Completed,
-        "cancelled" => WorkflowStage::Cancelled,
-        _ => WorkflowStage::Plan,
-    }
+    parse_stage_raw(&raw.trim().to_ascii_lowercase())
 }
 
 fn dec_vec<T: serde::de::DeserializeOwned>(
@@ -200,10 +177,10 @@ fn load_fanout_session_by_id(
 
 impl SqliteStore {
     pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
-        self.with_conn(|c| SKILL_REPO.list(c))
+        self.with_read(|c| SKILL_REPO.list(c))
     }
     pub fn get_skill(&self, preset_id: &str) -> AppResult<Option<Skill>> {
-        self.with_conn(|c| SKILL_REPO.get_opt(c, preset_id))
+        self.with_read(|c| SKILL_REPO.get_opt(c, preset_id))
     }
     pub fn delete_skill(&self, preset_id: &str) -> AppResult<bool> {
         self.with_conn(|c| SKILL_REPO.delete(c, preset_id))
@@ -269,11 +246,15 @@ impl SqliteStore {
     ) -> AppResult<Conversation> {
         let tags_json = serde_json::to_string(&normalize_tags(tags))?;
         if !self.with_conn(|c| {
-            exec_bool(
+            let ok = exec_bool(
                 c,
                 "UPDATE conversations SET tags_json = ?1, updated_at = ?2 WHERE id = ?3",
                 params![tags_json, now_iso(), conversation_id],
-            )
+            )?;
+            if ok {
+                crate::conversations::sync_conv_search_fts(c, conversation_id)?;
+            }
+            Ok(ok)
         })? {
             return Err(AppError::NotFound(format!(
                 "Conversation not found: {conversation_id}"
@@ -283,7 +264,7 @@ impl SqliteStore {
     }
 
     pub fn get_workflow_state(&self, conversation_id: &str) -> AppResult<Option<WorkflowState>> {
-        self.with_conn(|c| WORKFLOW_REPO.get_opt(c, conversation_id))
+        self.with_read(|c| WORKFLOW_REPO.get_opt(c, conversation_id))
     }
 
     pub fn transition_reviewed_workflow(
@@ -433,7 +414,7 @@ impl SqliteStore {
         session_id: Option<&str>,
         conversation_id: Option<&str>,
     ) -> AppResult<Option<FanoutSessionView>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             if let Some(sid) = opt_trimmed(session_id) {
                 return load_fanout_session_by_id(c, sid);
             }
@@ -453,37 +434,42 @@ impl SqliteStore {
         })
     }
 
-    pub fn recover_interrupted_fanouts(&self) -> AppResult<Vec<FanoutSessionView>> {
-        self.in_tx(|tx| {
-            let now = now_iso();
-            let session_ids = query_vec(
-                tx,
-                "SELECT DISTINCT fs.session_id FROM fanout_sessions fs
-                 LEFT JOIN fanout_branches fb ON fb.session_id = fs.session_id
-                 WHERE fs.status IN ('pending', 'running') OR fb.status IN ('pending', 'running') ORDER BY fs.created_at ASC",
-                [],
-                |r| r.col::<String>(0),
-            )?;
-            let mut recovered = Vec::with_capacity(session_ids.len());
-            for sid in &session_ids {
-                tx.execute(
-                    "UPDATE fanout_branches SET status = 'interrupted',
-                         verification_status = CASE WHEN verification_status IN ('pending', 'running') THEN 'interrupted' ELSE verification_status END,
-                         error = COALESCE(error, 'Interrupted by application restart (R5)'), updated_at = ?2
-                     WHERE session_id = ?1 AND status IN ('pending', 'running')",
-                    params![sid, now],
-                )
-                .db()?;
-                tx.execute(
-                    "UPDATE fanout_sessions SET status = 'interrupted', updated_at = ?2 WHERE session_id = ?1 AND status IN ('pending', 'running')",
-                    params![sid, now],
-                )
-                .db()?;
-                if let Some(view) = load_fanout_session_by_id(tx, sid)? {
-                    recovered.push(view);
-                }
-            }
-            Ok(recovered)
-        })
+    #[cfg(test)]
+    pub(crate) fn recover_interrupted_fanouts(&self) -> AppResult<Vec<FanoutSessionView>> {
+        self.in_tx(recover_interrupted_fanouts_tx)
     }
+}
+
+pub(crate) fn recover_interrupted_fanouts_tx(
+    tx: &Transaction<'_>,
+) -> AppResult<Vec<FanoutSessionView>> {
+    let now = now_iso();
+    let session_ids = query_vec(
+        tx,
+        "SELECT DISTINCT fs.session_id FROM fanout_sessions fs
+         LEFT JOIN fanout_branches fb ON fb.session_id = fs.session_id
+         WHERE fs.status IN ('pending', 'running') OR fb.status IN ('pending', 'running') ORDER BY fs.created_at ASC",
+        [],
+        |r| r.col::<String>(0),
+    )?;
+    let mut recovered = Vec::with_capacity(session_ids.len());
+    for sid in &session_ids {
+        tx.execute(
+            "UPDATE fanout_branches SET status = 'interrupted',
+                 verification_status = CASE WHEN verification_status IN ('pending', 'running') THEN 'interrupted' ELSE verification_status END,
+                 error = COALESCE(error, 'Interrupted by application restart (R5)'), updated_at = ?2
+             WHERE session_id = ?1 AND status IN ('pending', 'running')",
+            params![sid, now],
+        )
+        .db()?;
+        tx.execute(
+            "UPDATE fanout_sessions SET status = 'interrupted', updated_at = ?2 WHERE session_id = ?1 AND status IN ('pending', 'running')",
+            params![sid, now],
+        )
+        .db()?;
+        if let Some(view) = load_fanout_session_by_id(tx, sid)? {
+            recovered.push(view);
+        }
+    }
+    Ok(recovered)
 }

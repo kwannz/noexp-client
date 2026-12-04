@@ -3,13 +3,17 @@
 //! 核心不变量/约束：创建带目录对话与工作区绑定同事务完成；删除对话前移交共享工作区所有权；SSH 仅存别名，绝不存密码或私钥。
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use kernel::{
     error::DRAFT_REVISION_CONFLICT, AppError, AppResult, BrowserControlState, Conversation,
     ErrorClass, GroupBot, MessageNode, MessageRole, ReasoningEffort, SshHostConfig,
     StoredChatDraft,
 };
-use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use rusqlite::{
+    params, params_from_iter, types::Value as SqlVal, Connection, OptionalExtension, Row,
+    Transaction,
+};
 use uuid::Uuid;
 
 use crate::palaces_permissions::parse_control_state;
@@ -100,6 +104,38 @@ fn map_conversation(row: &Row<'_>) -> AppResult<Conversation> {
     })
 }
 
+pub(crate) fn blank_conversation(
+    title: String,
+    active_model: String,
+    permission_mode: kernel::PermissionMode,
+    reasoning_effort: ReasoningEffort,
+    now: String,
+) -> Conversation {
+    Conversation {
+        id: Uuid::new_v4().to_string(),
+        title,
+        active_model,
+        skill_id: None,
+        root_message_id: None,
+        parent_conversation_id: None,
+        fork_message_id: None,
+        context_end_message_id: None,
+        workspace_owner_id: None,
+        browser_profile_id: None,
+        browser_control_state: BrowserControlState::Idle,
+        browser_space_id: None,
+        tags: Vec::new(),
+        permission_mode,
+        reasoning_effort,
+        workspace_root: None,
+        worktree_path: None,
+        worktree_branch: None,
+        ssh_profile_id: None,
+        created_at: now.clone(),
+        updated_at: now,
+    }
+}
+
 pub(crate) fn insert_conversation(tx: &Transaction<'_>, c: &Conversation) -> AppResult<()> {
     tx.execute(
         "INSERT INTO conversations (
@@ -117,8 +153,8 @@ pub(crate) fn insert_conversation(tx: &Transaction<'_>, c: &Conversation) -> App
             c.workspace_owner_id, c.ssh_profile_id,
         ],
     )
-    .db()
-    .map(|_| ())
+    .db()?;
+    sync_conv_search_fts(tx, &c.id)
 }
 
 pub(crate) fn read_conversation(
@@ -231,30 +267,14 @@ impl SqliteStore {
             .to_string();
         self.require_offered_model(&resolved_model)?;
 
-        let now = now_iso();
-        let conv = Conversation {
-            id: Uuid::new_v4().to_string(),
-            title: resolved_title,
-            active_model: resolved_model,
-            skill_id: preset.map(|p| p.id),
-            root_message_id: None,
-            parent_conversation_id: None,
-            fork_message_id: None,
-            context_end_message_id: None,
-            workspace_owner_id: None,
-            browser_profile_id: None,
-            browser_control_state: BrowserControlState::Idle,
-            browser_space_id: None,
-            tags: Vec::new(),
-            permission_mode: config.default_permission_mode,
-            reasoning_effort: config.default_reasoning_effort,
-            workspace_root: None,
-            worktree_path: None,
-            worktree_branch: None,
-            ssh_profile_id: None,
-            created_at: now.clone(),
-            updated_at: now,
-        };
+        let mut conv = blank_conversation(
+            resolved_title,
+            resolved_model,
+            config.default_permission_mode,
+            config.default_reasoning_effort,
+            now_iso(),
+        );
+        conv.skill_id = preset.map(|p| p.id);
         let Some(root) = workspace_root else {
             return self.in_tx(|tx| {
                 insert_conversation(tx, &conv)?;
@@ -271,18 +291,29 @@ impl SqliteStore {
     pub fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
         self.with_read(|c| match opt_trimmed(query) {
             Some(q) => {
-                let sql = format!(
-                    "SELECT {COLS} {FROM_JOIN}
-                     WHERE instr(lower(c.title), ?1) > 0
-                        OR instr(lower(COALESCE(c.tags_json, '[]')), ?1) > 0
-                        OR instr(lower(COALESCE(CASE WHEN w.workspace_creation_pending = 0 AND w.workspace_creation_token IS NULL THEN w.workspace_root END, '')), ?1) > 0
-                        OR instr(lower(COALESCE(c.worktree_path, '')), ?1) > 0
-                        OR instr(lower(COALESCE(c.worktree_branch, '')), ?1) > 0
-                        OR EXISTS (SELECT 1 FROM message_nodes m WHERE m.conversation_id = c.id AND instr(lower(m.content), ?1) > 0)
-                     ORDER BY c.updated_at DESC, c.created_at DESC"
-                );
-                query_vec(c, &sql, params![q.to_lowercase()], map_conversation)
+                let q_low = q.to_lowercase();
+                if let Some(fts_phrase) = fts5_trigram_phrase(&q_low) {
+                    list_conversations_fts_conn(c, &q_low, &fts_phrase)
+                } else {
+                    list_conversations_naive_conn(c, &q_low)
+                }
             }
+            None => query_vec(
+                c,
+                &format!("SELECT {COLS} {FROM_JOIN} ORDER BY c.updated_at DESC, c.created_at DESC"),
+                [],
+                map_conversation,
+            ),
+        })
+    }
+
+    // integration-test-hook: crates/store/tests/global_search.rs compares FTS5 trigram results against naive scan.
+    pub fn list_conversations_naive_scan(
+        &self,
+        query: Option<&str>,
+    ) -> AppResult<Vec<Conversation>> {
+        self.with_read(|c| match opt_trimmed(query) {
+            Some(q) => list_conversations_naive_conn(c, &q.to_lowercase()),
             None => query_vec(
                 c,
                 &format!("SELECT {COLS} {FROM_JOIN} ORDER BY c.updated_at DESC, c.created_at DESC"),
@@ -319,8 +350,8 @@ impl SqliteStore {
                 "UPDATE conversations SET title = ?1, active_model = ?2, preset_id = ?3, updated_at = ?4 WHERE id = ?5",
                 params![conv.title, conv.active_model, conv.skill_id, conv.updated_at, conv.id],
             )
-            .db()
-            .map(|_| ())
+            .db()?;
+            sync_conv_search_fts(c, &conv.id)
         })?;
         Ok(conv)
     }
@@ -397,6 +428,7 @@ impl SqliteStore {
     pub fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
         self.in_tx(|tx| {
             crate::workspace::preserve_related_workspace(tx, conversation_id)?;
+            delete_search_fts_conv(tx, conversation_id)?;
             for tbl in [
                 "offloaded_refs",
                 "compaction_segments",
@@ -458,7 +490,7 @@ impl SqliteStore {
     }
 
     pub fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT id, name, model_id, role, reasoning_effort, palace_id FROM conversation_bots WHERE conversation_id = ?1 ORDER BY position",
@@ -507,31 +539,26 @@ impl SqliteStore {
         bot: &GroupBot,
         content: String,
     ) -> AppResult<MessageNode> {
-        self.insert_message_node(&MessageNode {
-            id: Uuid::new_v4().to_string(),
-            conversation_id: conversation_id.to_string(),
-            parent_id: Some(parent_id.to_string()),
-            children_ids: Vec::new(),
-            active_child_id: None,
-            role: MessageRole::Assistant,
-            model: Some(bot.model_id.clone()),
-            bot_id: Some(bot.id.clone()),
+        let mut n = crate::messages::blank_node(
+            Uuid::new_v4().to_string(),
+            conversation_id.into(),
+            MessageRole::Assistant,
             content,
-            reasoning: None,
-            reasoning_duration_ms: None,
-            muted_from_context: false,
-            token_count: 0,
-            attachments: Vec::new(),
-            token_usage: None,
-            created_at: now_iso(),
-        })
+        );
+        (n.parent_id, n.model, n.bot_id, n.created_at) = (
+            Some(parent_id.into()),
+            Some(bot.model_id.clone()),
+            Some(bot.id.clone()),
+            now_iso(),
+        );
+        self.insert_message_node(&n)
     }
 
     pub fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>> {
-        self.with_conn(|c| SSH_REPO.list(c))
+        self.with_read(|c| SSH_REPO.list(c))
     }
     pub fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig> {
-        self.with_conn(|c| SSH_REPO.get(c, profile_id))
+        self.with_read(|c| SSH_REPO.get(c, profile_id))
     }
     pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
         self.with_conn(|c| SSH_REPO.delete(c, profile_id))
@@ -563,4 +590,180 @@ impl SqliteStore {
             Ok(saved)
         })
     }
+
+    pub fn session_index_projection(&self) -> SessionIndexProjection<'_> {
+        SessionIndexProjection::new(self)
+    }
+
+    pub fn rebuild_session_search_fts(&self) -> AppResult<usize> {
+        self.in_tx(|tx| {
+            tx.execute("DELETE FROM session_search_fts", []).db()?;
+            tx.execute(
+                "INSERT INTO session_search_fts (rowid, conversation_id, content)
+                 SELECT -rowid, id, title || char(31) || COALESCE(tags_json, '[]') || char(31)
+                        || COALESCE(workspace_root, '') || char(31) || COALESCE(worktree_path, '')
+                        || char(31) || COALESCE(worktree_branch, '')
+                 FROM conversations",
+                [],
+            )
+            .db()?;
+            tx.execute(
+                "INSERT INTO session_search_fts (rowid, conversation_id, content)
+                 SELECT rowid, conversation_id, content FROM message_nodes",
+                [],
+            )
+            .db()
+        })
+    }
+}
+
+pub struct SessionIndexProjection<'a>(&'a SqliteStore);
+
+impl<'a> SessionIndexProjection<'a> {
+    pub fn new(store: &'a SqliteStore) -> Self {
+        Self(store)
+    }
+
+    pub fn rebuild_all(&self) -> AppResult<usize> {
+        let cursors = self.0.with_read(|c| {
+            query_vec(
+                c,
+                "SELECT conversation_id, jsonl_path FROM pi_projection_cursors ORDER BY updated_at ASC",
+                [],
+                |r| Ok((r.col::<String>(0)?, r.col::<String>(1)?)),
+            )
+        })?;
+        for (conv_id, raw_path) in cursors {
+            let p = Path::new(&raw_path);
+            if p.is_file() {
+                let _report = self.0.rebuild_pi_session_from_jsonl(&conv_id, p)?;
+            }
+        }
+        self.0.rebuild_session_search_fts()
+    }
+}
+
+pub(crate) fn fts5_trigram_phrase(q_lower: &str) -> Option<String> {
+    if q_lower.chars().count() < 3 || q_lower.contains('\0') || q_lower.contains('\u{1f}') {
+        return None;
+    }
+    Some(format!("\"{}\"", q_lower.replace('"', "\"\"")))
+}
+
+fn list_conversations_fts_conn(
+    c: &Connection,
+    q_low: &str,
+    fts_phrase: &str,
+) -> AppResult<Vec<Conversation>> {
+    let fts_hits = query_vec(
+        c,
+        "SELECT DISTINCT conversation_id, (rowid > 0) FROM session_search_fts WHERE session_search_fts MATCH ?1",
+        params![fts_phrase],
+        |r| Ok((r.col::<String>(0)?, r.bool_col(1)?)),
+    )?;
+    if fts_hits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut msg_matched = HashSet::with_capacity(fts_hits.len());
+    let mut cand_ids = Vec::with_capacity(fts_hits.len());
+    let mut seen_cand = HashSet::with_capacity(fts_hits.len());
+    for (cid, is_msg) in fts_hits {
+        if is_msg {
+            msg_matched.insert(cid.clone());
+        }
+        if seen_cand.insert(cid.clone()) {
+            cand_ids.push(cid);
+        }
+    }
+    let ph = vec!["?"; cand_ids.len()].join(",");
+    let sql = format!(
+        "SELECT {COLS} {FROM_JOIN}
+         WHERE c.id IN ({ph}) OR c.workspace_owner_id IN ({ph})
+         ORDER BY c.updated_at DESC, c.created_at DESC"
+    );
+    let binds = cand_ids
+        .iter()
+        .chain(cand_ids.iter())
+        .map(|id| SqlVal::Text(id.clone()));
+    let rows = query_vec(c, &sql, params_from_iter(binds), map_conversation)?;
+    Ok(rows
+        .into_iter()
+        .filter(|conv| {
+            msg_matched.contains(&conv.id)
+                || conv.title.to_lowercase().contains(q_low)
+                || serde_json::to_string(&conv.tags)
+                    .unwrap_or_else(|_| String::new())
+                    .to_lowercase()
+                    .contains(q_low)
+                || [
+                    conv.workspace_root.as_deref(),
+                    conv.worktree_path.as_deref(),
+                    conv.worktree_branch.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|s| s.to_lowercase().contains(q_low))
+        })
+        .collect())
+}
+
+fn list_conversations_naive_conn(c: &Connection, q_low: &str) -> AppResult<Vec<Conversation>> {
+    let sql = format!(
+        "SELECT {COLS} {FROM_JOIN}
+         WHERE instr(lower(c.title), ?1) > 0
+            OR instr(lower(COALESCE(c.tags_json, '[]')), ?1) > 0
+            OR instr(lower(COALESCE(CASE WHEN w.workspace_creation_pending = 0 AND w.workspace_creation_token IS NULL THEN w.workspace_root END, '')), ?1) > 0
+            OR instr(lower(COALESCE(c.worktree_path, '')), ?1) > 0
+            OR instr(lower(COALESCE(c.worktree_branch, '')), ?1) > 0
+            OR EXISTS (SELECT 1 FROM message_nodes m WHERE m.conversation_id = c.id AND instr(lower(m.content), ?1) > 0)
+         ORDER BY c.updated_at DESC, c.created_at DESC"
+    );
+    query_vec(c, &sql, params![q_low], map_conversation)
+}
+
+pub(crate) fn sync_conv_search_fts(conn: &Connection, conv_id: &str) -> AppResult<()> {
+    if let Some((neg_rowid, doc)) = crate::repo::query_opt(
+        conn,
+        "SELECT -rowid, title || char(31) || COALESCE(tags_json, '[]') || char(31)
+                || COALESCE(workspace_root, '') || char(31) || COALESCE(worktree_path, '')
+                || char(31) || COALESCE(worktree_branch, '')
+         FROM conversations WHERE id = ?1",
+        params![conv_id],
+        |r| Ok((r.col::<i64>(0)?, r.col::<String>(1)?)),
+    )? {
+        upsert_search_fts(conn, neg_rowid, conv_id, &doc)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn upsert_search_fts(
+    conn: &Connection,
+    rowid: i64,
+    conv_id: &str,
+    content: &str,
+) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM session_search_fts WHERE rowid = ?1",
+        params![rowid],
+    )
+    .db()?;
+    conn.execute(
+        "INSERT INTO session_search_fts (rowid, conversation_id, content) VALUES (?1, ?2, ?3)",
+        params![rowid, conv_id, content],
+    )
+    .db()
+    .map(|_| ())
+}
+
+pub(crate) fn delete_search_fts_conv(conn: &Connection, conv_id: &str) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM session_search_fts WHERE rowid IN (
+            SELECT rowid FROM message_nodes WHERE conversation_id = ?1
+            UNION ALL
+            SELECT -rowid FROM conversations WHERE id = ?1
+         )",
+        params![conv_id],
+    )
+    .db()
+    .map(|_| ())
 }

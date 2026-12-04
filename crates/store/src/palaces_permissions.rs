@@ -9,8 +9,8 @@ use kernel::{
 use rusqlite::{params, Row};
 
 use crate::repo::{
-    exec_bool, exists_by_id, id_or_new, now_iso, opt_trimmed, query_vec, require_non_empty, RowExt,
-    SqliteRepo,
+    exec_bool, exists_by_id, id_or_new, now_iso, opt_trimmed, query_vec, require_non_empty,
+    str_enum, RowExt, SqliteRepo,
 };
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -24,19 +24,17 @@ const PALACE_REPO: SqliteRepo<PalaceConfig> = SqliteRepo {
     map: map_palace,
 };
 
-fn backend_str(kind: MemoryBackendKind) -> &'static str {
-    match kind {
-        MemoryBackendKind::EmbeddedSqlite => "embedded_sqlite",
-        MemoryBackendKind::Qdrant => "qdrant",
-    }
-}
+str_enum!(backend_str, parse_backend, MemoryBackendKind, default = MemoryBackendKind::EmbeddedSqlite;
+    MemoryBackendKind::EmbeddedSqlite => "embedded_sqlite" => MemoryBackendKind::EmbeddedSqlite,
+    MemoryBackendKind::Qdrant => "qdrant" => MemoryBackendKind::Qdrant,
+);
 
-fn parse_backend(raw: &str) -> MemoryBackendKind {
-    match raw {
-        "qdrant" => MemoryBackendKind::Qdrant,
-        _ => MemoryBackendKind::EmbeddedSqlite,
-    }
-}
+str_enum!(control_state_to_str, parse_control_state, BrowserControlState, default = BrowserControlState::Idle;
+    BrowserControlState::Idle => "idle" => BrowserControlState::Idle,
+    BrowserControlState::Agent => "agent" => BrowserControlState::Agent,
+    BrowserControlState::HandedOff => "handed_off" => BrowserControlState::HandedOff,
+    BrowserControlState::User => "user" => BrowserControlState::User,
+);
 
 fn cap_str(cap: CapabilityKind) -> &'static str {
     match cap {
@@ -52,24 +50,6 @@ fn parse_cap(raw: &str) -> AppResult<CapabilityKind> {
         "ssh" => Ok(CapabilityKind::Ssh),
         "computer" => Ok(CapabilityKind::Computer),
         other => Err(AppError::Storage(format!("Unknown capability: {other}"))),
-    }
-}
-
-pub(crate) fn control_state_to_str(state: BrowserControlState) -> &'static str {
-    match state {
-        BrowserControlState::Idle => "idle",
-        BrowserControlState::Agent => "agent",
-        BrowserControlState::HandedOff => "handed_off",
-        BrowserControlState::User => "user",
-    }
-}
-
-pub(crate) fn parse_control_state(raw: &str) -> BrowserControlState {
-    match raw {
-        "agent" => BrowserControlState::Agent,
-        "handed_off" => BrowserControlState::HandedOff,
-        "user" => BrowserControlState::User,
-        _ => BrowserControlState::Idle,
     }
 }
 
@@ -89,11 +69,11 @@ fn map_palace(row: &Row<'_>) -> AppResult<PalaceConfig> {
 
 impl SqliteStore {
     pub fn list_palaces(&self) -> AppResult<Vec<PalaceConfig>> {
-        self.with_conn(|c| PALACE_REPO.list(c))
+        self.with_read(|c| PALACE_REPO.list(c))
     }
 
     pub fn get_palace(&self, palace_id: &str) -> AppResult<PalaceConfig> {
-        self.with_conn(|c| PALACE_REPO.get(c, palace_id))
+        self.with_read(|c| PALACE_REPO.get(c, palace_id))
     }
 
     pub fn save_palace(&self, palace: &PalaceConfig) -> AppResult<PalaceConfig> {
@@ -134,7 +114,7 @@ impl SqliteStore {
         &self,
         conversation_id: &str,
     ) -> AppResult<Vec<ConversationPalaceMount>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT conversation_id, palace_id, mounted_at FROM conversation_palace_mounts WHERE conversation_id = ?1 ORDER BY mounted_at ASC",
@@ -181,7 +161,7 @@ impl SqliteStore {
     }
 
     pub fn list_site_permissions(&self, conversation_id: &str) -> AppResult<Vec<SitePermission>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT conversation_id, origin, granted_at FROM conversation_site_permissions WHERE conversation_id = ?1 ORDER BY granted_at ASC",
@@ -219,7 +199,7 @@ impl SqliteStore {
         &self,
         conversation_id: &str,
     ) -> AppResult<Vec<ConversationCapability>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT conversation_id, capability, granted_at FROM conversation_capabilities WHERE conversation_id = ?1 ORDER BY granted_at ASC",

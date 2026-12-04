@@ -1,6 +1,6 @@
-//! 职责：实现内嵌按宫殿物理隔离 SQLite 记忆库（`EmbeddedSqliteMemoryStore`，含 FTS5 BM25 + CJK 回退检索）与外部宫殿 `0600` 密钥存储（`PalaceSecretStore`）。
-//! 边界与依赖：位于 `crates/store/src/memory`，复用 `crate::repo`、`crate::secrets::KeyringSecretStore` 与 `kernel::MemoryStore`。
-//! 核心不变量/约束：每个宫殿独占随机 UUID `.db` 文件；异步排队 `admission` 确保超时可取消；删除对话仅级联清理 `auto_distill` 记忆。
+//! 职责：实现内嵌按宫殿物理隔离 SQLite 记忆库（`EmbeddedSqliteMemoryStore`，FTS5 `trigram` + `<3` 字回退 + 独立读写并发）与宫殿 `0600` 密钥库。
+//! 边界与依赖：位于 `crates/store/src/memory`，复用 `crate::repo`、`crate::sqlite::ReadConnPool`、`crate::secrets::KeyringSecretStore` 与 `kernel::MemoryStore`。
+//! 核心不变量/约束：每宫殿独占随机 UUID `.db`、独立写信号与只读池；删除对话仅级联清理 `auto_distill` 记忆。
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -14,19 +14,22 @@ use kernel::{
 };
 use rusqlite::{
     params, params_from_iter, types::Value as SqlVal, Connection, OpenFlags, OptionalExtension,
-    Row, TransactionBehavior,
+    Row, Transaction, TransactionBehavior,
 };
 use uuid::Uuid;
 
+use crate::conversations::fts5_trigram_phrase;
 use crate::repo::{
-    exec_bool, id_or_new, now_iso, opt_trimmed, query_vec, require_non_empty, ts_or_now, RowExt,
+    id_or_new, now_iso, opt_trimmed, query_vec, require_non_empty, str_enum, ts_or_now, RowExt,
 };
 use crate::secrets::KeyringSecretStore;
+use crate::sqlite::ReadConnPool;
 use crate::DbResultExt;
 
 const DEFAULT_ROOM: &str = "general";
 const ENTRY_COLS: &str =
     "id, palace_id, room, content, source, conversation_id, message_id, created_at";
+const PALACE_READ_PRAGMAS: &str = "PRAGMA query_only = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -8000; PRAGMA mmap_size = 67108864; PRAGMA temp_store = MEMORY;";
 
 struct PalaceFiles {
     dir: PathBuf,
@@ -55,15 +58,14 @@ impl PalaceFiles {
         if palace_id.is_empty() {
             return Err(AppError::InvalidInput("Palace ID cannot be empty".into()));
         }
-        let stored = index
+        index
             .query_row(
                 "SELECT storage_id FROM palace_files WHERE palace_id = ?1",
                 params![palace_id],
                 |r| r.get::<_, String>(0),
             )
             .optional()
-            .db()?;
-        stored
+            .db()?
             .map(|raw| {
                 let id = Uuid::parse_str(&raw)
                     .map_err(|e| AppError::Storage(format!("Invalid palace storage ID: {e}")))?;
@@ -106,18 +108,17 @@ impl PalaceFiles {
 
     fn existing_palace_ids(&self) -> AppResult<Vec<String>> {
         let index = self.lock()?;
-        let rows = query_vec(
+        let mut ids = Vec::new();
+        for (pid, sid) in query_vec(
             &index,
             "SELECT palace_id, storage_id FROM palace_files",
             [],
             |r| Ok((r.col::<String>(0)?, r.col::<String>(1)?)),
-        )?;
-        let mut ids = Vec::new();
-        for (palace_id, storage_id) in rows {
-            let sid = Uuid::parse_str(&storage_id)
+        )? {
+            let parsed = Uuid::parse_str(&sid)
                 .map_err(|e| AppError::Storage(format!("Invalid palace storage ID: {e}")))?;
-            if self.dir.join(format!("{sid}.db")).exists() {
-                ids.push(palace_id);
+            if self.dir.join(format!("{parsed}.db")).exists() {
+                ids.push(pid);
             }
         }
         Ok(ids)
@@ -144,23 +145,12 @@ pub fn sanitize_palace_file_stem(palace_id: &str) -> AppResult<String> {
     Ok(cleaned)
 }
 
-fn source_str(source: MemorySource) -> &'static str {
-    match source {
-        MemorySource::AutoDistill => "auto_distill",
-        MemorySource::ExplicitUser => "explicit_user",
-        MemorySource::ExplicitModel => "explicit_model",
-        MemorySource::ToolArtifact => "tool_artifact",
-    }
-}
-
-fn parse_source(raw: &str) -> MemorySource {
-    match raw {
-        "auto_distill" => MemorySource::AutoDistill,
-        "explicit_model" => MemorySource::ExplicitModel,
-        "tool_artifact" => MemorySource::ToolArtifact,
-        _ => MemorySource::ExplicitUser,
-    }
-}
+str_enum!(source_str, parse_source, MemorySource, default = MemorySource::ExplicitUser;
+    MemorySource::AutoDistill => "auto_distill" => MemorySource::AutoDistill,
+    MemorySource::ExplicitUser => "explicit_user" => MemorySource::ExplicitUser,
+    MemorySource::ExplicitModel => "explicit_model" => MemorySource::ExplicitModel,
+    MemorySource::ToolArtifact => "tool_artifact" => MemorySource::ToolArtifact,
+);
 
 fn map_entry(row: &Row<'_>) -> AppResult<MemoryEntry> {
     Ok(MemoryEntry {
@@ -175,26 +165,105 @@ fn map_entry(row: &Row<'_>) -> AppResult<MemoryEntry> {
     })
 }
 
-fn build_fts5_match_query(raw: &str) -> Option<String> {
-    let tokens: Vec<String> = raw
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-        .collect();
-    (!tokens.is_empty()).then(|| tokens.join(" OR "))
+fn normalize_entry(item: &MemoryEntry, palace_id: &str, content: &str, now: &str) -> MemoryEntry {
+    MemoryEntry {
+        id: id_or_new(&item.id, ""),
+        palace_id: palace_id.to_string(),
+        room: opt_trimmed(Some(&item.room))
+            .unwrap_or(DEFAULT_ROOM)
+            .to_string(),
+        content: content.to_string(),
+        source: item.source,
+        conversation_id: opt_trimmed(item.conversation_id.as_deref()).map(str::to_owned),
+        message_id: opt_trimmed(item.message_id.as_deref()).map(str::to_owned),
+        created_at: ts_or_now(&item.created_at, now),
+    }
 }
 
-fn lock_palace_conn(arc: &Mutex<Connection>) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
-    arc.lock()
-        .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))
+fn build_trigram_fts_query(raw: &str) -> (Option<String>, Vec<String>) {
+    if raw.contains('\0') {
+        return (None, vec![raw.to_lowercase()]);
+    }
+    let (mut fts_terms, mut short_terms) = (Vec::new(), Vec::new());
+    for part in raw.split_whitespace() {
+        let clean = part.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '%');
+        let tok = if clean.is_empty() { part } else { clean };
+        if tok.is_empty() {
+            continue;
+        }
+        let low = tok.to_lowercase();
+        if let Some(phrase) = fts5_trigram_phrase(&low) {
+            fts_terms.push(phrase);
+        } else {
+            short_terms.push(low);
+        }
+    }
+    (
+        (!fts_terms.is_empty()).then(|| fts_terms.join(" OR ")),
+        short_terms,
+    )
+}
+
+struct PalaceHandle {
+    writer: Mutex<Connection>,
+    rw_gate: Arc<tokio::sync::RwLock<()>>,
+    readers: ReadConnPool,
+}
+
+impl PalaceHandle {
+    fn open(path: &Path, create: bool) -> AppResult<Self> {
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        if create {
+            flags |= OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        let conn = Connection::open_with_flags(path, flags).db()?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000; PRAGMA cache_size = -8000; PRAGMA mmap_size = 67108864; PRAGMA temp_store = MEMORY;
+             CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, palace_id TEXT NOT NULL, room TEXT NOT NULL, content TEXT NOT NULL, source TEXT NOT NULL, conversation_id TEXT, message_id TEXT, created_at TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS idx_memories_room ON memories(room);
+             CREATE INDEX IF NOT EXISTS idx_memories_conv_source ON memories(conversation_id, source);
+             CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at DESC);",
+        )
+        .db()?;
+        let fts_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?;
+        if !fts_sql
+            .as_deref()
+            .is_some_and(|s| s.to_ascii_lowercase().contains("trigram"))
+        {
+            conn.execute_batch(
+                "DROP TABLE IF EXISTS memories_fts;
+                 CREATE VIRTUAL TABLE memories_fts USING fts5(id UNINDEXED, room, content, tokenize = 'trigram');
+                 INSERT INTO memories_fts (rowid, id, room, content) SELECT rowid, id, room, content FROM memories;",
+            )
+            .db()?;
+        }
+        Ok(Self {
+            writer: Mutex::new(conn),
+            rw_gate: Arc::new(tokio::sync::RwLock::new(())),
+            readers: ReadConnPool::open_with_pragmas(path, 4, PALACE_READ_PRAGMAS)?,
+        })
+    }
+
+    fn lock_writer(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
+        self.writer
+            .lock()
+            .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))
+    }
 }
 
 #[derive(Clone)]
 pub struct EmbeddedSqliteMemoryStore {
     files: Arc<PalaceFiles>,
-    admission: Arc<tokio::sync::Mutex<()>>,
-    conns: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<Connection>>>>>,
+    index_gate: Arc<tokio::sync::Mutex<()>>,
+    palaces: Arc<Mutex<HashMap<PathBuf, Arc<PalaceHandle>>>>,
 }
 
 impl EmbeddedSqliteMemoryStore {
@@ -208,8 +277,8 @@ impl EmbeddedSqliteMemoryStore {
         })?;
         Ok(Self {
             files: Arc::new(PalaceFiles::open(&dir)?),
-            admission: Arc::new(tokio::sync::Mutex::new(())),
-            conns: Arc::new(Mutex::new(HashMap::new())),
+            index_gate: Arc::new(tokio::sync::Mutex::new(())),
+            palaces: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -221,73 +290,107 @@ impl EmbeddedSqliteMemoryStore {
         let Some(path) = self.files.existing_path(palace_id)? else {
             return Ok(false);
         };
-        self.conns
+        self.palaces
             .lock()
             .map_err(|e| AppError::Storage(format!("Palace map lock poisoned: {e}")))?
             .remove(&path);
         let mut removed = false;
-        for candidate in [
+        for cand in [
             path.clone(),
             PathBuf::from(format!("{}-wal", path.display())),
             PathBuf::from(format!("{}-shm", path.display())),
         ] {
-            if candidate.exists() {
-                fs::remove_file(&candidate).map_err(|e| {
+            if cand.exists() {
+                fs::remove_file(&cand).map_err(|e| {
                     AppError::Storage(format!(
                         "Failed to delete palace file '{}': {e}",
-                        candidate.display()
+                        cand.display()
                     ))
                 })?;
-                removed |= candidate == path;
+                removed |= cand == path;
             }
         }
         Ok(removed)
     }
 
-    fn existing_connection(&self, palace_id: &str) -> AppResult<Option<Arc<Mutex<Connection>>>> {
-        let Some(path) = self.files.existing_path(palace_id)?.filter(|p| p.exists()) else {
-            return Ok(None);
-        };
-        self.connection_at(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map(Some)
-    }
-
-    fn connection_at(&self, path: &Path, flags: OpenFlags) -> AppResult<Arc<Mutex<Connection>>> {
+    fn handle_at(&self, path: &Path, create: bool) -> AppResult<Arc<PalaceHandle>> {
         let mut map = self
-            .conns
+            .palaces
             .lock()
             .map_err(|e| AppError::Storage(format!("Palace map lock poisoned: {e}")))?;
         if let Some(existing) = map.get(path) {
             return Ok(Arc::clone(existing));
         }
-        let conn = Connection::open_with_flags(path, flags).db()?;
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, palace_id TEXT NOT NULL, room TEXT NOT NULL, content TEXT NOT NULL, source TEXT NOT NULL, conversation_id TEXT, message_id TEXT, created_at TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS idx_memories_room ON memories(room);
-             CREATE INDEX IF NOT EXISTS idx_memories_conv_source ON memories(conversation_id, source);
-             CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id UNINDEXED, room, content, tokenize = 'unicode61');",
-        )
-        .db()?;
-        let shared = Arc::new(Mutex::new(conn));
-        map.insert(path.to_owned(), Arc::clone(&shared));
-        Ok(shared)
+        let handle = Arc::new(PalaceHandle::open(path, create)?);
+        map.insert(path.to_owned(), Arc::clone(&handle));
+        Ok(handle)
     }
 
-    async fn on_blocking_worker<T, F>(&self, op: F) -> AppResult<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&Self) -> AppResult<T> + Send + 'static,
-    {
-        let admission = Arc::clone(&self.admission).lock_owned().await;
-        let store = self.clone();
+    async fn resolve_handle(
+        &self,
+        palace_id: &str,
+        create: bool,
+    ) -> AppResult<Option<Arc<PalaceHandle>>> {
+        let idx_guard = Arc::clone(&self.index_gate).lock_owned().await;
+        let (store, pid) = (self.clone(), palace_id.to_owned());
         tokio::task::spawn_blocking(move || {
-            let res = op(&store);
-            drop(admission);
+            let res = if create {
+                let path = store.palace_db_path(&pid)?;
+                store.handle_at(&path, true).map(Some)
+            } else {
+                match store.files.existing_path(&pid)?.filter(|p| p.exists()) {
+                    Some(path) => store.handle_at(&path, false).map(Some),
+                    None => Ok(None),
+                }
+            };
+            drop(idx_guard);
             res
         })
         .await
-        .map_err(|err| AppError::Storage(format!("Embedded memory task failed: {err}")))?
+        .map_err(|err| AppError::Storage(format!("Embedded memory handle failed: {err}")))?
+    }
+
+    async fn with_palace_read<T, F>(&self, palace_id: &str, op: F) -> AppResult<Option<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> AppResult<T> + Send + 'static,
+    {
+        let Some(handle) = self.resolve_handle(palace_id, false).await? else {
+            return Ok(None);
+        };
+        let r_guard = Arc::clone(&handle.rw_gate).read_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let conn = handle.readers.acquire()?;
+            let res = op(conn.conn());
+            drop(r_guard);
+            res.map(Some)
+        })
+        .await
+        .map_err(|err| AppError::Storage(format!("Embedded memory read failed: {err}")))?
+    }
+
+    async fn with_palace_write<T, F>(
+        &self,
+        palace_id: &str,
+        create: bool,
+        op: F,
+    ) -> AppResult<Option<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> AppResult<T> + Send + 'static,
+    {
+        let Some(handle) = self.resolve_handle(palace_id, create).await? else {
+            return Ok(None);
+        };
+        let w_guard = Arc::clone(&handle.rw_gate).write_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let mut conn = handle.lock_writer()?;
+            let res = op(&mut conn);
+            drop(w_guard);
+            res.map(Some)
+        })
+        .await
+        .map_err(|err| AppError::Storage(format!("Embedded memory write failed: {err}")))?
     }
 
     fn keyword_search_sync(
@@ -301,37 +404,45 @@ impl EmbeddedSqliteMemoryStore {
             return Ok(Vec::new());
         }
         let (clean_room, mut hits, mut seen) = (opt_trimmed(room), Vec::new(), HashSet::new());
-        if let Some(fts_query) = build_fts5_match_query(clean_query) {
+        let (fts_query, short_terms) = build_trigram_fts_query(clean_query);
+        if let Some(fts_q) = fts_query {
             for (entry, bm25_val) in query_vec(
                 conn,
                 "SELECT m.id, m.palace_id, m.room, m.content, m.source, m.conversation_id, m.message_id, m.created_at, bm25(memories_fts) AS rank_score
-                 FROM memories_fts JOIN memories m ON m.id = memories_fts.id
+                 FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
                  WHERE memories_fts MATCH ?1 AND (?2 IS NULL OR m.room = ?2) ORDER BY rank_score ASC LIMIT ?3",
-                params![fts_query, clean_room, limit as i64],
+                params![fts_q, clean_room, limit as i64],
                 |r| Ok((map_entry(r)?, r.col::<f64>(8)?)),
             )? {
                 if seen.insert(entry.id.clone()) {
-                    let tokens = estimate_tokens(&entry.content) as usize;
                     hits.push(MemorySearchHit {
-                        entry,
+                        tokens: estimate_tokens(&entry.content) as usize,
                         score: 1.0_f32 / (1.0_f32 + (bm25_val.abs() as f32)),
-                        tokens,
+                        entry,
                     });
                 }
             }
         }
-        if hits.len() < limit {
-            let (remaining, pat) = ((limit - hits.len()) as i64, format!("%{clean_query}%"));
+        for short_q in &short_terms {
+            if hits.len() >= limit {
+                break;
+            }
             let sql = format!(
-                "SELECT {ENTRY_COLS} FROM memories WHERE (?1 IS NULL OR room = ?1) AND (content LIKE ?2 OR room LIKE ?2) ORDER BY created_at DESC LIMIT ?3"
+                "SELECT {ENTRY_COLS} FROM memories
+                 WHERE (?1 IS NULL OR room = ?1) AND (instr(lower(content), ?2) > 0 OR instr(lower(room), ?2) > 0)
+                 ORDER BY created_at DESC LIMIT ?3"
             );
-            for entry in query_vec(conn, &sql, params![clean_room, pat, remaining], map_entry)? {
+            for entry in query_vec(
+                conn,
+                &sql,
+                params![clean_room, short_q, (limit - hits.len()) as i64],
+                map_entry,
+            )? {
                 if seen.insert(entry.id.clone()) {
-                    let tokens = estimate_tokens(&entry.content) as usize;
                     hits.push(MemorySearchHit {
-                        entry,
+                        tokens: estimate_tokens(&entry.content) as usize,
                         score: 0.4,
-                        tokens,
+                        entry,
                     });
                 }
             }
@@ -339,33 +450,32 @@ impl EmbeddedSqliteMemoryStore {
         Ok(hits)
     }
 
-    fn write_entry_blocking(&self, saved: &MemoryEntry) -> AppResult<()> {
-        let path = self.palace_db_path(&saved.palace_id)?;
-        let conn_arc = self.connection_at(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-        )?;
-        let mut conn = lock_palace_conn(&conn_arc)?;
-        let tx = conn.transaction().db()?;
-        tx.execute(
-            "INSERT INTO memories (id, palace_id, room, content, source, conversation_id, message_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(id) DO UPDATE SET palace_id=excluded.palace_id, room=excluded.room, content=excluded.content, source=excluded.source, conversation_id=excluded.conversation_id, message_id=excluded.message_id, created_at=excluded.created_at",
-            params![saved.id, saved.palace_id, saved.room, saved.content, source_str(saved.source), saved.conversation_id, saved.message_id, saved.created_at],
-        )
-        .db()?;
-        tx.execute("DELETE FROM memories_fts WHERE id = ?1", params![saved.id])
+    fn upsert_entry_tx(tx: &Transaction<'_>, saved: &MemoryEntry) -> AppResult<()> {
+        let rowid: i64 = tx
+            .query_row(
+                "INSERT INTO memories (id, palace_id, room, content, source, conversation_id, message_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(id) DO UPDATE SET
+                    palace_id=excluded.palace_id, room=excluded.room, content=excluded.content,
+                    source=excluded.source, conversation_id=excluded.conversation_id,
+                    message_id=excluded.message_id, created_at=excluded.created_at
+                 RETURNING rowid",
+                params![saved.id, saved.palace_id, saved.room, saved.content, source_str(saved.source), saved.conversation_id, saved.message_id, saved.created_at],
+                |r| r.get(0),
+            )
+            .db()?;
+        tx.execute("DELETE FROM memories_fts WHERE rowid = ?1", params![rowid])
             .db()?;
         tx.execute(
-            "INSERT INTO memories_fts (id, room, content) VALUES (?1, ?2, ?3)",
-            params![saved.id, saved.room, saved.content],
+            "INSERT INTO memories_fts (rowid, id, room, content) VALUES (?1, ?2, ?3, ?4)",
+            params![rowid, saved.id, saved.room, saved.content],
         )
-        .db()?;
-        tx.commit().db()
+        .db()
+        .map(|_| ())
     }
 
-    fn list_blocking(
-        &self,
-        palace_id: &str,
+    fn list_conn(
+        conn: &Connection,
         room: Option<&str>,
         query: Option<&str>,
         limit: usize,
@@ -373,10 +483,6 @@ impl EmbeddedSqliteMemoryStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let Some(conn_arc) = self.existing_connection(palace_id)? else {
-            return Ok(Vec::new());
-        };
-        let conn = lock_palace_conn(&conn_arc)?;
         let (mut sql, mut binds) = (
             format!("SELECT {ENTRY_COLS} FROM memories WHERE 1 = 1"),
             Vec::<SqlVal>::new(),
@@ -386,38 +492,35 @@ impl EmbeddedSqliteMemoryStore {
             binds.push(SqlVal::Text(r.to_string()));
         }
         if let Some(q) = opt_trimmed(query) {
-            sql.push_str(" AND (content LIKE ? OR room LIKE ?)");
-            let pat = format!("%{q}%");
-            binds.extend([SqlVal::Text(pat.clone()), SqlVal::Text(pat)]);
+            let q_low = q.to_lowercase();
+            if let Some(phrase) = fts5_trigram_phrase(&q_low) {
+                sql.push_str(
+                    " AND rowid IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)",
+                );
+                binds.push(SqlVal::Text(phrase));
+            }
+            sql.push_str(" AND (instr(lower(content), ?) > 0 OR instr(lower(room), ?) > 0)");
+            binds.extend([SqlVal::Text(q_low.clone()), SqlVal::Text(q_low)]);
         }
         sql.push_str(" ORDER BY created_at DESC LIMIT ?");
         binds.push(SqlVal::Integer(limit as i64));
-        query_vec(&conn, &sql, params_from_iter(binds), map_entry)
+        query_vec(conn, &sql, params_from_iter(binds), map_entry)
     }
 }
 
 #[async_trait]
 impl MemoryStore for EmbeddedSqliteMemoryStore {
     async fn save(&self, entry: &MemoryEntry) -> AppResult<MemoryEntry> {
-        let palace_id =
-            require_non_empty(&entry.palace_id, "MemoryEntry.palace_id cannot be empty")?;
+        let pid = require_non_empty(&entry.palace_id, "MemoryEntry.palace_id cannot be empty")?;
         let content = require_non_empty(&entry.content, "Memory content cannot be empty")?;
-        let now = now_iso();
-        let saved = MemoryEntry {
-            id: id_or_new(&entry.id, ""),
-            palace_id: palace_id.to_string(),
-            room: opt_trimmed(Some(&entry.room))
-                .unwrap_or(DEFAULT_ROOM)
-                .to_string(),
-            content: content.to_string(),
-            source: entry.source,
-            conversation_id: opt_trimmed(entry.conversation_id.as_deref()).map(str::to_owned),
-            message_id: opt_trimmed(entry.message_id.as_deref()).map(str::to_owned),
-            created_at: ts_or_now(&entry.created_at, &now),
-        };
+        let saved = normalize_entry(entry, pid, content, &now_iso());
         let copy = saved.clone();
-        self.on_blocking_worker(move |s| s.write_entry_blocking(&copy))
-            .await?;
+        self.with_palace_write(&saved.palace_id, true, move |conn| {
+            let tx = conn.transaction().db()?;
+            Self::upsert_entry_tx(&tx, &copy)?;
+            tx.commit().db()
+        })
+        .await?;
         Ok(saved)
     }
 
@@ -431,19 +534,13 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let (pid, q, rm) = (
-            palace_id.to_owned(),
-            query.to_owned(),
-            room.map(str::to_owned),
-        );
-        self.on_blocking_worker(move |s| {
-            let Some(arc) = s.existing_connection(&pid)? else {
-                return Ok(Vec::new());
-            };
-            let conn = lock_palace_conn(&arc)?;
-            Self::keyword_search_sync(&conn, &q, rm.as_deref(), limit)
-        })
-        .await
+        let (q, rm) = (query.to_owned(), room.map(str::to_owned));
+        Ok(self
+            .with_palace_read(palace_id, move |conn| {
+                Self::keyword_search_sync(conn, &q, rm.as_deref(), limit)
+            })
+            .await?
+            .unwrap_or_else(Vec::new))
     }
 
     async fn list(
@@ -453,61 +550,81 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
         query: Option<&str>,
         limit: usize,
     ) -> AppResult<Vec<MemoryEntry>> {
-        let (pid, rm, q) = (
-            palace_id.to_owned(),
-            room.map(str::to_owned),
-            query.map(str::to_owned),
-        );
-        self.on_blocking_worker(move |s| s.list_blocking(&pid, rm.as_deref(), q.as_deref(), limit))
-            .await
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let (rm, q) = (room.map(str::to_owned), query.map(str::to_owned));
+        Ok(self
+            .with_palace_read(palace_id, move |conn| {
+                Self::list_conn(conn, rm.as_deref(), q.as_deref(), limit)
+            })
+            .await?
+            .unwrap_or_else(Vec::new))
     }
 
     async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool> {
-        let (pid, eid) = (palace_id.to_owned(), entry_id.to_owned());
-        self.on_blocking_worker(move |s| {
-            let Some(arc) = s.existing_connection(&pid)? else {
-                return Ok(false);
-            };
-            let mut conn = lock_palace_conn(&arc)?;
-            let tx = conn.transaction().db()?;
-            let deleted = exec_bool(&tx, "DELETE FROM memories WHERE id = ?1", params![eid])?;
-            tx.execute("DELETE FROM memories_fts WHERE id = ?1", params![eid])
-                .db()?;
-            tx.commit().db()?;
-            Ok(deleted)
-        })
-        .await
+        let eid = entry_id.to_owned();
+        Ok(self
+            .with_palace_write(palace_id, false, move |conn| {
+                let tx = conn.transaction().db()?;
+                let rowid: Option<i64> = tx
+                    .query_row(
+                        "DELETE FROM memories WHERE id = ?1 RETURNING rowid",
+                        params![eid],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .db()?;
+                if let Some(rid) = rowid {
+                    tx.execute("DELETE FROM memories_fts WHERE rowid = ?1", params![rid])
+                        .db()?;
+                }
+                tx.commit().db()?;
+                Ok(rowid.is_some())
+            })
+            .await?
+            .unwrap_or(false))
     }
 
     async fn delete_auto_for_conversation(&self, conversation_id: &str) -> AppResult<usize> {
-        let cid = conversation_id.to_owned();
-        self.on_blocking_worker(move |s| {
-            let Some(conv_id) = opt_trimmed(Some(&cid)) else {
-                return Ok(0);
-            };
-            let mut total = 0_usize;
-            for pid in s.files.existing_palace_ids()? {
-                let Some(arc) = s.existing_connection(&pid)? else {
-                    continue;
-                };
-                let mut conn = lock_palace_conn(&arc)?;
-                let tx = conn.transaction().db()?;
-                let ids = query_vec(
-                    &tx,
-                    "SELECT id FROM memories WHERE conversation_id = ?1 AND source = 'auto_distill'",
-                    params![conv_id],
-                    |r| r.col::<String>(0),
-                )?;
-                for id in &ids {
-                    tx.execute("DELETE FROM memories WHERE id = ?1", params![id]).db()?;
-                    tx.execute("DELETE FROM memories_fts WHERE id = ?1", params![id]).db()?;
-                }
-                tx.commit().db()?;
-                total += ids.len();
-            }
-            Ok(total)
+        let Some(conv_id) = opt_trimmed(Some(conversation_id)).map(str::to_owned) else {
+            return Ok(0);
+        };
+        let idx_guard = Arc::clone(&self.index_gate).lock_owned().await;
+        let files = Arc::clone(&self.files);
+        let ids = tokio::task::spawn_blocking(move || {
+            let res = files.existing_palace_ids();
+            drop(idx_guard);
+            res
         })
         .await
+        .map_err(|err| AppError::Storage(format!("Embedded memory index list failed: {err}")))??;
+        let mut total = 0_usize;
+        for pid in ids {
+            let cid = conv_id.clone();
+            if let Some(n) = self
+                .with_palace_write(&pid, false, move |conn| {
+                    let tx = conn.transaction().db()?;
+                    tx.execute(
+                        "DELETE FROM memories_fts WHERE rowid IN (SELECT rowid FROM memories WHERE conversation_id = ?1 AND source = 'auto_distill')",
+                        params![cid],
+                    )
+                    .db()?;
+                    let deleted = tx
+                        .execute(
+                            "DELETE FROM memories WHERE conversation_id = ?1 AND source = 'auto_distill'",
+                            params![cid],
+                        )
+                        .db()?;
+                    tx.commit().db()?;
+                    Ok(deleted)
+                })
+                .await?
+            {
+                total += n;
+            }
+        }
+        Ok(total)
     }
 
     async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> {
@@ -515,35 +632,46 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
     }
 
     async fn import_entries(&self, palace_id: &str, entries: &[MemoryEntry]) -> AppResult<usize> {
-        let mut imported = 0_usize;
-        for item in entries.iter().filter(|e| !e.content.trim().is_empty()) {
-            let mut normalized = item.clone();
-            normalized.palace_id = palace_id.to_string();
-            let _saved = self.save(&normalized).await?;
-            imported += 1;
+        let pid = require_non_empty(palace_id, "Palace ID cannot be empty")?.to_string();
+        let now = now_iso();
+        let batch: Vec<MemoryEntry> = entries
+            .iter()
+            .filter_map(|e| {
+                let c = e.content.trim();
+                (!c.is_empty()).then(|| normalize_entry(e, &pid, c, &now))
+            })
+            .collect();
+        if batch.is_empty() {
+            return Ok(0);
         }
-        Ok(imported)
+        let count = batch.len();
+        self.with_palace_write(&pid, true, move |conn| {
+            let tx = conn.transaction().db()?;
+            for saved in &batch {
+                Self::upsert_entry_tx(&tx, saved)?;
+            }
+            tx.commit().db()
+        })
+        .await?;
+        Ok(count)
     }
 
     async fn rebuild_index(&self, palace_id: &str) -> AppResult<usize> {
-        let pid = palace_id.to_owned();
-        self.on_blocking_worker(move |s| {
-            let Some(arc) = s.existing_connection(&pid)? else {
-                return Ok(0);
-            };
-            let mut conn = lock_palace_conn(&arc)?;
-            let tx = conn.transaction().db()?;
-            tx.execute("DELETE FROM memories_fts", []).db()?;
-            let n = tx
-                .execute(
-                    "INSERT INTO memories_fts (id, room, content) SELECT id, room, content FROM memories",
-                    [],
-                )
-                .db()?;
-            tx.commit().db()?;
-            Ok(n)
-        })
-        .await
+        Ok(self
+            .with_palace_write(palace_id, false, |conn| {
+                let tx = conn.transaction().db()?;
+                tx.execute("DELETE FROM memories_fts", []).db()?;
+                let n = tx
+                    .execute(
+                        "INSERT INTO memories_fts (rowid, id, room, content) SELECT rowid, id, room, content FROM memories",
+                        [],
+                    )
+                    .db()?;
+                tx.commit().db()?;
+                Ok(n)
+            })
+            .await?
+            .unwrap_or(0))
     }
 }
 

@@ -61,12 +61,9 @@ fn schema_init_config_balance_and_presets() {
     // ACCT-BAL-01: a fresh database has no stored balance column.
     let fresh_json = serde_json::to_value(&cfg).expect("config json");
     assert!(fresh_json.get("balanceUsd").is_none(), "{fresh_json}");
-    assert!(!crate::migrations::table_has_column(
-        &store.lock_read_conn().expect("read connection"),
-        "global_config",
-        "balance_usd"
-    )
-    .expect("table info"));
+    assert!(!store
+        .with_read(|c| crate::migrations::table_has_column(c, "global_config", "balance_usd"))
+        .expect("table info"));
 
     cfg.gateway_base_url = format!("{}///", kernel::DEFAULT_GATEWAY_URL);
     cfg.api_key = "sk-test-12345".to_string();

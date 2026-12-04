@@ -173,7 +173,7 @@ impl SqliteStore {
         &self,
         conversation_id: &str,
     ) -> AppResult<Vec<CompactionSegment>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             COMPACTION_REPO.list_where(c, "conversation_id = ?1", params![conversation_id])
         })
     }
@@ -244,7 +244,7 @@ impl SqliteStore {
     }
 
     pub fn context_epoch(&self, conversation_id: &str) -> AppResult<i64> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_one(
                 c,
                 "SELECT context_epoch FROM conversations WHERE id = ?1",
@@ -287,7 +287,7 @@ impl SqliteStore {
     }
 
     pub fn last_request_cache(&self, conversation_id: &str) -> AppResult<Option<LastRequestCache>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_opt(
                 c,
                 "SELECT input_tokens, cached_tokens, prompt_cache_key FROM request_usage WHERE conversation_id = ?1 ORDER BY id DESC LIMIT 1",
@@ -314,7 +314,7 @@ impl SqliteStore {
     }
 
     pub fn reported_context(&self, conversation_id: &str) -> AppResult<Vec<ReportedContext>> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             Ok(query_vec(
                 c,
                 "SELECT r.message_id, r.input_tokens, r.cached_tokens, r.output_tokens, r.reasoning_tokens, r.total_tokens
@@ -374,7 +374,7 @@ impl SqliteStore {
                 "Offloaded ref not found: {clean}"
             )));
         }
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_one(
                 c,
                 "SELECT ref_id, source, preview, content, total_chars, created_at FROM offloaded_refs WHERE ref_id = ?1 AND conversation_id IS NULL",
@@ -396,7 +396,7 @@ impl SqliteStore {
                 "Offloaded ref not found: {clean}"
             )));
         }
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_one(
                 c,
                 "SELECT ref_id, source, preview, content, total_chars, created_at FROM offloaded_refs WHERE ref_id = ?1 AND conversation_id = ?2",
@@ -411,7 +411,7 @@ impl SqliteStore {
         let Some(conv) = opt_trimmed(Some(conversation_id)) else {
             return Ok(0);
         };
-        self.with_conn(|c| {
+        self.with_read(|c| {
             let count: i64 = c
                 .query_row(
                     "SELECT COUNT(*) FROM offloaded_refs WHERE conversation_id = ?1",

@@ -6,13 +6,14 @@ use std::collections::{HashMap, HashSet};
 
 use kernel::{
     effective_context, estimate_message_tokens, estimate_tokens, message_token_count, AppError,
-    AppResult, Attachment, BrowserControlState, BudgetLayers, Conversation, ConversationTreeView,
-    MessageNode, MessageRole, StreamingMessageSnapshot, TokenBudget, TokenUsage,
+    AppResult, Attachment, BudgetLayers, Conversation, ConversationTreeView, MessageNode,
+    MessageRole, StreamingMessageSnapshot, TokenBudget, TokenUsage,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
 use crate::context_store::{bump_context_epoch, copy_run_items, run_items_tokens};
+use crate::conversations::upsert_search_fts;
 use crate::repo::{exec_bool, now_iso, query_one, query_vec, RowExt};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -110,6 +111,32 @@ pub(crate) fn touch_conversation(
     .map(|_| ())
 }
 
+pub(crate) fn blank_node(
+    id: String,
+    conversation_id: String,
+    role: MessageRole,
+    content: String,
+) -> MessageNode {
+    MessageNode {
+        id,
+        conversation_id,
+        parent_id: None,
+        children_ids: Vec::new(),
+        active_child_id: None,
+        role,
+        model: None,
+        bot_id: None,
+        content,
+        reasoning: None,
+        reasoning_duration_ms: None,
+        muted_from_context: false,
+        token_count: 0,
+        attachments: Vec::new(),
+        token_usage: None,
+        created_at: String::new(),
+    }
+}
+
 fn map_message(row: &Row<'_>) -> AppResult<MessageNode> {
     let token_usage: Option<TokenUsage> = match row.col::<Option<String>>(13)? {
         Some(ref s) if !s.is_empty() => Some(serde_json::from_str(s)?),
@@ -178,6 +205,12 @@ pub(crate) fn insert_message_node(
         ],
     )
     .db()?;
+    upsert_search_fts(
+        tx,
+        tx.last_insert_rowid(),
+        &node.conversation_id,
+        &node.content,
+    )?;
 
     let now = now_iso();
     if let Some(pid) = &node.parent_id {
@@ -269,31 +302,23 @@ impl SqliteStore {
                 || format!("Message not found: {message_id}"),
                 |r| Ok((r.col(0)?, r.col(1)?)),
             )?;
-            let probe = MessageNode {
-                id: message_id.to_string(),
-                conversation_id: conv_id.clone(),
-                parent_id: None,
-                children_ids: Vec::new(),
-                active_child_id: None,
-                role: MessageRole::Assistant,
-                model: None,
-                bot_id: None,
-                content: content.to_string(),
-                reasoning: None,
-                reasoning_duration_ms: None,
-                muted_from_context: false,
-                token_count: 0,
-                attachments: serde_json::from_str(&att_json)?,
-                token_usage: None,
-                created_at: String::new(),
-            };
+            let mut probe = blank_node(
+                message_id.into(),
+                conv_id.clone(),
+                MessageRole::Assistant,
+                content.into(),
+            );
+            probe.attachments = serde_json::from_str(&att_json)?;
             let tokens = estimate_message_tokens(&probe)
                 .saturating_add(run_items_tokens(tx, message_id)?);
-            tx.execute(
-                "UPDATE message_nodes SET content = ?1, reasoning = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5",
-                params![content, reasoning, usage_json, i64::from(tokens), message_id],
-            )
-            .db()?;
+            let rowid: i64 = tx
+                .query_row(
+                    "UPDATE message_nodes SET content = ?1, reasoning = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5 RETURNING rowid",
+                    params![content, reasoning, usage_json, i64::from(tokens), message_id],
+                    |r| r.get(0),
+                )
+                .db()?;
+            upsert_search_fts(tx, rowid, &conv_id, content)?;
             touch_conversation(tx, &conv_id, &now_iso())
         })?;
         self.get_message_node(message_id)
@@ -447,7 +472,21 @@ impl SqliteStore {
                 )
                 .db()?;
             }
-            tx.execute("DELETE FROM message_nodes WHERE id = ?1", params![message_id]).db()?;
+            if let Some(rowid) = tx
+                .query_row(
+                    "DELETE FROM message_nodes WHERE id = ?1 RETURNING rowid",
+                    params![message_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()
+                .db()?
+            {
+                tx.execute(
+                    "DELETE FROM session_search_fts WHERE rowid = ?1",
+                    params![rowid],
+                )
+                .db()?;
+            }
             touch_conversation(tx, &conv_id, &now_iso())?;
             Ok(true)
         })
@@ -514,24 +553,28 @@ impl SqliteStore {
         attachments: Vec<Attachment>,
         token_usage: Option<TokenUsage>,
     ) -> AppResult<MessageNode> {
-        self.insert_message_node(&MessageNode {
-            id: Uuid::new_v4().to_string(),
-            conversation_id: conversation_id.to_string(),
-            parent_id,
-            children_ids: Vec::new(),
-            active_child_id: None,
+        let mut n = blank_node(
+            Uuid::new_v4().to_string(),
+            conversation_id.into(),
             role,
-            model,
-            bot_id: None,
             content,
+        );
+        (
+            n.parent_id,
+            n.model,
+            n.reasoning,
+            n.attachments,
+            n.token_usage,
+            n.created_at,
+        ) = (
+            parent_id,
+            model,
             reasoning,
-            reasoning_duration_ms: None,
-            muted_from_context: false,
-            token_count: 0,
             attachments,
             token_usage,
-            created_at: now_iso(),
-        })
+            now_iso(),
+        );
+        self.insert_message_node(&n)
     }
 
     pub fn switch_branch(
@@ -601,33 +644,22 @@ impl SqliteStore {
             }
             chain_rev.reverse();
 
-            let now = now_iso();
-            let forked = Conversation {
-                id: Uuid::new_v4().to_string(),
-                title: format!(
+            let mut forked = crate::conversations::blank_conversation(
+                format!(
                     "{} (Fork)",
                     source.title.chars().take(493).collect::<String>()
                 ),
-                parent_conversation_id: Some(source.id.clone()),
-                fork_message_id: target_id,
-                context_end_message_id: None,
-                workspace_owner_id: Some(
-                    source
-                        .workspace_owner_id
-                        .clone()
-                        .unwrap_or_else(|| source.id.clone()),
-                ),
-                workspace_root: None,
-                root_message_id: None,
-                skill_id: None,
-                browser_profile_id: None,
-                browser_space_id: None,
-                ssh_profile_id: None,
-                browser_control_state: BrowserControlState::Idle,
-                created_at: now.clone(),
-                updated_at: now,
-                ..source
-            };
+                source.active_model.clone(),
+                source.permission_mode,
+                source.reasoning_effort,
+                now_iso(),
+            );
+            forked.parent_conversation_id = Some(source.id.clone());
+            forked.fork_message_id = target_id;
+            forked.workspace_owner_id =
+                Some(source.workspace_owner_id.clone().unwrap_or(source.id));
+            (forked.tags, forked.worktree_path, forked.worktree_branch) =
+                (source.tags, source.worktree_path, source.worktree_branch);
             crate::conversations::insert_conversation(tx, &forked)?;
 
             let mut prev_new_id: Option<String> = None;

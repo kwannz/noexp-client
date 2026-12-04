@@ -8,8 +8,8 @@ use kernel::{AppError, AppResult, TodoItem, TodoPriority, WorkTaskItem, WorkTask
 use rusqlite::{params, Connection, Row};
 
 use crate::repo::{
-    decode_or, exec_bool, id_or_new, normalize_tags, now_iso, opt_trimmed, query_one, query_opt,
-    query_vec, require_non_empty, ts_or_now, RowExt, SqliteRepo,
+    decode_or, exec_bool, filter_by_tag, id_or_new, normalize_tags, now_iso, opt_trimmed,
+    query_one, query_opt, query_vec, require_non_empty, str_enum, ts_or_now, RowExt, SqliteRepo,
 };
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -26,43 +26,20 @@ const WORK_TASK_REPO: SqliteRepo<WorkTaskItem> = SqliteRepo {
     map: map_work_task,
 };
 
-fn todo_priority_str(p: TodoPriority) -> &'static str {
-    match p {
-        TodoPriority::Low => "low",
-        TodoPriority::Medium => "medium",
-        TodoPriority::High => "high",
-        TodoPriority::Urgent => "urgent",
-    }
-}
+str_enum!(todo_priority_str, parse_todo_priority, TodoPriority, default = TodoPriority::Medium;
+    TodoPriority::Low => "low" => TodoPriority::Low,
+    TodoPriority::Medium => "medium" => TodoPriority::Medium,
+    TodoPriority::High => "high" => TodoPriority::High,
+    TodoPriority::Urgent => "urgent" => TodoPriority::Urgent,
+);
 
-fn parse_todo_priority(raw: &str) -> TodoPriority {
-    match raw {
-        "low" => TodoPriority::Low,
-        "high" => TodoPriority::High,
-        "urgent" => TodoPriority::Urgent,
-        _ => TodoPriority::Medium,
-    }
-}
-
-fn task_status_str(st: WorkTaskStatus) -> &'static str {
-    match st {
-        WorkTaskStatus::Todo => "todo",
-        WorkTaskStatus::InProgress => "in_progress",
-        WorkTaskStatus::Review => "review",
-        WorkTaskStatus::Done => "done",
-        WorkTaskStatus::Blocked => "blocked",
-    }
-}
-
-fn parse_task_status(raw: &str) -> WorkTaskStatus {
-    match raw {
-        "in_progress" => WorkTaskStatus::InProgress,
-        "review" => WorkTaskStatus::Review,
-        "done" => WorkTaskStatus::Done,
-        "blocked" => WorkTaskStatus::Blocked,
-        _ => WorkTaskStatus::Todo,
-    }
-}
+str_enum!(task_status_str, parse_task_status, WorkTaskStatus, default = WorkTaskStatus::Todo;
+    WorkTaskStatus::Todo => "todo" => WorkTaskStatus::Todo,
+    WorkTaskStatus::InProgress => "in_progress" => WorkTaskStatus::InProgress,
+    WorkTaskStatus::Review => "review" => WorkTaskStatus::Review,
+    WorkTaskStatus::Done => "done" => WorkTaskStatus::Done,
+    WorkTaskStatus::Blocked => "blocked" => WorkTaskStatus::Blocked,
+);
 
 fn map_todo(row: &Row<'_>) -> AppResult<TodoItem> {
     Ok(TodoItem {
@@ -102,16 +79,6 @@ fn map_work_task(row: &Row<'_>) -> AppResult<WorkTaskItem> {
         created_at: row.col(11)?,
         updated_at: row.col(12)?,
     })
-}
-
-fn filter_by_tag<T>(items: Vec<T>, tag: Option<&str>, tags_of: fn(&T) -> &[String]) -> Vec<T> {
-    let Some(tf) = opt_trimmed(tag).map(str::to_lowercase) else {
-        return items;
-    };
-    items
-        .into_iter()
-        .filter(|it| tags_of(it).iter().any(|t| t == &tf))
-        .collect()
 }
 
 fn clean_unique_strings(items: &[String]) -> Vec<String> {
@@ -224,7 +191,7 @@ impl SqliteStore {
              ORDER BY done ASC, CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END ASC, updated_at DESC"
         );
         let items =
-            self.with_conn(|c| query_vec(c, &sql, params![i64::from(include_done)], map_todo))?;
+            self.with_read(|c| query_vec(c, &sql, params![i64::from(include_done)], map_todo))?;
         Ok(filter_by_tag(items, tag, |it| &it.tags))
     }
 
@@ -263,7 +230,7 @@ impl SqliteStore {
         assigned_role: Option<&str>,
         tag: Option<&str>,
     ) -> AppResult<Vec<WorkTaskItem>> {
-        let items = self.with_conn(|c| {
+        let items = self.with_read(|c| {
             WORK_TASK_REPO.list_where(
                 c,
                 "(?1 IS NULL OR status = ?1) AND (?2 IS NULL OR assigned_role = ?2)",
@@ -274,7 +241,7 @@ impl SqliteStore {
     }
 
     pub fn get_work_task(&self, task_id: &str) -> AppResult<WorkTaskItem> {
-        self.with_conn(|c| WORK_TASK_REPO.get(c, task_id))
+        self.with_read(|c| WORK_TASK_REPO.get(c, task_id))
     }
 
     pub fn save_work_task(&self, task: &WorkTaskItem) -> AppResult<WorkTaskItem> {

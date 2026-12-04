@@ -162,10 +162,10 @@ fn record_version(
 
 impl SqliteStore {
     pub fn list_schedule_jobs(&self) -> AppResult<Vec<ScheduleJob>> {
-        self.with_conn(|c| JOB_REPO.list(c))
+        self.with_read(|c| JOB_REPO.list(c))
     }
     pub fn get_schedule_job(&self, job_id: &str) -> AppResult<ScheduleJob> {
-        self.with_conn(|c| JOB_REPO.get(c, job_id))
+        self.with_read(|c| JOB_REPO.get(c, job_id))
     }
     pub fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool> {
         self.with_conn(|c| JOB_REPO.delete(c, job_id))
@@ -287,7 +287,7 @@ impl SqliteStore {
         limit: usize,
     ) -> AppResult<Vec<ScheduleRunRecord>> {
         let cap = limit.clamp(1, 500) as i64;
-        self.with_conn(|c| {
+        self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT id, job_id, run_id, status, summary, error_code, started_at, finished_at, duration_ms
@@ -311,7 +311,7 @@ impl SqliteStore {
     }
 
     pub fn list_schedule_versions(&self, job_id: &str) -> AppResult<ScheduleVersionHistory> {
-        let versions = self.with_conn(|c| {
+        let versions = self.with_read(|c| {
             query_vec(
                 c,
                 "SELECT revision, saved_at, definition FROM schedule_versions WHERE job_id = ?1 ORDER BY revision DESC",

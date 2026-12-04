@@ -1,26 +1,140 @@
-//! 职责：封装基于 SQLite（WAL 读写分离连接）、`SecretBackend` 与动态模型目录校验（`GW-MODELS`）的核心持久化存储 `SqliteStore` 及全局配置读写。
+//! 职责：封装基于 SQLite（WAL 只读连接池 + 写连接）、`SecretBackend` 与模型目录缓存（`GW-MODELS`）的核心存储 `SqliteStore` 及全局配置读写。
 //! 边界与依赖：依赖 `rusqlite`、`kernel`、`crate::migrations` 与 `crate::secrets`，向上通过 `kernel::Store` 暴露给 `core`/`app`。
-//! 核心不变量/约束：打开文件库时校验 `SchemaFingerprint` 并在漂移时先无损归档 `.bak.<ts>`；绝不在 SQLite 中持久化明文密钥。
+//! 核心不变量/约束：打开文件库时校验 `SchemaFingerprint` 并在漂移时先无损归档 `.bak.<ts>`；只读池恒设 `query_only = ON`；绝不在 SQLite 中存明文密钥。
 
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, params_from_iter, types::Value as SqlVal, Connection, OpenFlags};
 
 use crate::migrations::LegacyArchiveNotice;
-use crate::repo::{decode_or, now_iso, opt_trimmed};
+use crate::repo::{decode_or, decode_strict, now_iso, opt_trimmed, query_vec, RowExt};
 use crate::secrets::{KeyringSecretStore, SecretBackendMode};
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, ErrorClass, GlobalConfig};
+use kernel::{
+    AppError, AppResult, ErrorClass, FanoutSessionView, GlobalConfig, InterruptedRunInfo,
+    ModelSpec, QueuedMessage,
+};
 
 const MAX_API_KEY_CHARS: usize = 256;
 const NOT_SYNCED: &str = "MDL-001";
 const NOT_OFFERED: &str = "MDL-002";
+const READ_POOL_MAX: usize = 4;
+const READ_PRAGMAS: &str = "PRAGMA query_only = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -16000; PRAGMA mmap_size = 268435456; PRAGMA temp_store = MEMORY;";
+
+#[derive(Debug, Clone)]
+pub struct StartupRecoveryReport {
+    pub interrupted_runs: Vec<InterruptedRunInfo>,
+    pub in_progress_run_count: usize,
+    pub interrupted_fanouts: Vec<FanoutSessionView>,
+    pub orphaned_queued_messages: Vec<QueuedMessage>,
+}
+
+pub(crate) struct ReadConnPool {
+    db_path: PathBuf,
+    pragmas: &'static str,
+    max_size: usize,
+    idle: Mutex<Vec<Connection>>,
+    created: AtomicUsize,
+    cond: Condvar,
+}
+
+pub(crate) struct PooledReadConn<'a> {
+    pool: &'a ReadConnPool,
+    conn: Option<Connection>,
+}
+
+impl Drop for PooledReadConn<'_> {
+    fn drop(&mut self) {
+        if let (Some(conn), Ok(mut idle)) = (self.conn.take(), self.pool.idle.lock()) {
+            idle.push(conn);
+            self.pool.cond.notify_one();
+        }
+    }
+}
+
+impl PooledReadConn<'_> {
+    pub(crate) fn conn(&self) -> &Connection {
+        self.conn.as_ref().expect("pooled connection present")
+    }
+}
+
+impl ReadConnPool {
+    fn open(path: &Path, max_size: usize) -> AppResult<Self> {
+        Self::open_with_pragmas(path, max_size, READ_PRAGMAS)
+    }
+
+    pub(crate) fn open_with_pragmas(
+        path: &Path,
+        max_size: usize,
+        pragmas: &'static str,
+    ) -> AppResult<Self> {
+        let warm = Self::open_one(path, pragmas)?;
+        Ok(Self {
+            db_path: path.to_path_buf(),
+            pragmas,
+            max_size: max_size.max(1),
+            idle: Mutex::new(vec![warm]),
+            created: AtomicUsize::new(1),
+            cond: Condvar::new(),
+        })
+    }
+
+    fn open_one(path: &Path, pragmas: &str) -> AppResult<Connection> {
+        let c = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .db()?;
+        c.execute_batch(pragmas).db()?;
+        Ok(c)
+    }
+
+    pub(crate) fn acquire(&self) -> AppResult<PooledReadConn<'_>> {
+        let mut idle = self
+            .idle
+            .lock()
+            .map_err(|e| AppError::Storage(format!("Database read pool mutex poisoned: {e}")))?;
+        loop {
+            if let Some(conn) = idle.pop() {
+                return Ok(PooledReadConn {
+                    pool: self,
+                    conn: Some(conn),
+                });
+            }
+            let cur = self.created.load(Ordering::Acquire);
+            if cur < self.max_size
+                && self
+                    .created
+                    .compare_exchange(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                drop(idle);
+                return match Self::open_one(&self.db_path, self.pragmas) {
+                    Ok(conn) => Ok(PooledReadConn {
+                        pool: self,
+                        conn: Some(conn),
+                    }),
+                    Err(err) => {
+                        self.created.fetch_sub(1, Ordering::AcqRel);
+                        self.cond.notify_one();
+                        Err(err)
+                    }
+                };
+            }
+            idle = self
+                .cond
+                .wait(idle)
+                .map_err(|e| AppError::Storage(format!("Database read pool wait poisoned: {e}")))?;
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct SqliteStore {
     conn: Arc<Mutex<Connection>>,
-    read_conn: Option<Arc<Mutex<Connection>>>,
+    read_pool: Option<Arc<ReadConnPool>>,
     secrets: Arc<KeyringSecretStore>,
     legacy_archive_notice: Option<Arc<LegacyArchiveNotice>>,
 }
@@ -111,28 +225,20 @@ impl SqliteStore {
         let (conn, notice) = crate::migrations::open_or_archive_canonical(p)?;
         let mut store = Self {
             conn: Arc::new(Mutex::new(conn)),
-            read_conn: None,
+            read_pool: None,
             secrets,
             legacy_archive_notice: notice.map(Arc::new),
         };
         store.configure_pragmas(false)?;
         store.init_schema()?;
-        let read_conn = Connection::open_with_flags(
-            p,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .db()?;
-        read_conn.execute_batch(
-            "PRAGMA query_only = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY;",
-        ).db()?;
-        store.read_conn = Some(Arc::new(Mutex::new(read_conn)));
+        store.read_pool = Some(Arc::new(ReadConnPool::open(p, READ_POOL_MAX)?));
         Ok(store)
     }
 
     pub fn open_in_memory() -> AppResult<Self> {
         let store = Self {
             conn: Arc::new(Mutex::new(Connection::open_in_memory().db()?)),
-            read_conn: None,
+            read_pool: None,
             secrets: Arc::new(KeyringSecretStore::in_memory()),
             legacy_archive_notice: None,
         };
@@ -152,12 +258,10 @@ impl SqliteStore {
             .map_err(|e| AppError::Storage(format!("Database mutex poisoned: {e}")))
     }
 
-    pub(super) fn lock_read_conn(&self) -> AppResult<MutexGuard<'_, Connection>> {
-        match self.read_conn.as_ref() {
-            Some(rc) => rc
-                .lock()
-                .map_err(|e| AppError::Storage(format!("Database read mutex poisoned: {e}"))),
-            None => self.lock_conn(),
+    pub(super) fn run_read<T>(&self, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
+        match self.read_pool.as_ref() {
+            Some(pool) => f(pool.acquire()?.conn()),
+            None => f(&*self.lock_conn()?),
         }
     }
 
@@ -165,7 +269,7 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         if !in_memory {
             conn.execute_batch(
-                "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY;",
+                "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16000; PRAGMA mmap_size = 268435456; PRAGMA temp_store = MEMORY;",
             )
             .db()?;
         }
@@ -174,32 +278,58 @@ impl SqliteStore {
     }
 
     pub fn init_schema(&self) -> AppResult<()> {
-        let mut conn = self.lock_conn()?;
-        crate::migrations::ensure_canonical_in_place(&mut conn)?;
-        let exists: i64 = conn
-            .query_row("SELECT COUNT(*) FROM global_config WHERE id = 1", [], |r| {
-                r.get(0)
-            })
-            .db()?;
-        if exists == 0 {
-            let d = GlobalConfig::default();
-            conn.execute(
-                "INSERT INTO global_config (id, gateway_base_url, api_key, global_user_rules, default_model, max_self_heal_retries, auxiliary_model, commit_model)
-                 VALUES (1, ?1, '', ?2, ?3, ?4, ?3, ?3)",
-                params![d.gateway_base_url, d.global_user_rules, d.default_model, d.max_self_heal_retries],
+        let needs_fts_backfill = {
+            let mut conn = self.lock_conn()?;
+            crate::migrations::ensure_canonical_in_place(&mut conn)?;
+            let exists: i64 = conn
+                .query_row("SELECT COUNT(*) FROM global_config WHERE id = 1", [], |r| {
+                    r.get(0)
+                })
+                .db()?;
+            if exists == 0 {
+                let d = GlobalConfig::default();
+                conn.execute(
+                    "INSERT INTO global_config (id, gateway_base_url, api_key, global_user_rules, default_model, max_self_heal_retries, auxiliary_model, commit_model)
+                     VALUES (1, ?1, '', ?2, ?3, ?4, ?3, ?3)",
+                    params![d.gateway_base_url, d.global_user_rules, d.default_model, d.max_self_heal_retries],
+                )
+                .db()?;
+            }
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM conversations) AND NOT EXISTS(SELECT 1 FROM session_search_fts)",
+                [],
+                |r| r.get::<_, bool>(0),
             )
-            .db()?;
+            .db()?
+        };
+        if needs_fts_backfill {
+            self.session_index_projection().rebuild_all()?;
         }
         Ok(())
     }
 
     pub fn record_model_directory(&self, model_ids: &[String]) -> AppResult<()> {
         self.in_tx(|tx| {
-            tx.execute("DELETE FROM model_directory", []).db()?;
+            let clean: Vec<&str> = model_ids
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if clean.is_empty() {
+                tx.execute("DELETE FROM model_directory", []).db()?;
+                return Ok(());
+            }
+            let placeholders = vec!["?"; clean.len()].join(",");
+            tx.execute(
+                &format!("DELETE FROM model_directory WHERE model_id NOT IN ({placeholders})"),
+                params_from_iter(clean.iter().map(|s| SqlVal::Text((*s).to_owned()))),
+            )
+            .db()?;
             let now = now_iso();
-            for id in model_ids {
+            for id in clean {
                 tx.execute(
-                    "INSERT OR IGNORE INTO model_directory (model_id, synced_at) VALUES (?1, ?2)",
+                    "INSERT INTO model_directory (model_id, synced_at) VALUES (?1, ?2)
+                     ON CONFLICT(model_id) DO UPDATE SET synced_at = excluded.synced_at",
                     params![id, now],
                 )
                 .db()?;
@@ -208,22 +338,63 @@ impl SqliteStore {
         })
     }
 
+    // integration-test-hook: SWR model catalog persistence wired by Phase 5-7 integrator (crates/store/tests/integration_cases/global_search.rs)
+    pub fn save_model_catalog_cache(&self, models: &[ModelSpec]) -> AppResult<()> {
+        self.in_tx(|tx| {
+            tx.execute("DELETE FROM model_directory", []).db()?;
+            let now = now_iso();
+            for spec in models {
+                let id = spec.id.trim();
+                if !id.is_empty() {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO model_directory (model_id, synced_at, spec_json) VALUES (?1, ?2, ?3)",
+                        params![id, now, serde_json::to_string(spec)?],
+                    )
+                    .db()?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    // integration-test-hook: SWR model catalog persistence wired by Phase 5-7 integrator (crates/store/tests/integration_cases/global_search.rs)
+    pub fn load_model_catalog_cache(&self) -> AppResult<Vec<ModelSpec>> {
+        self.with_read(|c| {
+            query_vec(
+                c,
+                "SELECT spec_json FROM model_directory WHERE spec_json IS NOT NULL ORDER BY rowid ASC",
+                [],
+                |r| decode_strict(&r.col::<String>(0)?, "model_directory.spec_json"),
+            )
+        })
+    }
+
+    pub fn recover_startup_state(&self) -> AppResult<StartupRecoveryReport> {
+        self.in_tx(|tx| {
+            Ok(StartupRecoveryReport {
+                interrupted_runs: crate::run_trace::recover_interrupted_runs_tx(tx)?,
+                in_progress_run_count: crate::run_trace::count_in_progress_runs_conn(tx)?,
+                interrupted_fanouts: crate::workflows::recover_interrupted_fanouts_tx(tx)?,
+                orphaned_queued_messages:
+                    crate::message_queue::recover_orphaned_dispatched_messages_tx(tx)?,
+            })
+        })
+    }
+
     pub fn require_offered_model(&self, model_id: &str) -> AppResult<()> {
-        require_offered(&*self.lock_read_conn()?, model_id)
+        self.with_read(|c| require_offered(c, model_id))
     }
 
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
-        self.load_config_row(match self.secrets.get_api_key()? {
-            Some(k) => k,
-            None => String::new(),
-        })
+        self.load_config_row(self.secrets.get_api_key()?.unwrap_or_else(String::new))
     }
 
     pub fn get_config_without_secret(&self) -> AppResult<GlobalConfig> {
-        self.load_config_row(match self.secrets.get_cached_api_key() {
-            Some(k) => k,
-            None => String::new(),
-        })
+        self.load_config_row(
+            self.secrets
+                .get_cached_api_key()
+                .unwrap_or_else(String::new),
+        )
     }
 
     pub fn last_secret_op(&self) -> crate::SecretLastOp {
@@ -246,8 +417,8 @@ impl SqliteStore {
                 "UPDATE global_config SET gateway_key_needs_replacement=0 WHERE id=1",
                 [],
             )
-            .db()?;
-        Ok(())
+            .db()
+            .map(|_| ())
     }
     pub fn gateway_key_source(&self) -> AppResult<Option<String>> {
         self.secrets.key_source()
@@ -263,8 +434,8 @@ impl SqliteStore {
             secret.masked_hint(),
             self.secrets.is_degraded(),
         );
-        self.lock_read_conn()?
-            .query_row(
+        self.with_read(|c| {
+            c.query_row(
                 "SELECT NULL, global_user_rules, default_model, max_self_heal_retries, default_permission_mode,
                         command_allow_prefixes_json, command_deny_prefixes_json, strict_grounding,
                         auxiliary_model, commit_model, default_reasoning_effort, commit_style,
@@ -319,6 +490,7 @@ impl SqliteStore {
                 },
             )
             .db()
+        })
     }
 
     pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
@@ -342,14 +514,14 @@ impl SqliteStore {
         }
         config.compaction.validate()?;
 
-        let pending_key: bool = self
-            .lock_read_conn()?
-            .query_row(
+        let pending_key: bool = self.with_read(|c| {
+            c.query_row(
                 "SELECT gateway_key_needs_replacement FROM global_config WHERE id=1",
                 [],
                 |r| r.get(0),
             )
-            .db()?;
+            .db()
+        })?;
         if !trimmed_key.is_empty() {
             self.secrets.set_api_key(trimmed_key)?;
         } else if !config.has_api_key && !pending_key {
