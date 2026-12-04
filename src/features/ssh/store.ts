@@ -1,12 +1,15 @@
+/**
+ * 职责：SSH 远端主机配置、连接生命周期、端口转发及会话绑定映射（`conversationId -> profileId`）的唯一状态源。
+ * 边界与依赖：依赖 `zustand`、`@/core/bindings`、`@/core/transport` 与 `@/core/log`。
+ * 核心不变量/约束：加载主机列表与会话绑定彼此独立容错（`loadError`/`bindingsError` 分离）；最后一个绑定会话释放主机时自动断开连接与转发。
+ */
 import { create } from "zustand";
 import type { Conversation, SshConfigAlias, SshHostConfig, SshHostSummary } from "@/core/bindings";
-import { ipc } from "@/core/transport";
 import { logWarn } from "@/core/log";
+import { ipc } from "@/core/transport";
 
-/** Which SSH host each conversation works on, from the conversation records; absent is local. */
-function bindingsOf(conversations: Conversation[]): Record<string, string> {
-  return Object.fromEntries(conversations.flatMap((c) => (c.sshProfileId ? [[c.id, c.sshProfileId]] : [])));
-}
+const bindingsOf = (conversations: Conversation[]): Record<string, string> =>
+  Object.fromEntries(conversations.flatMap((c) => (c.sshProfileId ? [[c.id, c.sshProfileId]] : [])));
 
 export interface ConnectServerInput {
   alias: string;
@@ -18,15 +21,10 @@ export interface ConnectServerInput {
 interface SshStore {
   profiles: SshHostSummary[];
   aliases: SshConfigAlias[];
-  /** Why the saved servers could not be listed. */
   loadError: unknown;
-  /** Why the conversations' server bindings could not be read; while set, a conversation's environment is unknown. */
   bindingsError: unknown;
-  /** The raw failure, shown through `describeAppError`; null when there is none. */
   aliasError: unknown;
-  /** conversation id -> SSH profile id, as stored on each conversation by the backend. */
   bindings: Record<string, string>;
-  /** Loads the saved servers and every conversation's server binding, each on its own so one failure never hides the other. */
   load: () => Promise<void>;
   loadAliases: () => Promise<void>;
   upsert: (summary: SshHostSummary) => void;
@@ -37,65 +35,46 @@ interface SshStore {
   setRemoteDir: (profileId: string, remoteDir: string | null) => Promise<SshHostSummary>;
   addForward: (profileId: string, localPort: number, remotePort: number) => Promise<SshHostSummary>;
   cancelForward: (profileId: string, localPort: number, remotePort: number) => Promise<SshHostSummary>;
-  /** Saves a new server (or reuses the saved one with the same destination), connects it and sets its directory. */
   connectServer: (input: ConnectServerInput) => Promise<SshHostSummary>;
-  /**
-   * Moves a conversation to `profileId` (or back to local with null). A host no other
-   * conversation uses any more is disconnected, which ends its remote commands and forwards;
-   * the disconnected summary is returned so the caller can say so.
-   */
   bind: (conversationId: string, profileId: string | null) => Promise<SshHostSummary | null>;
-  /**
-   * Records that the backend already moved the conversation to local (binding a local folder
-   * does that in the same step) and releases the host like `bind` does.
-   */
   boundLocally: (conversationId: string) => Promise<SshHostSummary | null>;
 }
 
-const configOf = (summary: SshHostSummary, change: Partial<SshHostConfig> = {}): SshHostConfig => ({
+export const sshHostConfigOf = (summary: SshHostSummary, change: Partial<SshHostConfig> = {}): SshHostConfig => ({
   id: summary.id, alias: summary.alias, label: summary.label, readOnlyMode: summary.readOnlyMode,
   updatedAt: summary.updatedAt, remoteDir: summary.remoteDir ?? null, ...change,
 });
 
 export const useSshStore = create<SshStore>((set, get) => {
   const apply = (summary: SshHostSummary) => { get().upsert(summary); return summary; };
-  /** Mirrors a stored binding; a host no other conversation uses any more is disconnected. */
+  const isLive = (host: SshHostSummary | undefined) => Boolean(host && (host.state === "connected" || host.state === "reconnecting"));
   const applyBinding = async (conversationId: string, profileId: string | null) => {
     const previous = get().bindings[conversationId] ?? null;
     const bindings = { ...get().bindings };
-    if (profileId) bindings[conversationId] = profileId; else delete bindings[conversationId];
+    if (profileId) bindings[conversationId] = profileId;
+    else delete bindings[conversationId];
     set({ bindings });
     if (!previous || previous === profileId || Object.values(bindings).includes(previous)) return null;
-    const host = get().profiles.find((p) => p.id === previous);
-    if (!host || (host.state !== "connected" && host.state !== "reconnecting")) return null;
-    return get().disconnect(previous);
+    return isLive(get().profiles.find((p) => p.id === previous)) ? get().disconnect(previous) : null;
   };
+
   return {
-    profiles: [],
-    aliases: [],
-    loadError: null,
-    bindingsError: null,
-    aliasError: null,
-    bindings: {},
+    profiles: [], aliases: [], loadError: null, bindingsError: null, aliasError: null, bindings: {},
     async load() {
       await Promise.all([
-        ipc.listSshProfiles().then((profiles) => set({ profiles, loadError: null }), (err: unknown) => {
-          logWarn("ssh", "list_profiles_failed", err);
-          set({ loadError: err });
-        }),
-        ipc.listConversations(null).then((conversations) => set({ bindings: bindingsOf(conversations), bindingsError: null }), (err: unknown) => {
-          logWarn("ssh", "list_bindings_failed", err);
-          set({ bindingsError: err });
-        }),
+        ipc.listSshProfiles().then(
+          (profiles) => set({ profiles, loadError: null }),
+          (err: unknown) => { logWarn("ssh", "list_profiles_failed", err); set({ loadError: err }); },
+        ),
+        ipc.listConversations(null).then(
+          (conversations) => set({ bindings: bindingsOf(conversations), bindingsError: null }),
+          (err: unknown) => { logWarn("ssh", "list_bindings_failed", err); set({ bindingsError: err }); },
+        ),
       ]);
     },
     async loadAliases() {
-      try {
-        set({ aliases: await ipc.listSshConfigAliases(), aliasError: null });
-      } catch (err) {
-        logWarn("ssh", "list_config_aliases_failed", err);
-        set({ aliasError: err });
-      }
+      try { set({ aliases: await ipc.listSshConfigAliases(), aliasError: null }); }
+      catch (err) { logWarn("ssh", "list_config_aliases_failed", err); set({ aliasError: err }); }
     },
     upsert(summary) {
       set((state) => {
@@ -106,45 +85,29 @@ export const useSshStore = create<SshStore>((set, get) => {
         return { profiles };
       });
     },
-    async save(profile) { return apply(await ipc.saveSshProfile(profile)); },
+    save: async (profile) => apply(await ipc.saveSshProfile(profile)),
     async remove(profileId) {
-      const host = get().profiles.find((p) => p.id === profileId);
-      if (host && (host.state === "connected" || host.state === "reconnecting")) await get().disconnect(profileId);
+      if (isLive(get().profiles.find((p) => p.id === profileId))) await get().disconnect(profileId);
       await ipc.deleteSshProfile(profileId);
-      // The backend makes the deleted server's conversations local; mirror that here.
       set((state) => ({
         profiles: state.profiles.filter((p) => p.id !== profileId),
         bindings: Object.fromEntries(Object.entries(state.bindings).filter(([, id]) => id !== profileId)),
       }));
     },
-    async connect(profileId, readOnlyMode) {
-      return apply(await ipc.connectSshProfile({ profileId, readOnlyMode }));
-    },
-    async disconnect(profileId) { return apply(await ipc.disconnectSshProfile(profileId)); },
-    async setRemoteDir(profileId, remoteDir) {
-      return apply(await ipc.setSshRemoteDir({ profileId, remoteDir }));
-    },
-    async addForward(profileId, localPort, remotePort) {
-      return apply(await ipc.addSshPortForward({ profileId, localPort, remotePort }));
-    },
-    async cancelForward(profileId, localPort, remotePort) {
-      return apply(await ipc.cancelSshPortForward({ profileId, localPort, remotePort }));
-    },
+    connect: async (profileId, readOnlyMode) => apply(await ipc.connectSshProfile({ profileId, readOnlyMode })),
+    disconnect: async (profileId) => apply(await ipc.disconnectSshProfile(profileId)),
+    setRemoteDir: async (profileId, remoteDir) => apply(await ipc.setSshRemoteDir({ profileId, remoteDir })),
+    addForward: async (profileId, localPort, remotePort) => apply(await ipc.addSshPortForward({ profileId, localPort, remotePort })),
+    cancelForward: async (profileId, localPort, remotePort) => apply(await ipc.cancelSshPortForward({ profileId, localPort, remotePort })),
     async connectServer({ alias, label, readOnlyMode, remoteDir }) {
       const existing = get().profiles.find((p) => p.alias === alias);
       const saved = await get().save(existing
-        ? configOf(existing, { readOnlyMode, label: label.trim() || existing.label })
+        ? sshHostConfigOf(existing, { readOnlyMode, label: label.trim() || existing.label })
         : { id: "", alias, label: label.trim() || alias, readOnlyMode, updatedAt: new Date().toISOString(), remoteDir: null });
       const connected = await get().connect(saved.id, readOnlyMode);
       return remoteDir.trim() ? get().setRemoteDir(saved.id, remoteDir.trim()) : connected;
     },
-    async bind(conversationId, profileId) {
-      // Stored on the conversation first: a failure throws to the caller and changes nothing here.
-      const stored = await ipc.bindConversationSsh({ conversationId, profileId });
-      return applyBinding(conversationId, stored.sshProfileId ?? null);
-    },
-    async boundLocally(conversationId) { return applyBinding(conversationId, null); },
+    bind: async (conversationId, profileId) => applyBinding(conversationId, (await ipc.bindConversationSsh({ conversationId, profileId })).sshProfileId ?? null),
+    boundLocally: (conversationId) => applyBinding(conversationId, null),
   };
 });
-
-export { configOf as sshHostConfigOf };

@@ -1,58 +1,32 @@
-import { describeAppError } from "@/core/errors";
+/**
+ * 职责：对话消息流主视图（O(log N) 虚拟滚动、自动吸底跟随、空态示例卡片、子运行委派轨迹与记忆一键撤销横幅）。
+ * 边界与依赖：归属 `src/features/chat/`，依赖 `./ChatMessageItem`、`./virtualList`、`./autoFollowScroll` 与 `@/core/transport`。
+ * 核心不变量/约束：流式吸底期间直接通过 DOM 引用跟随而不触发额外全表重渲染；回调稳定化保持子项 `memo` 命中。
+ */
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  ArrowDown,
-  Box,
-  Brain,
-  ChevronDown,
-  ChevronRight,
-  Code2,
-  GitBranch,
-  KeyRound,
-  Layers,
-  RotateCcw,
-  Sparkles,
-  X,
+  AlertTriangle, ArrowDown, Box, Brain, ChevronDown, ChevronRight,
+  Code2, GitBranch, KeyRound, Layers, RotateCcw, Sparkles, X,
 } from "lucide-react";
-import type {
-  RunPhase,
-  InterruptedRunInfo,
-  MemoryEntry,
-  MessageNode,
-  Skill,
-} from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import type { InterruptedRunInfo, MemoryEntry, MessageNode, RunPhase, Skill } from "@/core/bindings";
+import { describeAppError } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
-import { Badge, Button } from "@/ui/primitives";
 import { Presence, PRESS_TRANSITION } from "@/ui/motion";
+import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
+import { createAutoFollowScrollController } from "@/features/chat/autoFollowScroll";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
 import { DelegateCard } from "@/features/chat/DelegateCard";
-import {
-  extractDelegateCardsFromContent,
-  extractDelegateCardsFromTraceEvents,
-  type ParsedDelegateResult,
-} from "@/features/chat/delegateEvidence";
-import {
-  buildContinueInterruptedPrompt,
-  indexInterruptedRunsByMessage,
-} from "@/features/chat/interruptedRun";
-import {
-  selectChatDraft, resolveQuickPromptClick,
-  useChatStore,
-} from "@/features/chat/store";
-import {
-  computeItemScrollOffset,
-  computeVirtualWindow,
-  DEFAULT_MESSAGE_GAP_PX,
-  DEFAULT_OVERSCAN_ITEMS,
-  estimateMessageHeight,
-} from "@/features/chat/virtualList";
-import { createAutoFollowScrollController } from "@/features/chat/autoFollowScroll";
-import { logWarn } from "@/core/log";
+import { extractDelegateCardsFromContent, extractDelegateCardsFromTraceEvents, type ParsedDelegateResult } from "@/features/chat/delegateEvidence";
 import { useGroupStore } from "@/features/chat/groupStore";
+import { buildContinueInterruptedPrompt, indexInterruptedRunsByMessage } from "@/features/chat/interruptedRun";
+import { resolveQuickPromptClick, selectChatDraft, useChatStore } from "@/features/chat/store";
+import {
+  computeItemScrollOffset, computeVirtualWindow, DEFAULT_MESSAGE_GAP_PX, DEFAULT_OVERSCAN_ITEMS, estimateMessageHeight,
+} from "@/features/chat/virtualList";
 
 interface ChatStreamProps {
   emptyView: "examples" | "main" | "side" | null;
@@ -80,9 +54,7 @@ interface ChatStreamProps {
   workflowPlanSlot?: ReactNode;
 }
 
-const STARTER_CARDS: Array<{
-  icon: typeof Box; badgeKey: TranslationKey; titleKey: TranslationKey; promptKey: TranslationKey;
-}> = [
+const STARTER_CARDS: Array<{ icon: typeof Box; badgeKey: TranslationKey; titleKey: TranslationKey; promptKey: TranslationKey }> = [
   { icon: Box, badgeKey: "starter.shenron.badge", titleKey: "starter.shenron.title", promptKey: "starter.shenron.prompt" },
   { icon: Sparkles, badgeKey: "starter.dashboard.badge", titleKey: "starter.dashboard.title", promptKey: "starter.dashboard.prompt" },
   { icon: Code2, badgeKey: "starter.react.badge", titleKey: "starter.react.title", promptKey: "starter.react.prompt" },
@@ -90,154 +62,74 @@ const STARTER_CARDS: Array<{
 ];
 
 export function ChatStream({
-  emptyView,
-  conversationId,
-  activePath,
-  nodes,
-  activePreset,
-  streamingMessageId,
-  harnessPhase,
-  hasApiKey,
-  gatewayLabel,
-  scrollSignal,
-  onOpenSettings,
-  onSwitchBranch,
-  onRetryWithModel,
-  onForkFromMessage,
-  onReturnToParent,
-  contextEndMessageId,
-  onToggleMute,
-  onPreviewArtifact,
-  onQuickPrompt,
-  interruptedRuns,
-  onContinueInterruptedRun,
-  groundingWarningsByMessage,
-  workflowPlanSlot,
+  emptyView, conversationId, activePath, nodes, activePreset, streamingMessageId,
+  harnessPhase, hasApiKey, gatewayLabel, scrollSignal, onOpenSettings, onSwitchBranch,
+  onRetryWithModel, onForkFromMessage, onReturnToParent, contextEndMessageId, onToggleMute,
+  onPreviewArtifact, onQuickPrompt, interruptedRuns, onContinueInterruptedRun, groundingWarningsByMessage, workflowPlanSlot,
 }: ChatStreamProps) {
   const { t, locale } = useI18n();
   const groupBots = useGroupStore((state) => (conversationId ? state.groups[conversationId]?.bots : undefined));
-  const tr = t;
   const { referenceIds, referenceEnd } = useMemo(() => {
-    const referenceIds = new Set<string>();
+    const ids = new Set<string>();
     let node = contextEndMessageId ? nodes[contextEndMessageId] : undefined;
-    while (node && !referenceIds.has(node.id)) {
-      referenceIds.add(node.id);
+    while (node && !ids.has(node.id)) {
+      ids.add(node.id);
       node = node.parentId ? nodes[node.parentId] : undefined;
     }
-    const last = activePath.reduce<string | null>((end, message) => referenceIds.has(message.id) ? message.id : end, null);
-    return { referenceIds, referenceEnd: last };
+    const last = activePath.reduce<string | null>((end, m) => (ids.has(m.id) ? m.id : end), null);
+    return { referenceIds: ids, referenceEnd: last };
   }, [activePath, contextEndMessageId, nodes]);
+
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
   const [rememberedEntries, setRememberedEntries] = useState<MemoryEntry[]>([]);
   const [undoingMemoryId, setUndoingMemoryId] = useState<string | null>(null);
   const [undoMemoryError, setUndoMemoryError] = useState<string | null>(null);
-  const [traceDelegateCards, setTraceDelegateCards] = useState<
-    ParsedDelegateResult[]
-  >([]);
+  const [traceDelegateCards, setTraceDelegateCards] = useState<ParsedDelegateResult[]>([]);
   const [delegatesExpanded, setDelegatesExpanded] = useState(true);
-  const [highlightedMessageId, setHighlightedMessageId] = useState<
-    string | null
-  >(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const locateRafRef = useRef<number | null>(null);
-  const [pendingStarter, setPendingStarter] = useState<{
-    title: string;
-    prompt: string;
-  } | null>(null);
-  const [branchDirByParent, setBranchDirByParent] = useState<
-    Record<string, -1 | 1>
-  >({});
+  const [pendingStarter, setPendingStarter] = useState<{ title: string; prompt: string } | null>(null);
+  const [branchDirByParent, setBranchDirByParent] = useState<Record<string, -1 | 1>>({});
 
-  // Virtualized scroll metrics & measured item heights (C-04 / M13 #11)
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(720);
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
   const [measureVersion, setMeasureVersion] = useState(0);
   const streamingMessageIdRef = useRef<string | null>(streamingMessageId);
   streamingMessageIdRef.current = streamingMessageId;
-  const scrollControllerRef = useRef<ReturnType<
-    typeof createAutoFollowScrollController
-  > | null>(null);
+  const scrollControllerRef = useRef<ReturnType<typeof createAutoFollowScrollController> | null>(null);
   if (scrollControllerRef.current === null) {
-    scrollControllerRef.current = createAutoFollowScrollController({
-      onAutoFollowChange: setAutoFollow,
-      onScrollTopChange: setScrollTop,
-    });
+    scrollControllerRef.current = createAutoFollowScrollController({ onAutoFollowChange: setAutoFollow, onScrollTopChange: setScrollTop });
   }
 
-  // Keep latest prop callbacks in refs so memoized ChatMessageItem rows never bust on parent re-renders
   const callbacksRef = useRef({
-    onSwitchBranch,
-    onRetryWithModel,
-    onForkFromMessage,
-    onToggleMute,
-    onPreviewArtifact,
-    onContinueInterruptedRun,
+    onSwitchBranch, onRetryWithModel, onForkFromMessage, onToggleMute, onPreviewArtifact, onContinueInterruptedRun,
   });
   callbacksRef.current = {
-    onSwitchBranch,
-    onRetryWithModel,
-    onForkFromMessage,
-    onToggleMute,
-    onPreviewArtifact,
-    onContinueInterruptedRun,
+    onSwitchBranch, onRetryWithModel, onForkFromMessage, onToggleMute, onPreviewArtifact, onContinueInterruptedRun,
   };
 
-  const interruptedByMessage = useMemo(
-    () => indexInterruptedRunsByMessage(interruptedRuns),
-    [interruptedRuns],
-  );
-
-  const handleContinueInterruptedRun = useCallback(
-    (info: InterruptedRunInfo) => {
-      callbacksRef.current.onContinueInterruptedRun?.(
-        buildContinueInterruptedPrompt(info, locale),
-      );
-    },
-    [locale],
-  );
-
-  const handleSwitchBranch = useCallback(
-    (parentId: string, childId: string, dir: -1 | 1) => {
-      setBranchDirByParent((prev) => ({ ...prev, [parentId]: dir }));
-      callbacksRef.current.onSwitchBranch(parentId, childId);
-    },
-    [],
-  );
-
-  const handleRetryWithModel = useCallback(
-    (assistantMessageId: string) => {
-      callbacksRef.current.onRetryWithModel(assistantMessageId);
-    },
-    [],
-  );
-
-  const handleForkFromMessage = useCallback((messageId: string) => {
-    callbacksRef.current.onForkFromMessage?.(messageId);
+  const interruptedByMessage = useMemo(() => indexInterruptedRunsByMessage(interruptedRuns), [interruptedRuns]);
+  const handleContinueInterruptedRun = useCallback((info: InterruptedRunInfo) => {
+    callbacksRef.current.onContinueInterruptedRun?.(buildContinueInterruptedPrompt(info, locale));
+  }, [locale]);
+  const handleSwitchBranch = useCallback((parentId: string, childId: string, dir: -1 | 1) => {
+    setBranchDirByParent((prev) => ({ ...prev, [parentId]: dir }));
+    callbacksRef.current.onSwitchBranch(parentId, childId);
   }, []);
-
-  const handleToggleMute = useCallback((messageId: string, muted: boolean) => {
-    callbacksRef.current.onToggleMute(messageId, muted);
-  }, []);
-
-  const handlePreviewArtifact = useCallback((artifact: ArtifactPreview) => {
-    callbacksRef.current.onPreviewArtifact(artifact);
-  }, []);
+  const handleRetryWithModel = useCallback((id: string) => callbacksRef.current.onRetryWithModel(id), []);
+  const handleForkFromMessage = useCallback((id: string) => callbacksRef.current.onForkFromMessage?.(id), []);
+  const handleToggleMute = useCallback((id: string, muted: boolean) => callbacksRef.current.onToggleMute(id, muted), []);
+  const handlePreviewArtifact = useCallback((artifact: ArtifactPreview) => callbacksRef.current.onPreviewArtifact(artifact), []);
 
   const handleMeasureHeight = useCallback((messageId: string, height: number) => {
     const prev = measuredHeightsRef.current.get(messageId);
-    if (prev !== undefined && Math.abs(prev - height) < 2) {
-      return;
-    }
+    if (prev !== undefined && Math.abs(prev - height) < 2) return;
     measuredHeightsRef.current.set(messageId, height);
-    // M13 #11: While actively streaming & sticky at bottom, keep DOM pinned via ref
-    // without triggering an extra measureVersion React re-render on every growing line.
-    if (
-      messageId === streamingMessageIdRef.current &&
-      scrollControllerRef.current?.isAutoFollowing()
-    ) {
+    if (messageId === streamingMessageIdRef.current && scrollControllerRef.current?.isAutoFollowing()) {
       scrollControllerRef.current.followIfActive(scrollContainerRef.current);
       return;
     }
@@ -275,152 +167,86 @@ export function ChatStream({
     setHighlightedMessageId(null);
   }, [conversationId]);
 
-  // Load delegated sub-run summaries from run_trace for this conversation (6.3)
   useEffect(() => {
     if (!conversationId || streamingMessageId) return;
     let active = true;
-    void ipc
-      .getRunTrace({ conversationId, limit: 200 })
-      .then((events) => {
-        if (!active) return;
-        setTraceDelegateCards(extractDelegateCardsFromTraceEvents(events));
-      })
-      .catch((err) => {
-        logWarn("chat", "load_delegated_sub_run_trace_failed", err);
-      });
-    return () => {
-      active = false;
-    };
+    void ipc.getRunTrace({ conversationId, limit: 200 })
+      .then((events) => { if (active) setTraceDelegateCards(extractDelegateCardsFromTraceEvents(events)); })
+      .catch((err) => logWarn("chat", "load_delegated_sub_run_trace_failed", err));
+    return () => { active = false; };
   }, [conversationId, streamingMessageId, activePath.length]);
 
-  const locatableMessageIds = useMemo(
-    () => new Set(activePath.map((m) => m.id)),
-    [activePath],
-  );
-
+  const locatableMessageIds = useMemo(() => new Set(activePath.map((m) => m.id)), [activePath]);
   const inlineDelegateRunIds = useMemo(() => {
     const ids = new Set<string>();
     if (traceDelegateCards.length === 0) return ids;
     for (const msg of activePath) {
       if (msg.role === "user" || msg.id === streamingMessageId) continue;
-      const { cards } = extractDelegateCardsFromContent(msg.content, msg.id);
-      for (const c of cards) {
+      for (const c of extractDelegateCardsFromContent(msg.content, msg.id).cards) {
         if (c.runId) ids.add(c.runId);
       }
     }
     return ids;
   }, [activePath, streamingMessageId, traceDelegateCards.length]);
-
   const visibleTraceDelegates = useMemo(
-    () =>
-      traceDelegateCards.filter(
-        (card) => !card.runId || !inlineDelegateRunIds.has(card.runId),
-      ),
+    () => traceDelegateCards.filter((card) => !card.runId || !inlineDelegateRunIds.has(card.runId)),
     [traceDelegateCards, inlineDelegateRunIds],
   );
 
-  useEffect(() => {
-    return () => {
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
-      }
-      if (locateRafRef.current !== null) {
-        window.cancelAnimationFrame(locateRafRef.current);
-      }
-    };
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    if (locateRafRef.current !== null) window.cancelAnimationFrame(locateRafRef.current);
   }, []);
 
   const itemIds = useMemo(() => activePath.map((m) => m.id), [activePath]);
-  const estimatedHeights = useMemo(
-    () => activePath.map((m) => estimateMessageHeight(m)),
-    [activePath],
-  );
+  const estimatedHeights = useMemo(() => activePath.map((m) => estimateMessageHeight(m)), [activePath]);
 
-  const handleLocateMessage = useCallback(
-    (targetMessageId: string) => {
-      setHighlightedMessageId(targetMessageId);
-
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
-      }
-      if (locateRafRef.current !== null) {
-        window.cancelAnimationFrame(locateRafRef.current);
-        locateRafRef.current = null;
-      }
-
-      const selector = `[data-message-id="${targetMessageId.replace(/"/g, '\\"')}"]`;
-      const container = scrollContainerRef.current;
-      if (container) {
-        const targetEl = container.querySelector<HTMLElement>(selector);
-        if (targetEl) {
-          scrollControllerRef.current?.pauseForLocate(container.scrollTop, null);
-          targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
-        } else {
-          const targetIdx = itemIds.indexOf(targetMessageId);
-          if (targetIdx >= 0) {
-            const offset = computeItemScrollOffset({
-              itemIds,
-              estimatedHeights,
-              measuredHeights: measuredHeightsRef.current,
-              targetIndex: targetIdx,
-              gapPx: DEFAULT_MESSAGE_GAP_PX,
-            });
-            scrollControllerRef.current?.pauseForLocate(offset, container);
-            locateRafRef.current = window.requestAnimationFrame(() => {
-              locateRafRef.current = null;
-              const mountedEl =
-                scrollContainerRef.current?.querySelector<HTMLElement>(
-                  selector,
-                );
-              mountedEl?.scrollIntoView({
-                behavior: "smooth",
-                block: "center",
-              });
-            });
-          }
-        }
+  const handleLocateMessage = useCallback((targetMessageId: string) => {
+    setHighlightedMessageId(targetMessageId);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    if (locateRafRef.current !== null) {
+      window.cancelAnimationFrame(locateRafRef.current);
+      locateRafRef.current = null;
+    }
+    const selector = `[data-message-id="${targetMessageId.replace(/"/g, '\\"')}"]`;
+    const container = scrollContainerRef.current;
+    if (container) {
+      const targetEl = container.querySelector<HTMLElement>(selector);
+      if (targetEl) {
+        scrollControllerRef.current?.pauseForLocate(container.scrollTop, null);
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
       } else {
-        scrollControllerRef.current?.pauseForLocate(0, null);
+        const targetIdx = itemIds.indexOf(targetMessageId);
+        if (targetIdx >= 0) {
+          const offset = computeItemScrollOffset({
+            itemIds, estimatedHeights, measuredHeights: measuredHeightsRef.current, targetIndex: targetIdx, gapPx: DEFAULT_MESSAGE_GAP_PX,
+          });
+          scrollControllerRef.current?.pauseForLocate(offset, container);
+          locateRafRef.current = window.requestAnimationFrame(() => {
+            locateRafRef.current = null;
+            scrollContainerRef.current?.querySelector<HTMLElement>(selector)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          });
+        }
       }
+    } else {
+      scrollControllerRef.current?.pauseForLocate(0, null);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedMessageId((curr) => (curr === targetMessageId ? null : curr));
+    }, 2000);
+  }, [itemIds, estimatedHeights]);
 
-      highlightTimerRef.current = window.setTimeout(() => {
-        highlightTimerRef.current = null;
-        setHighlightedMessageId((curr) =>
-          curr === targetMessageId ? null : curr,
-        );
-      }, 2000);
-    },
-    [itemIds, estimatedHeights],
-  );
-
-  // Listen for memory:remembered events to display "Remembered + 1-click Undo" banner (6.6)
   useEffect(() => {
     if (!conversationId) return;
     let active = true;
     let unlisten: (() => void) | null = null;
-    void ipc
-      .listen("memory:remembered", (payload) => {
-        if (!active || payload.conversationId !== conversationId) return;
-        setRememberedEntries((prev) =>
-          prev.some((e) => e.id === payload.entry.id)
-            ? prev
-            : [...prev, payload.entry],
-        );
-      })
-      .then((fn) => {
-        if (!active) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch((err) => {
-        logWarn("chat", "subscribe_memory_remembered_failed", err);
-      });
-    return () => {
-      active = false;
-      if (unlisten) unlisten();
-    };
+    void ipc.listen("memory:remembered", (payload) => {
+      if (!active || payload.conversationId !== conversationId) return;
+      setRememberedEntries((prev) => (prev.some((e) => e.id === payload.entry.id) ? prev : [...prev, payload.entry]));
+    }).then((fn) => { if (!active) fn(); else unlisten = fn; })
+      .catch((err) => logWarn("chat", "subscribe_memory_remembered_failed", err));
+    return () => { active = false; unlisten?.(); };
   }, [conversationId]);
 
   const handleUndoRemembered = useCallback(async (entry: MemoryEntry) => {
@@ -435,21 +261,14 @@ export function ChatStream({
     } finally {
       setUndoingMemoryId((curr) => (curr === entry.id ? null : curr));
     }
-  }, []);
+  }, [t]);
 
-  useEffect(() => {
-    scrollControllerRef.current?.jumpToLatest(scrollContainerRef.current);
-  }, [scrollSignal]);
+  useEffect(() => { scrollControllerRef.current?.jumpToLatest(scrollContainerRef.current); }, [scrollSignal]);
 
-  // Track viewport container height via ResizeObserver
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    const updateHeight = () => {
-      if (el.clientHeight > 0) {
-        setViewportHeight(el.clientHeight);
-      }
-    };
+    const updateHeight = () => { if (el.clientHeight > 0) setViewportHeight(el.clientHeight); };
     updateHeight();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(updateHeight);
@@ -458,102 +277,58 @@ export function ChatStream({
   }, [activePath.length === 0]);
 
   const pinnedIndex = useMemo(() => {
-    const pinnedMsgId = highlightedMessageId;
-    if (!pinnedMsgId) return null;
-    const idx = itemIds.indexOf(pinnedMsgId);
+    if (!highlightedMessageId) return null;
+    const idx = itemIds.indexOf(highlightedMessageId);
     return idx >= 0 ? idx : null;
   }, [itemIds, highlightedMessageId]);
 
-  const virtualWindow = useMemo(
-    () =>
-      computeVirtualWindow({
-        itemIds,
-        estimatedHeights,
-        measuredHeights: measuredHeightsRef.current,
-        scrollTop,
-        viewportHeight,
-        overscan: DEFAULT_OVERSCAN_ITEMS,
-        gapPx: DEFAULT_MESSAGE_GAP_PX,
-        stickyBottom: autoFollow,
-        pinnedIndex,
-      }),
-    [
-      itemIds,
-      estimatedHeights,
-      measureVersion,
-      scrollTop,
-      viewportHeight,
-      autoFollow,
-      pinnedIndex,
-    ],
-  );
+  const virtualWindow = useMemo(() => computeVirtualWindow({
+    itemIds, estimatedHeights, measuredHeights: measuredHeightsRef.current, scrollTop, viewportHeight,
+    overscan: DEFAULT_OVERSCAN_ITEMS, gapPx: DEFAULT_MESSAGE_GAP_PX, stickyBottom: autoFollow, pinnedIndex,
+  }), [itemIds, estimatedHeights, measureVersion, scrollTop, viewportHeight, autoFollow, pinnedIndex]);
 
   const streamSignature = useMemo(() => {
     const last = activePath[activePath.length - 1];
-    if (!last) return "0";
-    return `${activePath.length}:${last.id}:${last.content.length}:${last.reasoning?.length ?? 0}`;
+    return last ? `${activePath.length}:${last.id}:${last.content.length}:${last.reasoning?.length ?? 0}` : "0";
   }, [activePath]);
 
-  const handleScroll = useCallback(() => {
-    scrollControllerRef.current?.handleScroll(scrollContainerRef.current);
-  }, []);
+  const handleScroll = useCallback(() => scrollControllerRef.current?.handleScroll(scrollContainerRef.current), []);
 
   useEffect(() => {
     const controller = scrollControllerRef.current;
     if (!controller?.isAutoFollowing()) return;
     const el = scrollContainerRef.current;
-    if (el) {
-      controller.followIfActive(el);
-    } else {
-      bottomRef.current?.scrollIntoView({
-        behavior: streamingMessageId ? "auto" : "smooth",
-        block: "end",
-      });
-    }
+    if (el) controller.followIfActive(el);
+    else bottomRef.current?.scrollIntoView({ behavior: streamingMessageId ? "auto" : "smooth", block: "end" });
   }, [streamSignature, streamingMessageId, autoFollow, measureVersion]);
 
   if (activePath.length === 0 && emptyView === "examples") {
     return (
       <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-10 flex items-center justify-center">
         <div className="w-full max-w-[700px] text-center space-y-6 animate-surface-enter">
-          {/* Status / Preset Pill (U-04: never show duplicate pulsing CTA when disconnected) */}
           {(activePreset || hasApiKey) && (
             <div className="flex flex-wrap items-center justify-center gap-2">
               {activePreset && (
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-hairline text-[12px] text-ink-secondary shadow-sm">
                   <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
-                  <span>
-                    {t("chat.skillBadge", { title: activePreset.title })}
-                  </span>
+                  <span>{t("chat.skillBadge", { title: activePreset.title })}</span>
                 </div>
               )}
               {hasApiKey && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface hover:bg-elevated border border-hairline text-[12px] text-ink-secondary transition-colors shadow-sm"
-                >
+                <button type="button" onClick={onOpenSettings}
+                  className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface hover:bg-elevated border border-hairline text-[12px] text-ink-secondary transition-colors shadow-sm">
                   <span className="h-2 w-2 rounded-full bg-accent-emerald" />
-                  <span>
-                    {t("chat.gatewayBadge", {
-                      label: gatewayLabel || t("chat.connected"),
-                    })}
-                  </span>
+                  <span>{t("chat.gatewayBadge", { label: gatewayLabel || t("chat.connected") })}</span>
                 </button>
               )}
             </div>
           )}
 
-          {/* Editorial Hero Title */}
           <div className="space-y-2.5">
-            <h1 className="text-[28px] sm:text-[34px] font-semibold tracking-tight text-ink-primary leading-[1.15]">
-              {t("chat.heroTitle")}
-            </h1>
+            <h1 className="text-[28px] sm:text-[34px] font-semibold tracking-tight text-ink-primary leading-[1.15]">{t("chat.heroTitle")}</h1>
             <p className="text-[14px] text-ink-secondary max-w-[520px] mx-auto leading-relaxed">
               {t("chat.heroDescBeforeStudio")}
-              <span className="font-medium text-ink-primary">
-                {t("studio.title")}
-              </span>
+              <span className="font-medium text-ink-primary">{t("studio.title")}</span>
               {t("chat.heroDescBetween")}
               <span className="font-mono text-accent-warm">@</span>
               {t("chat.heroDescAfterAt")}
@@ -567,90 +342,46 @@ export function ChatStream({
                   <KeyRound className="h-4 w-4 text-accent-warm" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[12.5px] font-semibold text-ink-primary truncate">
-                    {t("chat.configureGatewayTitle")}
-                  </div>
-                  <div className="text-[11.5px] text-ink-muted truncate">
-                    {t("chat.configureGatewaySubtitle")}
-                  </div>
+                  <div className="text-[12.5px] font-semibold text-ink-primary truncate">{t("chat.configureGatewayTitle")}</div>
+                  <div className="text-[11.5px] text-ink-muted truncate">{t("chat.configureGatewaySubtitle")}</div>
                 </div>
               </div>
-              <Button
-                variant="accent"
-                size="sm"
-                className="shrink-0 whitespace-nowrap"
-                onClick={onOpenSettings}
-              >
-                {t("common.connect")}
-              </Button>
+              <Button variant="accent" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenSettings}>{t("common.connect")}</Button>
             </div>
           )}
 
           {pendingStarter && (
-            <div
-              role="status"
-              className="mx-auto max-w-[560px] flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-surface border border-accent-warm/45 px-4 py-2.5 text-left shadow-sm animate-surface-enter"
-            >
+            <div role="status" className="mx-auto max-w-[560px] flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-surface border border-accent-warm/45 px-4 py-2.5 text-left shadow-sm animate-surface-enter">
               <div className="text-[12px] text-ink-primary min-w-0">
-                <span className="font-medium">
-                  {t("chat.unsentDraftNotice")}
-                </span>{" "}
+                <span className="font-medium">{t("chat.unsentDraftNotice")}</span>{" "}
                 <span className="text-ink-secondary">
-                  {hasApiKey
-                    ? t("chat.sendStarterConfirm", {
-                        title: pendingStarter.title,
-                      })
-                    : t("chat.loadStarterConfirm", {
-                        title: pendingStarter.title,
-                      })}
+                  {t(hasApiKey ? "chat.sendStarterConfirm" : "chat.loadStarterConfirm", { title: pendingStarter.title })}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <Button
-                  variant="accent"
-                  size="xs"
-                  onClick={confirmPendingStarter}
-                >
-                  {hasApiKey
-                    ? t("chat.sendStarterKeepDraft")
-                    : t("chat.useStarter")}
+                <Button variant="accent" size="xs" onClick={confirmPendingStarter}>
+                  {t(hasApiKey ? "chat.sendStarterKeepDraft" : "chat.useStarter")}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => setPendingStarter(null)}
-                >
-                  {t("common.cancel")}
-                </Button>
+                <Button variant="ghost" size="xs" onClick={() => setPendingStarter(null)}>{t("common.cancel")}</Button>
               </div>
             </div>
           )}
 
-          {/* 2x2 Curated Showcase Cards */}
           <div className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3 pt-1 text-left">
             {STARTER_CARDS.map((card) => {
               const Icon = card.icon;
               const title = t(card.titleKey);
               const prompt = t(card.promptKey);
               return (
-                <button
-                  key={card.titleKey}
-                  type="button"
-                  onClick={() => handleStarterCardClick({ title, prompt })}
-                  className={cn("group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong duration-base ease-spring active:scale-[0.985] space-y-2 shadow-sm", PRESS_TRANSITION)}
-                >
+                <button key={card.titleKey} type="button" onClick={() => handleStarterCardClick({ title, prompt })}
+                  className={cn("group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong duration-base ease-spring active:scale-[0.985] space-y-2 shadow-sm", PRESS_TRANSITION)}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
-                      <Icon className="h-4 w-4 text-accent-warm shrink-0" />
-                      <span>{title}</span>
+                      <Icon className="h-4 w-4 text-accent-warm shrink-0" /><span>{title}</span>
                     </div>
-                    <Badge variant="neutral" className="text-[10px]">
-                      {t(card.badgeKey)}
-                    </Badge>
+                    <Badge variant="neutral" className="text-[10px]">{t(card.badgeKey)}</Badge>
                   </div>
-                  <p className="text-[12px] leading-relaxed text-ink-secondary line-clamp-2">
-                    {prompt}
-                  </p>
+                  <p className="text-[12px] leading-relaxed text-ink-secondary line-clamp-2">{prompt}</p>
                 </button>
               );
             })}
@@ -660,37 +391,22 @@ export function ChatStream({
     );
   }
 
-  const isPhaseActive =
-    harnessPhase !== "completed" &&
-    harnessPhase !== "cancelled" &&
-    harnessPhase !== "failed" &&
-    harnessPhase !== "interrupted" &&
-    harnessPhase !== "idle";
+  const isPhaseActive = !["completed", "cancelled", "failed", "interrupted", "idle"].includes(harnessPhase);
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6 pb-8"
-      >
+      <div ref={scrollContainerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6 pb-8">
         <div className="mx-auto w-full max-w-thread">
           {activePath.length === 0 && (emptyView === "main" || emptyView === "side") && (
             <div className="space-y-1 text-left text-[13px] leading-relaxed text-ink-secondary">
               <p>{t(emptyView === "side" ? "side.emptyHint" : "chat.emptyHint")}</p>
               {emptyView === "side" && !contextEndMessageId && <p>{t("side.noSharedMessages")}</p>}
-              <button type="button" onClick={onOpenSettings}
-                className="rounded text-xs text-ink-secondary underline underline-offset-2 hover:text-ink-primary">
+              <button type="button" onClick={onOpenSettings} className="rounded text-xs text-ink-secondary underline underline-offset-2 hover:text-ink-primary">
                 {hasApiKey ? t("chat.gatewayBadge", { label: gatewayLabel || t("chat.connected") }) : t("chat.configureGatewayTitle")}
               </button>
             </div>
           )}
-          {virtualWindow.topSpacerPx > 0 && (
-            <div
-              aria-hidden="true"
-              style={{ height: `${virtualWindow.topSpacerPx}px` }}
-            />
-          )}
+          {virtualWindow.topSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${virtualWindow.topSpacerPx}px` }} />}
 
           <div className="space-y-6">
             {virtualWindow.visibleIndices.map((idx) => {
@@ -698,46 +414,25 @@ export function ChatStream({
               if (!msg) return null;
               const parent = msg.parentId ? nodes[msg.parentId] : null;
               const siblings = parent ? parent.childrenIds : [msg.id];
-              const siblingIndex = siblings.indexOf(msg.id);
-              const hasSiblings = parent !== null && siblings.length > 1;
-              const isStreamingThis =
-                streamingMessageId === msg.id && isPhaseActive;
-              const branchDir = parent
-                ? branchDirByParent[parent.id]
-                : undefined;
-
+              const isStreamingThis = streamingMessageId === msg.id && isPhaseActive;
               const msgWarnings = groundingWarningsByMessage?.[msg.id] ?? [];
 
               return (
                 <div key={msg.id} className="space-y-2">
-                  <ChatMessageItem
-                    msg={msg}
+                  <ChatMessageItem msg={msg}
                     botName={msg.botId ? groupBots?.find((bot) => bot.id === msg.botId)?.name : undefined}
-                    parentId={parent ? parent.id : null}
-                    siblings={siblings}
-                    siblingIndex={siblingIndex}
-                    hasSiblings={hasSiblings}
-                    branchDir={branchDir}
-                    isStreamingThis={isStreamingThis}
-                    harnessPhase={isStreamingThis ? harnessPhase : "idle"}
-                    highlighted={highlightedMessageId === msg.id}
-                    locatableMessageIds={locatableMessageIds}
+                    parentId={parent ? parent.id : null} siblings={siblings} siblingIndex={siblings.indexOf(msg.id)}
+                    hasSiblings={parent !== null && siblings.length > 1}
+                    branchDir={parent ? branchDirByParent[parent.id] : undefined}
+                    isStreamingThis={isStreamingThis} harnessPhase={isStreamingThis ? harnessPhase : "idle"}
+                    highlighted={highlightedMessageId === msg.id} locatableMessageIds={locatableMessageIds}
                     interruptedRun={interruptedByMessage[msg.id] ?? null}
-                    onContinueInterruptedRun={
-                      onContinueInterruptedRun
-                        ? handleContinueInterruptedRun
-                        : undefined
-                    }
-                    onSwitchBranch={handleSwitchBranch}
-                    onRetryWithModel={handleRetryWithModel}
+                    onContinueInterruptedRun={onContinueInterruptedRun ? handleContinueInterruptedRun : undefined}
+                    onSwitchBranch={handleSwitchBranch} onRetryWithModel={handleRetryWithModel}
                     onForkFromMessage={onForkFromMessage && handleForkFromMessage}
-                    referenceOnly={referenceIds.has(msg.id)}
-                    onReturnToParent={onReturnToParent}
-                    onToggleMute={handleToggleMute}
-                    onPreviewArtifact={handlePreviewArtifact}
-                    onLocateMessage={handleLocateMessage}
-                    onMeasureHeight={handleMeasureHeight}
-                  />
+                    referenceOnly={referenceIds.has(msg.id)} onReturnToParent={onReturnToParent}
+                    onToggleMute={handleToggleMute} onPreviewArtifact={handlePreviewArtifact}
+                    onLocateMessage={handleLocateMessage} onMeasureHeight={handleMeasureHeight} />
                   {msg.id === referenceEnd && (
                     <p className="mt-2 border-t border-hairline pt-2 text-xs text-ink-secondary">{t("side.referenceEnd")}</p>
                   )}
@@ -745,7 +440,7 @@ export function ChatStream({
                     <div data-testid={`grounding-warning-${msg.id}`} role="status" className="rounded-xl border border-accent-warm/45 bg-[var(--accent-warm-soft)]/55 px-3 py-2 text-[11.5px] text-accent-warm space-y-1">
                       <div className="flex items-center gap-1.5 font-semibold">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        <span>{tr("grounding.chatWarningBadge", { count: msgWarnings.length })}</span>
+                        <span>{t("grounding.chatWarningBadge", { count: msgWarnings.length })}</span>
                       </div>
                       <ul className="list-disc pl-4 space-y-0.5 text-ink-secondary">
                         {msgWarnings.map((warn, wIdx) => <li key={wIdx}>{warn}</li>)}
@@ -760,93 +455,48 @@ export function ChatStream({
           {virtualWindow.bottomSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${virtualWindow.bottomSpacerPx}px` }} />}
           <Presence testId="chat-workflow-plan-slot" className="mt-4">{workflowPlanSlot}</Presence>
 
-          {/* Delegated Sub-Run & Evidence Cards from run_trace (6.3) */}
           {visibleTraceDelegates.length > 0 && (
             <div className="mt-4 rounded-2xl border border-hairline bg-subtle/40 px-3.5 py-2.5">
-              <button
-                type="button"
-                aria-expanded={delegatesExpanded}
-                onClick={() => setDelegatesExpanded((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 text-left text-[12px] font-medium text-ink-primary"
-              >
+              <button type="button" aria-expanded={delegatesExpanded} onClick={() => setDelegatesExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left text-[12px] font-medium text-ink-primary">
                 <span className="inline-flex items-center gap-1.5">
-                  {delegatesExpanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
-                  )}
+                  {delegatesExpanded ? <ChevronDown className="h-3.5 w-3.5 text-ink-muted" /> : <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />}
                   <GitBranch className="h-3.5 w-3.5 text-accent-cool" />
-                  <span>
-                    {t("delegate.liveDelegations", {
-                      count: visibleTraceDelegates.length,
-                    })}
-                  </span>
+                  <span>{t("delegate.liveDelegations", { count: visibleTraceDelegates.length })}</span>
                 </span>
               </button>
               {delegatesExpanded && (
                 <div className="mt-2">
                   {visibleTraceDelegates.map((card) => (
-                    <DelegateCard
-                      key={card.id}
-                      result={card}
-                      conversationId={conversationId}
-                      locatableMessageIds={locatableMessageIds}
-                      onPreviewArtifact={handlePreviewArtifact}
-                      onLocateMessage={handleLocateMessage}
-                    />
+                    <DelegateCard key={card.id} result={card} conversationId={conversationId}
+                      locatableMessageIds={locatableMessageIds} onPreviewArtifact={handlePreviewArtifact} onLocateMessage={handleLocateMessage} />
                   ))}
                 </div>
               )}
             </div>
           )}
 
-          {/* Remembered Memory + 1-Click Undo Banners (6.6) */}
           {rememberedEntries.length > 0 && (
             <div className="mt-4 space-y-2">
               {undoMemoryError && (
-                <div
-                  role="alert"
-                  className="rounded-xl bg-accent-rose/10 border border-accent-rose/30 px-3.5 py-2 text-[11.5px] text-accent-rose"
-                >
+                <div role="alert" className="rounded-xl bg-accent-rose/10 border border-accent-rose/30 px-3.5 py-2 text-[11.5px] text-accent-rose">
                   {undoMemoryError}
                 </div>
               )}
               {rememberedEntries.map((entry) => (
-                <div
-                  key={entry.id}
-                  role="status"
-                  aria-live="polite"
-                  className="flex items-center justify-between gap-2.5 rounded-xl bg-surface border border-accent-warm/40 px-3.5 py-2 text-[12px] shadow-sm animate-surface-enter"
-                >
+                <div key={entry.id} role="status" aria-live="polite" className="flex items-center justify-between gap-2.5 rounded-xl bg-surface border border-accent-warm/40 px-3.5 py-2 text-[12px] shadow-sm animate-surface-enter">
                   <div className="flex items-center gap-2 min-w-0">
                     <Brain className="h-3.5 w-3.5 text-accent-warm shrink-0" />
-                    <span className="font-medium text-ink-primary shrink-0">
-                      {t("memory.rememberedLabel", { room: entry.room })}
-                    </span>
-                    <span className="text-ink-secondary truncate">
-                      {entry.content}
-                    </span>
+                    <span className="font-medium text-ink-primary shrink-0">{t("memory.rememberedLabel", { room: entry.room })}</span>
+                    <span className="text-ink-secondary truncate">{entry.content}</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={undoingMemoryId === entry.id}
-                      onClick={() => void handleUndoRemembered(entry)}
-                      className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>{t("memory.undoRemember")}</span>
+                    <button type="button" disabled={undoingMemoryId === entry.id} onClick={() => void handleUndoRemembered(entry)}
+                      className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity">
+                      <RotateCcw className="h-3 w-3" /><span>{t("memory.undoRemember")}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRememberedEntries((prev) =>
-                          prev.filter((e) => e.id !== entry.id),
-                        )
-                      }
-                      aria-label={t("memory.undoDismiss")}
-                      className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
-                    >
+                    <button type="button" onClick={() => setRememberedEntries((prev) => prev.filter((e) => e.id !== entry.id))}
+                      aria-label={t("memory.undoDismiss")} className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors">
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -859,27 +509,17 @@ export function ChatStream({
         </div>
       </div>
 
-      {/* Scroll-lock jump button when user scrolls up */}
       {!autoFollow && (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20">
-          <button
-            type="button"
-            onClick={() => {
-              const el = scrollContainerRef.current;
-              if (el) {
-                scrollControllerRef.current?.jumpToLatest(el);
-              } else {
-                scrollControllerRef.current?.jumpToLatest(null);
-                bottomRef.current?.scrollIntoView({
-                  behavior: "smooth",
-                  block: "end",
-                });
-              }
-            }}
-            className={cn("inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong duration-fast active:scale-[0.97] animate-surface-enter", PRESS_TRANSITION)}
-          >
-            <ArrowDown className="h-3 w-3 text-accent-warm" />
-            <span>{t("chat.jumpToLatest")}</span>
+          <button type="button" onClick={() => {
+            const el = scrollContainerRef.current;
+            if (el) scrollControllerRef.current?.jumpToLatest(el);
+            else {
+              scrollControllerRef.current?.jumpToLatest(null);
+              bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+            }
+          }} className={cn("inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong duration-fast active:scale-[0.97] animate-surface-enter", PRESS_TRANSITION)}>
+            <ArrowDown className="h-3 w-3 text-accent-warm" /><span>{t("chat.jumpToLatest")}</span>
           </button>
         </div>
       )}

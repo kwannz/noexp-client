@@ -1,12 +1,13 @@
+/**
+ * 职责：当前会话排队消息快照同步、事件订阅与增删改/恢复/中途注入动作封装。
+ * 边界与依赖：位于 `src/app/` 组装层，依赖 `@/core/transport`、`@/core/errors` 与 `@/core/log`。
+ * 核心不变量/约束：切换会话时立即取消在途拉取与事件回调，防止跨会话串写队列状态。
+ */
 import { useCallback, useEffect, useState } from "react";
-import type {
-  Attachment,
-  MessageQueueSnapshot,
-  QueuedMessage,
-} from "@/core/bindings";
-import { ipc } from "@/core/transport";
+import type { Attachment, MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
 import type { ShowToast } from "@/core/errors";
 import { logWarn } from "@/core/log";
+import { ipc } from "@/core/transport";
 
 interface UseQueueStateOptions {
   activeConvId: string | null;
@@ -14,11 +15,7 @@ interface UseQueueStateOptions {
   showToast: ShowToast;
 }
 
-export function useQueueState({
-  activeConvId,
-  activeRunId,
-  showToast,
-}: UseQueueStateOptions) {
+export function useQueueState({ activeConvId, activeRunId, showToast }: UseQueueStateOptions) {
   const [queue, setQueue] = useState<MessageQueueSnapshot | null>(null);
 
   useEffect(() => {
@@ -27,151 +24,67 @@ export function useQueueState({
       return;
     }
     let cancelled = false;
-    void ipc
-      .listQueuedMessages(activeConvId)
-      .then((snap) => {
-        if (!cancelled) setQueue(snap);
-      })
-      .catch((err) => {
-        logWarn("queue", "load_queued_messages_failed", err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeConvId]);
-
-  useEffect(() => {
     let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    void ipc
-      .listen("queue:updated", (snap) => {
-        if (!cancelled && snap.conversationId === activeConvId) {
-          setQueue(snap);
-        }
-      })
-      .then((fn) => {
-        if (cancelled) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch((err) => {
-        logWarn("queue", "subscribe_queue_updated_failed", err);
-      });
+    void ipc.listQueuedMessages(activeConvId)
+      .then((snap) => { if (!cancelled) setQueue(snap); })
+      .catch((err) => logWarn("queue", "load_queued_messages_failed", err));
+    void ipc.listen("queue:updated", (snap) => {
+      if (!cancelled && snap.conversationId === activeConvId) setQueue(snap);
+    })
+      .then((fn) => { if (cancelled) fn(); else unlisten = fn; })
+      .catch((err) => logWarn("queue", "subscribe_queue_updated_failed", err));
     return () => {
       cancelled = true;
       unlisten?.();
     };
   }, [activeConvId]);
 
-  const handleEnqueue = useCallback(
-    async (content: string, attachments: Attachment[]): Promise<boolean> => {
-      if (!activeConvId) return false;
-      const trimmed = content.trim();
-      if (!trimmed && attachments.length === 0) return false;
-      try {
-        await ipc.enqueueMessage({ conversationId: activeConvId, content: trimmed, attachments });
-        const snap = await ipc.listQueuedMessages(activeConvId);
-        setQueue(snap);
-        return true;
-      } catch (err) {
-        showToast(err, "error");
-        return false;
-      }
-    },
-    [activeConvId, showToast],
-  );
-
-  const handleUpdateQueued = useCallback(
-    async (messageId: string, content: string) => {
-      try {
-        await ipc.updateQueuedMessage({ messageId, content });
-        if (activeConvId) {
-          setQueue(await ipc.listQueuedMessages(activeConvId));
-        }
-      } catch (err) {
-        showToast(err, "error");
-      }
-    },
-    [activeConvId, showToast],
-  );
-
-  const handleDeleteQueued = useCallback(
-    async (messageId: string) => {
-      try {
-        await ipc.deleteQueuedMessage(messageId);
-        if (activeConvId) {
-          setQueue(await ipc.listQueuedMessages(activeConvId));
-        }
-      } catch (err) {
-        showToast(err, "error");
-      }
-    },
-    [activeConvId, showToast],
-  );
-
-  const handleResumeQueue = useCallback(async () => {
-    if (!activeConvId) return;
+  const mutate = useCallback(async (work: () => Promise<unknown>, refresh = true): Promise<boolean> => {
     try {
-      const snap = await ipc.resumeMessageQueue(activeConvId);
-      setQueue(snap);
+      await work();
+      if (refresh && activeConvId) setQueue(await ipc.listQueuedMessages(activeConvId));
+      return true;
     } catch (err) {
       showToast(err, "error");
+      return false;
     }
   }, [activeConvId, showToast]);
 
+  const handleEnqueue = useCallback(async (content: string, attachments: Attachment[]): Promise<boolean> => {
+    const trimmed = content.trim();
+    if (!activeConvId || (!trimmed && attachments.length === 0)) return false;
+    return mutate(() => ipc.enqueueMessage({ conversationId: activeConvId, content: trimmed, attachments }));
+  }, [activeConvId, mutate]);
+
+  const handleUpdateQueued = useCallback(async (messageId: string, content: string) => {
+    await mutate(() => ipc.updateQueuedMessage({ messageId, content }));
+  }, [mutate]);
+
+  const handleDeleteQueued = useCallback(async (messageId: string) => {
+    await mutate(() => ipc.deleteQueuedMessage(messageId));
+  }, [mutate]);
+
+  const handleResumeQueue = useCallback(async () => {
+    if (activeConvId) await mutate(async () => setQueue(await ipc.resumeMessageQueue(activeConvId)), false);
+  }, [activeConvId, mutate]);
+
   const handleClearQueue = useCallback(async () => {
     if (!activeConvId || !queue) return;
-    const pending = queue.items.filter((i) => i.status === "pending");
-    try {
-      for (const item of pending) {
-        await ipc.deleteQueuedMessage(item.id);
-      }
-      setQueue(await ipc.listQueuedMessages(activeConvId));
-    } catch (err) {
-      showToast(err, "error");
-    }
-  }, [activeConvId, queue, showToast]);
+    await mutate(async () => {
+      for (const item of queue.items.filter((i) => i.status === "pending")) await ipc.deleteQueuedMessage(item.id);
+    });
+  }, [activeConvId, queue, mutate]);
 
-  const handleInjectQueuedItem = useCallback(
-    async (item: QueuedMessage) => {
-      if (!activeConvId) return;
-      try {
-        await ipc.injectRunMessage({
-          conversationId: activeConvId,
-          runId: activeRunId,
-          content: item.content,
-          queuedMessageId: item.id,
-        });
-        setQueue(await ipc.listQueuedMessages(activeConvId));
-      } catch (err) {
-        showToast(err, "error");
-      }
-    },
-    [activeConvId, activeRunId, showToast],
-  );
+  const handleInjectQueuedItem = useCallback(async (item: QueuedMessage) => {
+    if (!activeConvId) return;
+    await mutate(() => ipc.injectRunMessage({ conversationId: activeConvId, runId: activeRunId, content: item.content, queuedMessageId: item.id }));
+  }, [activeConvId, activeRunId, mutate]);
 
-  const handleInjectDraft = useCallback(
-    async (content: string): Promise<boolean> => {
-      if (!activeConvId) return false;
-      const trimmed = content.trim();
-      if (!trimmed) return false;
-      try {
-        await ipc.injectRunMessage({
-          conversationId: activeConvId,
-          runId: activeRunId,
-          content: trimmed,
-          queuedMessageId: null,
-        });
-        return true;
-      } catch (err) {
-        showToast(err, "error");
-        return false;
-      }
-    },
-    [activeConvId, activeRunId, showToast],
-  );
+  const handleInjectDraft = useCallback(async (content: string): Promise<boolean> => {
+    const trimmed = content.trim();
+    if (!activeConvId || !trimmed) return false;
+    return mutate(() => ipc.injectRunMessage({ conversationId: activeConvId, runId: activeRunId, content: trimmed, queuedMessageId: null }), false);
+  }, [activeConvId, activeRunId, mutate]);
 
   return {
     queue,

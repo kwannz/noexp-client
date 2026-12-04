@@ -59,7 +59,7 @@ export function ModelCommandPalette({
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-ink-primary">{model.name}</span>
                       <span className="text-[11px] text-ink-muted">
-                        {current ? t("models.current") : t("models.listedByNoexp")}
+                        {current ? t("common.current") : t("models.listedByNoexp")}
                       </span>
                     </div>
                     <div className="mt-0.5 space-y-0.5 text-[11.5px] text-ink-secondary">

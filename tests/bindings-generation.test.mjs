@@ -7,7 +7,7 @@ import ts from "typescript";
 import { checkHandwrittenIpcTypes } from "../scripts/check.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const BINDINGS_DIR = path.join(ROOT, "src", "core", "bindings");
+const BINDINGS_FILE = path.join(ROOT, "src", "core", "bindings.ts");
 
 const REQUIRED_BINDINGS = [
   "AppErrorPayload",
@@ -96,9 +96,8 @@ function containsBigInt(checker, type, visited = new Set()) {
 }
 
 test("A-04: src/core/bindings exports all kernel DTOs, events, and Command without bigint (verified via TypeScript compiler)", () => {
-  assert.ok(fs.existsSync(BINDINGS_DIR), "src/core/bindings directory must exist");
-  const indexPath = path.join(BINDINGS_DIR, "index.ts");
-  assert.ok(fs.existsSync(indexPath), "src/core/bindings/index.ts must exist");
+  assert.ok(fs.existsSync(BINDINGS_FILE), "src/core/bindings.ts must exist");
+  const indexPath = BINDINGS_FILE;
 
   const program = ts.createProgram([indexPath], {
     strict: true,
@@ -109,17 +108,17 @@ test("A-04: src/core/bindings exports all kernel DTOs, events, and Command witho
   });
   const checker = program.getTypeChecker();
   const sourceFile = program.getSourceFile(indexPath);
-  assert.ok(sourceFile, "TypeScript program must load src/core/bindings/index.ts");
+  assert.ok(sourceFile, "TypeScript program must load src/core/bindings.ts");
 
   const moduleSymbol = checker.getSymbolAtLocation(sourceFile);
-  assert.ok(moduleSymbol, "bindings/index.ts must expose a module symbol");
+  assert.ok(moduleSymbol, "bindings.ts must expose a module symbol");
   const exportedSymbols = new Map(
     checker.getExportsOfModule(moduleSymbol).map((sym) => [sym.getName(), sym]),
   );
 
-  for (const typeName of REQUIRED_BINDINGS) {
+  for (const typeName of [...REQUIRED_BINDINGS, "CommandResultMap", "CommandArgsMap"]) {
     const sym = exportedSymbols.get(typeName);
-    assert.ok(sym, `src/core/bindings/index.ts must export type ${typeName}`);
+    assert.ok(sym, `src/core/bindings.ts must export type ${typeName}`);
     const declaredType = checker.getDeclaredTypeOfSymbol(sym);
     assert.equal(
       containsBigInt(checker, declaredType),
@@ -132,7 +131,7 @@ test("A-04: src/core/bindings exports all kernel DTOs, events, and Command witho
 test("A-04: generated BrowserAction, RiskCategory, RunStartedResponse, UserRuleAction, and ArtifactPreview type-check exact serde wire shapes", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bindings-typecheck-"));
   const harnessPath = path.join(tmpDir, "wire-shape-check.ts");
-  const bindingsImport = path.join(BINDINGS_DIR, "index.ts").split(path.sep).join("/");
+  const bindingsImport = BINDINGS_FILE.split(path.sep).join("/");
   const artifactsImport = path
     .join(ROOT, "src", "core", "artifacts.ts")
     .split(path.sep)

@@ -1,3 +1,8 @@
+/**
+ * 职责：连接新 SSH 远端主机表单（支持 `~/.ssh/config` 别名或 `user@host[:port]`、默认远端目录与只读模式）。
+ * 边界与依赖：依赖 `./sshLogic`、`./store` 与 `@/ui/primitives`，零密码字段（仅信任系统 OpenSSH 密钥与指纹确认）。
+ * 核心不变量/约束：提交前经 `parseSshDestination` 本地校验；连接失败经 `describeAppError` 如实展示。
+ */
 import { useState } from "react";
 import { Loader2, Plug } from "lucide-react";
 import type { SshHostSummary } from "@/core/bindings";
@@ -64,7 +69,7 @@ export function ConnectServerForm({ initialDestination = "", onConnected }: {
     {error && <p role="alert" className="break-words text-accent-rose">{error}</p>}
     <div className="flex justify-end">
       <Button type="submit" size="sm" variant="accent" disabled={!parsed.ok || busy}>
-        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}{t("env.connect")}
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}{t("common.connect")}
       </Button>
     </div>
   </form>;

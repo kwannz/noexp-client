@@ -1,7 +1,7 @@
 /**
- * Single Source of Truth (M12 #6):
- * Sole owner of delayed conversation deletion undo staging (`pendingDelete`)
- * and optimistic conversation title hints (`titleHints`).
+ * 职责：唯一持有侧边栏会话延迟删除撤销暂存态（`pendingDelete`）与乐观标题提示（`titleHints`）。
+ * 边界与依赖：归属 `features/sidebar`；仅依赖 `zustand` 与 `@/core/log`。
+ * 核心不变量：同一时刻仅暂存单个待删会话（新暂存自动提交旧暂存）；过滤视图清空时不误建空白新对话。
  */
 import { create } from "zustand";
 import { logWarn } from "@/core/log";
@@ -14,11 +14,6 @@ export type PostDeleteAction =
   | { type: "clear-active" }
   | { type: "create-new" };
 
-/**
- * Decides what active conversation to show after deleting a conversation.
- * When a search filter is active and the last matching result is removed,
- * we never auto-create a spurious new conversation (D-06).
- */
 export function resolvePostDeleteAction(params: {
   deletedId: string;
   activeConvId: string | null;
@@ -26,23 +21,12 @@ export function resolvePostDeleteAction(params: {
   remainingInCurrentView: ReadonlyArray<{ id: string }>;
   remainingUnfiltered?: ReadonlyArray<{ id: string }>;
 }): PostDeleteAction {
-  if (params.activeConvId !== params.deletedId) {
-    return { type: "keep-active" };
-  }
-  if (params.remainingInCurrentView.length > 0) {
-    return {
-      type: "select",
-      conversationId: params.remainingInCurrentView[0].id,
-    };
-  }
+  if (params.activeConvId !== params.deletedId) return { type: "keep-active" };
+  if (params.remainingInCurrentView.length > 0) return { type: "select", conversationId: params.remainingInCurrentView[0].id };
   if (params.searchQuery.trim().length > 0) {
-    if (params.remainingUnfiltered && params.remainingUnfiltered.length > 0) {
-      return {
-        type: "select",
-        conversationId: params.remainingUnfiltered[0].id,
-      };
-    }
-    return { type: "clear-active" };
+    return params.remainingUnfiltered?.length
+      ? { type: "select", conversationId: params.remainingUnfiltered[0].id }
+      : { type: "clear-active" };
   }
   return { type: "create-new" };
 }
@@ -53,18 +37,8 @@ export interface PendingDeleteInfo {
   wasActive: boolean;
 }
 
-export interface StageDeleteOptions {
-  id: string;
-  title: string;
-  wasActive: boolean;
+export interface StageDeleteOptions extends PendingDeleteInfo {
   delayMs?: number;
-  onCommit: () => Promise<void> | void;
-  onRestore: () => Promise<void> | void;
-}
-
-interface ActivePendingDelete {
-  info: PendingDeleteInfo;
-  timerId: ReturnType<typeof setTimeout> | null;
   onCommit: () => Promise<void> | void;
   onRestore: () => Promise<void> | void;
 }
@@ -78,10 +52,15 @@ interface SidebarStoreState {
   commitPendingDelete: () => Promise<boolean>;
 }
 
-let activePending: ActivePendingDelete | null = null;
+let activePending: {
+  info: PendingDeleteInfo;
+  timerId: ReturnType<typeof setTimeout> | null;
+  onCommit: () => Promise<void> | void;
+  onRestore: () => Promise<void> | void;
+} | null = null;
 
 function clearActiveTimer(): void {
-  if (activePending?.timerId !== null && activePending?.timerId !== undefined) {
+  if (activePending?.timerId != null) {
     clearTimeout(activePending.timerId);
     activePending.timerId = null;
   }
@@ -90,45 +69,21 @@ function clearActiveTimer(): void {
 export const useSidebarStore = create<SidebarStoreState>((set, get) => ({
   pendingDelete: null,
   titleHints: {},
-
-  rememberTitle: (id, title) => {
-    set((state) => ({
-      titleHints: { ...state.titleHints, [id]: title },
-    }));
-  },
+  rememberTitle: (id, title) => set((s) => ({ titleHints: { ...s.titleHints, [id]: title } })),
 
   stageDelete: (options) => {
-    // If another conversation is already waiting for delayed delete, commit it immediately.
     if (activePending && activePending.info.id !== options.id) {
-      const previous = activePending;
+      const prev = activePending;
       clearActiveTimer();
       activePending = null;
-      Promise.resolve(previous.onCommit()).catch((err) => {
-        logWarn("sidebar", "commit_prior_pending_delete_failed", err);
-      });
-    } else if (activePending && activePending.info.id === options.id) {
+      Promise.resolve(prev.onCommit()).catch((err) => logWarn("sidebar", "commit_prior_pending_delete_failed", err));
+    } else if (activePending?.info.id === options.id) {
       clearActiveTimer();
       activePending = null;
     }
-
-    const delayMs = options.delayMs ?? UNDO_DELETE_DELAY_MS;
-    const info: PendingDeleteInfo = {
-      id: options.id,
-      title: options.title,
-      wasActive: options.wasActive,
-    };
-
-    const timerId = setTimeout(() => {
-      void get().commitPendingDelete();
-    }, delayMs);
-
-    activePending = {
-      info,
-      timerId,
-      onCommit: options.onCommit,
-      onRestore: options.onRestore,
-    };
-
+    const info: PendingDeleteInfo = { id: options.id, title: options.title, wasActive: options.wasActive };
+    const timerId = setTimeout(() => { void get().commitPendingDelete(); }, options.delayMs ?? UNDO_DELETE_DELAY_MS);
+    activePending = { info, timerId, onCommit: options.onCommit, onRestore: options.onRestore };
     set({ pendingDelete: info });
   },
 

@@ -31,7 +31,7 @@ const CAPABILITIES = {
   drawers: ["skills", "memory", "plugins", "tasks", "budget", "diagnostics", "rules", "roles", "settings"],
   hubTabs: { tasks: ["Tasks", "Workflows", "Schedules"], diagnostics: ["Trace", "Monitor", "Feedback"] },
   // Desktop is native-only; the web shell never offered it.
-  toolArea: ["files", "diff", "preview", "browser", "terminal", "review"],
+  toolArea: ["files", "preview", "browser", "terminal", "review"],
 };
 
 const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");

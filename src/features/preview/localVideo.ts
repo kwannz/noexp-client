@@ -1,17 +1,16 @@
-// CREAO-08: Preview's local video studio. Images from this device are painted on one canvas by one
-// timeline, for the preview and for the recording; the browser's MediaRecorder encodes the recording.
-// CREAO-14: where it cannot, FFmpeg on the computer running noexp encodes the same canvas images.
+/**
+ * 职责：提供本地视频合成时间线计算、Canvas 帧绘制、MediaRecorder 录制与 FFmpeg 回退编码。
+ * 边界与依赖：归属 `features/preview`；仅依赖 `@/core/artifacts`、`@/core/base64` 与 `./slides`。
+ * 核心不变量：页面隐藏或帧间隔超过 `250ms` 时立即抛出 `PageHiddenError`；取消操作必须终止底层录制与导出会话。
+ */
 import type { ArtifactPreview } from "@/core/artifacts";
 import { base64ToBytes, bytesToBase64 } from "@/core/base64";
 import { inkBackground } from "./slides";
 
 export const VIDEO_WIDTH = 1280;
 export const VIDEO_HEIGHT = 720;
-/** The still image formats the studio accepts. */
 export const VIDEO_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/avif", "image/bmp"];
 const FRAME_RATE = 24;
-// A recording whose canvas went this long without a new frame has lost the images' timing (a hidden or
-// throttled window paints rarely, sometimes without reporting itself hidden), so it is refused.
 const MAX_FRAME_GAP_MS = 250;
 
 export interface VideoFrame {
@@ -19,15 +18,10 @@ export interface VideoFrame {
   seconds: number;
 }
 
-/**
- * The Preview item for the video studio of the conversation `conversationId`. Preview keeps one studio
- * per conversation; it edits device images, not a message.
- */
 export function videoStudioArtifact(conversationId: string, title: string): ArtifactPreview {
   return { id: "local-video-studio", conversationId, title, language: "video", code: "", localTool: true };
 }
 
-/** Where each image ends on the timeline. Every duration must be a positive number of seconds. */
 export function createTimeline(frames: readonly { seconds: number }[]) {
   if (!frames.length) throw new RangeError("A video needs at least one image");
   let duration = 0;
@@ -38,7 +32,6 @@ export function createTimeline(frames: readonly { seconds: number }[]) {
   });
   return {
     duration,
-    /** The image shown at `seconds`; the last one holds until the end. */
     frameAt(seconds: number) {
       const next = ends.findIndex((end) => seconds < end);
       return next === -1 ? ends.length - 1 : next;
@@ -46,7 +39,6 @@ export function createTimeline(frames: readonly { seconds: number }[]) {
   };
 }
 
-/** The first container this browser can record a canvas into, or null when it cannot record one. */
 export function videoMimeType(): string | null {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function"
     || typeof HTMLCanvasElement === "undefined" || typeof HTMLCanvasElement.prototype.captureStream !== "function") return null;
@@ -54,7 +46,6 @@ export function videoMimeType(): string | null {
     .find((type) => MediaRecorder.isTypeSupported(type)) ?? null;
 }
 
-/** Paints `image` scaled to fit the canvas, letterboxed with the Ink background. */
 export function drawVideoFrame(canvas: HTMLCanvasElement, image: HTMLImageElement) {
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("This browser cannot draw on a canvas");
@@ -66,10 +57,6 @@ export function drawVideoFrame(canvas: HTMLCanvasElement, image: HTMLImageElemen
   ctx.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
 }
 
-/**
- * Raised when the page is hidden during playback, or a recording's canvas stops getting frames: the
- * browser no longer paints on time, so the video would not match the durations.
- */
 export class PageHiddenError extends Error {
   constructor() {
     super("The window was hidden or stopped drawing frames during playback");
@@ -77,11 +64,6 @@ export class PageHiddenError extends Error {
   }
 }
 
-/**
- * Plays `frames` on `canvas` in real time. With `mimeType` the canvas is recorded and the encoded video
- * is returned; without it this is a preview and returns null. A stop through `signal` rejects with an
- * AbortError and never yields a file.
- */
 export async function playFrames(
   canvas: HTMLCanvasElement,
   frames: readonly VideoFrame[],
@@ -117,8 +99,8 @@ export async function playFrames(
       signal.addEventListener("abort", cancel, { once: true });
       document.addEventListener("visibilitychange", checkVisibility);
       if (recorder) {
-        recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-        recorder.onerror = (event) => fail("error" in event ? event.error : new Error("The video encoder failed"));
+        recorder.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+        recorder.onerror = (ev) => fail("error" in ev ? ev.error : new Error("The video encoder failed"));
         recorder.onstop = () => {
           const blob = new Blob(chunks, { type: recorder.mimeType || mimeType });
           cleanup();
@@ -135,7 +117,6 @@ export async function playFrames(
           lastPaint = now;
           const elapsed = (now - start) / 1000;
           const index = timeline.frameAt(elapsed);
-          // A recording needs a new canvas frame each tick; a preview repaints only on a change.
           if (recorder || index !== lastIndex) drawVideoFrame(canvas, frames[index].image);
           if (index !== lastIndex) { lastIndex = index; onFrame(index); }
           if (elapsed >= timeline.duration) {
@@ -147,17 +128,13 @@ export async function playFrames(
           }
         } catch (err) { fail(err); }
       };
-      try {
-        recorder?.start();
-        paint();
-      } catch (err) { fail(err); }
+      try { recorder?.start(); paint(); } catch (err) { fail(err); }
     });
   } finally {
     stream?.getTracks().forEach((track) => track.stop());
   }
 }
 
-/** The FFmpeg export commands of the transport (CREAO-14). */
 export interface FfmpegVideoExport {
   beginVideoExport(imageCount: number, totalMillis: number): Promise<string>;
   appendVideoFrame(exportId: string, millis: number, png: string): Promise<unknown>;
@@ -167,16 +144,10 @@ export interface FfmpegVideoExport {
 
 function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("The canvas could not be saved as a PNG image")), "image/png");
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The canvas could not be saved as a PNG image"))), "image/png");
   });
 }
 
-/**
- * CREAO-14: encodes `frames` with FFmpeg on the computer running noexp, for a window that cannot record
- * its canvas. Each image is drawn on `canvas` exactly as the preview draws it and sent as one PNG with
- * its duration; FFmpeg keeps the durations, so the window need not stay visible. A stop through
- * `signal` kills FFmpeg and rejects with an AbortError; an unfinished export is always cancelled.
- */
 export async function encodeWithFfmpeg(
   canvas: HTMLCanvasElement,
   frames: readonly VideoFrame[],
@@ -212,9 +183,6 @@ export async function encodeWithFfmpeg(
     throw signal.aborted ? stopped() : err;
   } finally {
     signal.removeEventListener("abort", cancel);
-    if (!done) {
-      cancel();
-      await cancelled;
-    }
+    if (!done) { cancel(); await cancelled; }
   }
 }

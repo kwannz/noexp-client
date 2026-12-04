@@ -174,7 +174,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
       {!remote && <><Button size="icon" variant="ghost" aria-label={t("files.rename")} title={t("files.rename")}
         disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0 || dirtyPaths.some((p) => p === target.relPath || p.startsWith(`${target.relPath}/`))}
         onClick={() => { if (target) { setPathDraft(target.relPath); setOperation({ op: "rename", path: target.relPath }); setError(null); } }}><Pencil className="h-3.5 w-3.5" /></Button>
-      <Button size="icon" variant="ghost" aria-label={t("files.delete")} title={t("files.delete")}
+      <Button size="icon" variant="ghost" aria-label={t("common.delete")} title={t("common.delete")}
         disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0} onClick={() => { if (target) { setOperation({ op: "delete", path: target.relPath }); setError(null); } }}><Trash2 className="h-3.5 w-3.5" /></Button></>}
       {!remote && <><Button size="icon" variant="ghost" aria-label={t("files.copyHere")} title={t("files.copyHere")} disabled={!editable || busy}
         onClick={() => copyInputRef.current?.click()}><Upload className="h-3.5 w-3.5" /></Button>
@@ -219,7 +219,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
         {!selected || !document ? <div className="m-auto p-4 text-center text-[12px] text-ink-muted">{session.loading.includes(`file:${selected}`) ? t("files.loading") : t("files.selectFile")}</div> : <>
           <div className="flex flex-wrap items-center gap-1 border-b border-hairline p-2">
             <span className="text-[12px] truncate flex-1 min-w-[80px]" title={selected}>{selected}</span>
-            {dirtyPaths.includes(selected) && <span className="text-[11px] text-accent-warm">{t("files.unsaved")}</span>}
+            {dirtyPaths.includes(selected) && <span className="text-[11px] text-accent-warm">{t("common.unsaved")}</span>}
             <Button size="icon" variant="ghost" aria-label={t("files.reload")} title={t("files.reload")} disabled={Boolean(session.saving)}
               onClick={() => { if (dirtyPaths.includes(selected)) setReloadConfirm(true); else void openFile(scope, selected, true); }}><RefreshCw className="h-3.5 w-3.5" /></Button>
             {onReference && !remote && ([
@@ -243,7 +243,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
               onClick={() => { void attachSelected(); }}><Paperclip className="h-3.5 w-3.5" />{t("files.attach")}</Button>}
             {committed && document.saved.revision && <code className="text-[11px] text-ink-muted" title={document.saved.revision}>{document.saved.revision.slice(0, 12)}</code>}
             {!committed && !remote && <Button size="xs" variant="outline" disabled={readOnly || !dirtyPaths.includes(selected) || Boolean(session.saving) || session.loading.includes(`file:${selected}`)} onClick={() => { void saveSelected(); }}>
-              {session.saving === selected ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}{t("files.save")}</Button>}
+              {session.saving === selected ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}{t("common.save")}</Button>}
           </div>
           {document.untrustedSource && <p data-testid="files-untrusted-source" className="border-b border-hairline px-2 py-1 text-[11px] text-accent-warm break-all">{t("env.untrustedSource", { source: document.untrustedSource })}</p>}
           {document.saved.isBinary ? <p className="p-4 text-[12px] text-ink-secondary">{t("files.binary")}</p> : <>
@@ -267,13 +267,13 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
         {operation?.op === "delete" ? <><p className="text-[13px] break-all">{operation.path}</p><p className="text-[12px] text-ink-secondary">{t("files.deleteWarning")}</p></> :
           <label className="block text-[12px]">{t("files.relativePath")}<input autoFocus value={pathDraft} onChange={(event) => setPathDraft(event.target.value)} className="mt-2 w-full rounded border border-hairline bg-canvas p-2" /></label>}
         {error != null && errorView && <p role="alert" className="text-[12px] text-accent-rose break-words">{errorView.summary} {errorView.nextStep}</p>}
-        <div className="flex justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={() => setOperation(null)}>{t("files.cancel")}</Button>
-          <Button variant={operation?.op === "delete" ? "danger" : "default"} disabled={busy || (operation?.op !== "delete" && !pathDraft.trim())} onClick={() => { void runMutation(); }}>{operation?.op === "delete" ? t("files.delete") : t("files.confirm")}</Button></div>
+        <div className="flex justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={() => setOperation(null)}>{t("common.cancel")}</Button>
+          <Button variant={operation?.op === "delete" ? "danger" : "default"} disabled={busy || (operation?.op !== "delete" && !pathDraft.trim())} onClick={() => { void runMutation(); }}>{operation?.op === "delete" ? t("common.delete") : t("files.confirm")}</Button></div>
       </div>
     </Dialog>
     <Dialog open={reloadConfirm} onClose={() => setReloadConfirm(false)} ariaLabel={t("files.discardTitle")}>
       <div className="p-5 space-y-4"><h2 className="font-medium">{t("files.discardTitle")}</h2><p className="text-[13px]">{t("files.discardBody")}</p>
-        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setReloadConfirm(false)}>{t("files.cancel")}</Button><Button variant="danger" onClick={() => { setReloadConfirm(false); if (selected) void openFile(scope, selected, true); }}>{t("files.reload")}</Button></div></div>
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setReloadConfirm(false)}>{t("common.cancel")}</Button><Button variant="danger" onClick={() => { setReloadConfirm(false); if (selected) void openFile(scope, selected, true); }}>{t("files.reload")}</Button></div></div>
     </Dialog>
   </section>;
 }

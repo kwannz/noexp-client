@@ -1,29 +1,18 @@
 /**
- * Single Source of Truth (M12 #6):
- * Sole owner of the skills library filters and CRUD/import state
- * (`categoryFilter`, `tagFilter`, `searchQuery`). The skills list itself is
- * owned by `useSkillsCatalog`; drawer visibility by `useLayoutStore`.
+ * 职责：技能库筛选状态与增删改/导入动作的唯一状态源（列表实体由 `useSkillsCatalog` 持有）。
+ * 边界与依赖：基于 `@/core/createResourceStore`，依赖 `@/core/skillsCatalog`、`@/core/transport` 与 `./skillLogic`，抽屉显隐归 `useLayoutStore`。
+ * 核心不变量/约束：`saveSkill`/`deleteSkill` 原地同步 `useSkillsCatalog` 而不触发多余全量拉取；并发 `refresh` 受代际守卫保护。
  */
-import { create } from "zustand";
 import type { Skill } from "@/core/bindings";
+import { createResourceStore } from "@/core/createResourceStore";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
-import {
-  parseImportedSkills,
-  type SkillCategoryFilter,
-} from "@/features/skills/skillLogic";
+import { parseImportedSkills, type SkillCategoryFilter } from "@/features/skills/skillLogic";
 
-interface SkillsStoreState {
-  loading: boolean;
-  saving: boolean;
-  /** The raw failure, shown through `describeAppError`; null when there is none. */
-  error: unknown;
-  notice: string | null;
+interface SkillsStoreFields {
   categoryFilter: SkillCategoryFilter;
   tagFilter: string | null;
   searchQuery: string;
-
-  clearFeedback: () => void;
   setCategoryFilter: (cat: SkillCategoryFilter) => void;
   setTagFilter: (tag: string | null) => void;
   setSearchQuery: (q: string) => void;
@@ -33,61 +22,32 @@ interface SkillsStoreState {
   importFromText: (rawText: string) => Promise<number | null>;
 }
 
-export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
-  loading: false,
-  saving: false,
-  error: null,
-  notice: null,
+export const useSkillsStore = createResourceStore<SkillsStoreFields>(({ set, get, runLoad, runSave }) => ({
   categoryFilter: "all",
   tagFilter: null,
   searchQuery: "",
-
-  clearFeedback: () => set({ error: null, notice: null }),
-
   setCategoryFilter: (categoryFilter) => set({ categoryFilter }),
-
   setTagFilter: (tagFilter) => set({ tagFilter }),
-
   setSearchQuery: (searchQuery) => set({ searchQuery }),
 
-  refresh: async () => {
-    set({ loading: true, error: null });
-    try {
+  refresh: () =>
+    runLoad(async () => {
       await useSkillsCatalog.getState().refresh();
-      set({ loading: false });
-    } catch (err) {
-      set({ error: err, loading: false });
-    }
-  },
+    }),
 
-  saveSkill: async (preset) => {
-    set({ saving: true, error: null, notice: null });
-    try {
-      const saved = await ipc.saveSkill({
-        ...preset,
-        updatedAt: new Date().toISOString(),
-      });
+  saveSkill: (preset) =>
+    runSave(async () => {
+      const saved = await ipc.saveSkill({ ...preset, updatedAt: new Date().toISOString() });
       useSkillsCatalog.getState().upsert(saved);
-      set({ saving: false, notice: "saved" });
-      return saved;
-    } catch (err) {
-      set({ saving: false, error: err });
-      return null;
-    }
-  },
+      return { result: saved, notice: "saved" };
+    }, null),
 
-  deleteSkill: async (skillId) => {
-    set({ saving: true, error: null, notice: null });
-    try {
+  deleteSkill: (skillId) =>
+    runSave(async () => {
       const ok = await ipc.deleteSkill(skillId);
       if (ok) useSkillsCatalog.getState().remove(skillId);
-      set({ saving: false, notice: ok ? "deleted" : null });
-      return ok;
-    } catch (err) {
-      set({ saving: false, error: err });
-      return false;
-    }
-  },
+      return { result: ok, notice: ok ? "deleted" : null };
+    }, false),
 
   importFromText: async (rawText) => {
     const parsed = parseImportedSkills(rawText);
@@ -95,15 +55,10 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
       set({ error: parsed.error, notice: null });
       return null;
     }
-    set({ saving: true, error: null, notice: null });
-    try {
+    return runSave(async () => {
       const imported = await ipc.importSkills(parsed.skills);
       await get().refresh();
-      set({ saving: false, notice: `imported:${imported.length}` });
-      return imported.length;
-    } catch (err) {
-      set({ saving: false, error: err });
-      return null;
-    }
+      return { result: imported.length, notice: `imported:${imported.length}` };
+    }, null);
   },
 }));

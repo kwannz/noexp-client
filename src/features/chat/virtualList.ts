@@ -1,27 +1,20 @@
+/**
+ * 职责：可变高消息列表的像素高度估算、前缀和二分查找虚拟窗口计算（O(log N)）与定位偏移计算。
+ * 边界与依赖：归属 `src/features/chat/` 纯算法模块，仅依赖 `@/core/bindings` 类型。
+ * 核心不变量/约束：高亮定位项（`pinnedIndex`）即使在可视窗口外也强制保留在 `visibleIndices` 中。
+ */
 import type { MessageNode } from "@/core/bindings";
 
 export const DEFAULT_OVERSCAN_ITEMS = 4;
 export const DEFAULT_MESSAGE_GAP_PX = 24;
 const DEFAULT_MIN_MESSAGE_HEIGHT_PX = 84;
 
-/**
- * Estimates initial pixel height of an unmeasured message so scrollbar sizing
- * and virtual window math remain smooth before ResizeObserver measures DOM height.
- */
-export function estimateMessageHeight(
-  msg: Pick<MessageNode, "content" | "reasoning" | "attachments">,
-): number {
+export function estimateMessageHeight(msg: Pick<MessageNode, "content" | "reasoning" | "attachments">): number {
   const content = msg.content ?? "";
-  const explicitLines = content.split("\n").length;
-  const wrappedLines = Math.ceil(content.length / 78);
-  const lineCount = Math.max(explicitLines, wrappedLines);
+  const lineCount = Math.max(content.split("\n").length, Math.ceil(content.length / 78));
   let height = DEFAULT_MIN_MESSAGE_HEIGHT_PX + Math.min(lineCount, 48) * 22;
-  if (msg.reasoning && msg.reasoning.length > 0) {
-    height += 64;
-  }
-  if (msg.attachments && msg.attachments.length > 0) {
-    height += 108;
-  }
+  if (msg.reasoning && msg.reasoning.length > 0) height += 64;
+  if (msg.attachments && msg.attachments.length > 0) height += 108;
   return Math.max(DEFAULT_MIN_MESSAGE_HEIGHT_PX, height);
 }
 
@@ -46,127 +39,67 @@ export interface VirtualWindowResult {
   totalHeight: number;
 }
 
-/**
- * Computes the bounded slice of message indices visible inside the viewport
- * using O(log N) binary search over variable-height prefix offsets (C-04).
- */
+function resolveHeight(id: string, fallback: number | undefined, measured: ReadonlyMap<string, number>): number {
+  const m = measured.get(id);
+  return Math.max(40, typeof m === "number" && m > 0 ? m : (fallback ?? DEFAULT_MIN_MESSAGE_HEIGHT_PX));
+}
+
 export function computeVirtualWindow({
-  itemIds,
-  estimatedHeights,
-  measuredHeights,
-  scrollTop,
-  viewportHeight,
-  overscan = DEFAULT_OVERSCAN_ITEMS,
-  gapPx = DEFAULT_MESSAGE_GAP_PX,
-  stickyBottom = false,
-  pinnedIndex = null,
+  itemIds, estimatedHeights, measuredHeights, scrollTop, viewportHeight,
+  overscan = DEFAULT_OVERSCAN_ITEMS, gapPx = DEFAULT_MESSAGE_GAP_PX, stickyBottom = false, pinnedIndex = null,
 }: VirtualWindowParams): VirtualWindowResult {
   const count = itemIds.length;
-  if (count === 0) {
-    return {
-      startIndex: 0,
-      endIndex: -1,
-      visibleIndices: [],
-      topSpacerPx: 0,
-      bottomSpacerPx: 0,
-      totalHeight: 0,
-    };
-  }
+  if (count === 0) return { startIndex: 0, endIndex: -1, visibleIndices: [], topSpacerPx: 0, bottomSpacerPx: 0, totalHeight: 0 };
 
   const safeViewport = Math.max(240, viewportHeight || 720);
   const safeOverscan = Math.max(0, Math.trunc(overscan));
   const offsets = new Float64Array(count + 1);
-
   for (let i = 0; i < count; i++) {
-    const measured = measuredHeights.get(itemIds[i]);
-    const rawH =
-      typeof measured === "number" && measured > 0
-        ? measured
-        : (estimatedHeights[i] ?? DEFAULT_MIN_MESSAGE_HEIGHT_PX);
-    const itemHeight = Math.max(40, rawH);
-    const stride = i < count - 1 ? itemHeight + gapPx : itemHeight;
-    offsets[i + 1] = offsets[i] + stride;
+    const h = resolveHeight(itemIds[i], estimatedHeights[i], measuredHeights);
+    offsets[i + 1] = offsets[i] + (i < count - 1 ? h + gapPx : h);
   }
 
   const totalHeight = offsets[count];
-  const effectiveScrollTop = stickyBottom
-    ? Math.max(0, totalHeight - safeViewport)
-    : Math.max(0, Math.min(scrollTop, Math.max(0, totalHeight - safeViewport)));
+  const maxScroll = Math.max(0, totalHeight - safeViewport);
+  const effectiveScrollTop = stickyBottom ? maxScroll : Math.max(0, Math.min(scrollTop, maxScroll));
   const viewBottom = effectiveScrollTop + safeViewport;
 
-  // Binary search first index whose bottom offset > effectiveScrollTop
   let lo = 0;
   let hi = count - 1;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (offsets[mid + 1] <= effectiveScrollTop) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
+    if (offsets[mid + 1] <= effectiveScrollTop) lo = mid + 1;
+    else hi = mid;
   }
   const firstVisible = lo;
 
-  // Binary search last index whose top offset < viewBottom
   lo = firstVisible;
   hi = count - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >>> 1;
-    if (offsets[mid] < viewBottom) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
+    if (offsets[mid] < viewBottom) lo = mid;
+    else hi = mid - 1;
   }
-  const lastVisible = lo;
 
   const startIndex = Math.max(0, firstVisible - safeOverscan);
-  let endIndex = Math.min(count - 1, lastVisible + safeOverscan);
-  if (stickyBottom) {
-    endIndex = count - 1;
-  }
-
+  const endIndex = stickyBottom ? count - 1 : Math.min(count - 1, lo + safeOverscan);
   const visibleIndices: number[] = [];
-  for (let i = startIndex; i <= endIndex; i++) {
-    visibleIndices.push(i);
+  for (let i = startIndex; i <= endIndex; i++) visibleIndices.push(i);
+  if (typeof pinnedIndex === "number" && pinnedIndex >= 0 && pinnedIndex < count && (pinnedIndex < startIndex || pinnedIndex > endIndex)) {
+    if (pinnedIndex < startIndex) visibleIndices.unshift(pinnedIndex);
+    else visibleIndices.push(pinnedIndex);
   }
-  if (
-    typeof pinnedIndex === "number" &&
-    pinnedIndex >= 0 &&
-    pinnedIndex < count &&
-    (pinnedIndex < startIndex || pinnedIndex > endIndex)
-  ) {
-    if (pinnedIndex < startIndex) {
-      visibleIndices.unshift(pinnedIndex);
-    } else {
-      visibleIndices.push(pinnedIndex);
-    }
-  }
-
-  const topSpacerPx = offsets[startIndex];
-  const renderedEndOffset = offsets[endIndex + 1];
-  const bottomSpacerPx = Math.max(0, totalHeight - renderedEndOffset);
 
   return {
-    startIndex,
-    endIndex,
-    visibleIndices,
-    topSpacerPx,
-    bottomSpacerPx,
+    startIndex, endIndex, visibleIndices,
+    topSpacerPx: offsets[startIndex],
+    bottomSpacerPx: Math.max(0, totalHeight - offsets[endIndex + 1]),
     totalHeight,
   };
 }
 
-/**
- * Computes the vertical scroll offset (px) to the top of `targetIndex`
- * using the same measured/estimated height model as `computeVirtualWindow`.
- */
 export function computeItemScrollOffset({
-  itemIds,
-  estimatedHeights,
-  measuredHeights,
-  targetIndex,
-  gapPx = DEFAULT_MESSAGE_GAP_PX,
+  itemIds, estimatedHeights, measuredHeights, targetIndex, gapPx = DEFAULT_MESSAGE_GAP_PX,
 }: {
   itemIds: ReadonlyArray<string>;
   estimatedHeights: ReadonlyArray<number>;
@@ -177,12 +110,7 @@ export function computeItemScrollOffset({
   const clamped = Math.max(0, Math.min(targetIndex, itemIds.length - 1));
   let offset = 0;
   for (let i = 0; i < clamped; i++) {
-    const measured = measuredHeights.get(itemIds[i]);
-    const rawH =
-      typeof measured === "number" && measured > 0
-        ? measured
-        : (estimatedHeights[i] ?? DEFAULT_MIN_MESSAGE_HEIGHT_PX);
-    offset += Math.max(40, rawH) + gapPx;
+    offset += resolveHeight(itemIds[i], estimatedHeights[i], measuredHeights) + gapPx;
   }
   return offset;
 }

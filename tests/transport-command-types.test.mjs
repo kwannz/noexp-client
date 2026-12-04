@@ -79,17 +79,17 @@ test("GOV-031: desktop invoke and HTTP receive the one binding-typed argument ob
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-transport-args-"));
   const harnessPath = path.join(tmpDir, "transport-command-args.ts");
   const typesImport = toImport("src", "core", "transport", "types.ts");
-  const queueImport = toImport("src", "core", "transport", "queueCommands.ts");
+  const transportImport = toImport("src", "core", "transport", "index.ts");
 
   try {
     fs.writeFileSync(
       harnessPath,
       [
         `import type { CommandInvoker } from "${typesImport}";`,
-        `import { createQueueTransport } from "${queueImport}";`,
+        `import { createIpc } from "${transportImport}";`,
         ``,
         `declare const callCommand: CommandInvoker;`,
-        `export const queue = createQueueTransport(callCommand);`,
+        `export const queue = createIpc(callCommand);`,
         `export const ok = callCommand({ cmd: "list_queued_messages", args: { conversationId: "c1" } });`,
         `// @ts-expect-error the invoker has no second, desktop-only argument encoding`,
         `export const twoEncodings = callCommand({ cmd: "list_queued_messages", args: { conversationId: "c1" } }, { conversation_id: "c1" });`,

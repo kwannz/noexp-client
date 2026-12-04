@@ -1,3 +1,8 @@
+/**
+ * 职责：渲染会话级本地视频合成工作台（图片序列编排、1280×720 画布预览与浏览器/FFmpeg 导出）。
+ * 边界与依赖：归属 `features/preview`；仅依赖 `@/core/*`、`@/ui/*` 与 `./localVideo`。
+ * 核心不变量：面板不可见时自动中止播放与录制；卸载或移除帧时必须释放全部 `ObjectURL`。
+ */
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ArrowDown, ArrowUp, Download, Film, ImagePlus, Play, Square, Trash2 } from "lucide-react";
 import type { VideoEncoderInfo } from "@/core/bindings";
@@ -8,25 +13,17 @@ import { ipc } from "@/core/transport";
 import { buildExportFilename, triggerBlobDownload } from "@/ui/download";
 import { Button, InlineNotice } from "@/ui/primitives";
 import {
-  VIDEO_HEIGHT, VIDEO_IMAGE_TYPES, VIDEO_WIDTH, PageHiddenError, createTimeline, drawVideoFrame, encodeWithFfmpeg,
-  playFrames, videoMimeType,
+  VIDEO_HEIGHT, VIDEO_IMAGE_TYPES, VIDEO_WIDTH, PageHiddenError,
+  createTimeline, drawVideoFrame, encodeWithFfmpeg, playFrames, videoMimeType,
 } from "./localVideo";
 
 interface StudioImage {
-  /** The object URL of the device file; it also identifies the image in the sequence. */
   url: string;
   name: string;
   image: HTMLImageElement;
-  /** As typed, so a half-typed number stays editable. */
   duration: string;
 }
 
-interface Output {
-  blob: Blob;
-  filename: string;
-}
-
-/** FFmpeg on the computer running noexp (CREAO-14): looked up when the window cannot record, or its recording failed. */
 type Encoder =
   | { status: "unchecked" }
   | { status: "checking" }
@@ -42,14 +39,6 @@ const DEFAULT_SECONDS = "2";
 const MIN_SECONDS = 0.1;
 const IMAGE_NAME = /\.(png|jpe?g|webp|avif|bmp)$/i;
 
-/**
- * CREAO-08: one conversation's local video studio in Preview. Images chosen from this device are ordered
- * and timed here, played on a 1280 × 720 canvas and recorded by the browser into a silent MP4 or WebM
- * file. Nothing leaves the device; the sequence lasts while the studio stays mounted. While `active` is
- * false the studio is out of sight, so a running preview or recording is stopped as if Stop were pressed.
- * CREAO-14: a window that cannot record (the desktop WebView), or whose recording fails, has FFmpeg on the
- * computer running noexp encode the same canvas images into an MP4 instead.
- */
 export function LocalVideoStudio({ active }: { active: boolean }) {
   const { t } = useI18n();
   const [images, setImages] = useState<StudioImage[]>([]);
@@ -58,10 +47,11 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
   const [importing, setImporting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [stopped, setStopped] = useState(false);
-  const [output, setOutput] = useState<Output | null>(null);
+  const [output, setOutput] = useState<{ blob: Blob; filename: string } | null>(null);
   const [mimeType] = useState(videoMimeType);
   const [encoder, setEncoder] = useState<Encoder>({ status: "unchecked" });
   const [encodedBy, setEncodedBy] = useState<"window" | "ffmpeg" | "fallback">("window");
+
   const canvas = useRef<HTMLCanvasElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const run = useRef<AbortController | null>(null);
@@ -70,10 +60,10 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
 
   const busy = mode !== null || importing;
   const frames = images.map((item) => ({ image: item.image, seconds: Number(item.duration) }));
-  const durationsValid = frames.every((frame) => Number.isFinite(frame.seconds) && frame.seconds >= MIN_SECONDS);
+  const durationsValid = frames.every((f) => Number.isFinite(f.seconds) && f.seconds >= MIN_SECONDS);
   const total = frames.length && durationsValid ? createTimeline(frames).duration : null;
   const current = images.find((item) => item.url === selected) ?? images[0];
-  const canExport = !!mimeType || encoder.status === "ready";
+  const canExport = Boolean(mimeType) || encoder.status === "ready";
 
   useEffect(() => {
     mounted.current = true;
@@ -101,35 +91,21 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (!mimeType) void checkEncoder();
-    // Looked up once, when the studio opens in a window that cannot record.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A recording nobody can see or stop is not left running.
   useEffect(() => {
     if (!active) run.current?.abort();
   }, [active]);
 
   useEffect(() => {
     if (!canvas.current || !current || mode) return;
-    try {
-      drawVideoFrame(canvas.current, current.image);
-    } catch (err) {
-      logWarn("video", "draw_frame_failed", err);
-      setProblem({ kind: "failed", error: err });
-    }
+    try { drawVideoFrame(canvas.current, current.image); }
+    catch (err) { logWarn("video", "draw_frame_failed", err); setProblem({ kind: "failed", error: err }); }
   }, [current, mode]);
 
-  const release = (url: string) => {
-    urls.current.delete(url);
-    URL.revokeObjectURL(url);
-  };
-  // Any edit makes the last export stale.
-  const edited = () => {
-    setOutput(null);
-    setProblem(null);
-    setStopped(false);
-  };
+  const release = (url: string) => { urls.current.delete(url); URL.revokeObjectURL(url); };
+  const edited = () => { setOutput(null); setProblem(null); setStopped(false); };
 
   const importFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -159,8 +135,8 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
     }
     if (added.length) {
       edited();
-      setImages((previous) => [...previous, ...added]);
-      setSelected((previous) => previous || added[0].url);
+      setImages((prev) => [...prev, ...added]);
+      setSelected((prev) => prev || added[0].url);
     }
     if (unreadable.length) setProblem({ kind: "unreadable", files: unreadable });
     setImporting(false);
@@ -205,19 +181,17 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
         try {
           blob = await playFrames(target, frames, controller.signal, onFrame, nextMode === "export" ? mimeType ?? undefined : undefined);
         } catch (err) {
-          // A recording that failed by itself (not stopped, not hidden) is encoded by FFmpeg instead, and the user is told.
           if (nextMode !== "export" || controller.signal.aborted || err instanceof PageHiddenError) throw err;
           logWarn("video", "recorder_failed_using_ffmpeg", err);
-          if (!(encoder.status === "ready" || await checkEncoder())) throw err;
+          if (!(encoder.status === "ready" || (await checkEncoder()))) throw err;
           if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
           if (mounted.current) setEncodedBy("fallback");
           blob = await withFfmpeg();
         }
       }
       if (blob && mounted.current) {
-        const extension = blob.type.startsWith("video/mp4") ? "mp4" : "webm";
-        const base = images[0].name.replace(/\.[^.]+$/, "");
-        setOutput({ blob, filename: buildExportFilename(base, extension, { fallback: "video" }) });
+        const ext = blob.type.startsWith("video/mp4") ? "mp4" : "webm";
+        setOutput({ blob, filename: buildExportFilename(images[0].name.replace(/\.[^.]+$/, ""), ext, { fallback: "video" }) });
       }
     } catch (err) {
       if (controller.signal.aborted) {
@@ -234,11 +208,9 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
 
   const status = importing ? t("video.importing")
     : mode === "export" ? t(encodedBy === "window" ? "video.exporting" : "video.ffmpegExporting")
-      : mode === "preview" ? t("video.previewing")
-        : stopped ? t("video.stopped") : "";
+      : mode === "preview" ? t("video.previewing") : stopped ? t("video.stopped") : "";
   const problemText = problem?.kind === "unreadable" ? t("video.unreadable", { files: problem.files.join(", ") })
-    : problem?.kind === "hidden" ? t("video.keepVisible")
-      : problem ? describeErrorSummary(problem.error, t) : null;
+    : problem?.kind === "hidden" ? t("video.keepVisible") : problem ? describeErrorSummary(problem.error, t) : null;
 
   return (
     <section className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-4 text-ink-primary" aria-label={t("video.title")}>
@@ -247,8 +219,7 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
         <Button size="xs" variant="outline" disabled={busy} onClick={() => picker.current?.click()}>
           <ImagePlus aria-hidden="true" className="h-3.5 w-3.5" />{t("video.import")}
         </Button>
-        <input ref={picker} type="file" accept={VIDEO_IMAGE_TYPES.join(",")} multiple hidden
-          aria-label={t("video.import")} onChange={(event) => void importFiles(event)} />
+        <input ref={picker} type="file" accept={VIDEO_IMAGE_TYPES.join(",")} multiple hidden aria-label={t("video.import")} onChange={(e) => void importFiles(e)} />
       </header>
       <div className="relative aspect-video shrink-0 overflow-hidden rounded-lg border border-hairline bg-elevated">
         <canvas ref={canvas} width={VIDEO_WIDTH} height={VIDEO_HEIGHT} aria-label={current?.name ?? t("video.title")}
@@ -258,7 +229,7 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
       <div className="flex flex-wrap items-center gap-2">
         {mode ? (
           <Button size="xs" variant="outline" onClick={() => run.current?.abort()}>
-            <Square aria-hidden="true" className="h-3 w-3" />{t("video.stop")}
+            <Square aria-hidden="true" className="h-3 w-3" />{t("common.stop")}
           </Button>
         ) : (
           <>
@@ -301,26 +272,29 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
             <li key={item.url} className="flex flex-wrap items-center gap-2 py-2">
               <button type="button" disabled={busy} aria-pressed={current === item} onClick={() => setSelected(item.url)}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                <img src={item.url} alt="" className={"h-9 w-12 shrink-0 rounded bg-elevated object-contain" + (current === item ? " ring-2 ring-accent-warm" : "")} />
+                <img src={item.url} alt="" className={`h-9 w-12 shrink-0 rounded bg-elevated object-contain${current === item ? " ring-2 ring-accent-warm" : ""}`} />
                 <span className="truncate text-xs" title={item.name}>{item.name}</span>
               </button>
               <label className="flex items-center gap-1 text-xs text-ink-secondary">
                 <input type="number" min={MIN_SECONDS} step="any" value={item.duration} disabled={busy}
                   aria-label={t("video.duration", { name: item.name })} aria-invalid={!(Number(item.duration) >= MIN_SECONDS)}
                   className="w-14 rounded border border-hairline bg-surface px-1 py-1 text-ink-primary"
-                  onChange={(event) => {
-                    const duration = event.target.value;
+                  onChange={(e) => {
+                    const duration = e.target.value;
                     edited();
-                    setImages((previous) => previous.map((other) => other === item ? { ...other, duration } : other));
+                    setImages((prev) => prev.map((other) => (other === item ? { ...other, duration } : other)));
                   }} />
                 {t("video.seconds")}
               </label>
-              <Button size="icon" variant="ghost" aria-label={t("video.up", { name: item.name })} disabled={busy || index === 0}
-                onClick={() => move(index, -1)}><ArrowUp aria-hidden="true" className="h-3 w-3" /></Button>
-              <Button size="icon" variant="ghost" aria-label={t("video.down", { name: item.name })} disabled={busy || index === images.length - 1}
-                onClick={() => move(index, 1)}><ArrowDown aria-hidden="true" className="h-3 w-3" /></Button>
-              <Button size="icon" variant="ghost" aria-label={t("video.remove", { name: item.name })} disabled={busy}
-                onClick={() => remove(index)}><Trash2 aria-hidden="true" className="h-3 w-3" /></Button>
+              <Button size="icon" variant="ghost" aria-label={t("video.up", { name: item.name })} disabled={busy || index === 0} onClick={() => move(index, -1)}>
+                <ArrowUp aria-hidden="true" className="h-3 w-3" />
+              </Button>
+              <Button size="icon" variant="ghost" aria-label={t("video.down", { name: item.name })} disabled={busy || index === images.length - 1} onClick={() => move(index, 1)}>
+                <ArrowDown aria-hidden="true" className="h-3 w-3" />
+              </Button>
+              <Button size="icon" variant="ghost" aria-label={t("common.removeNamed", { name: item.name })} disabled={busy} onClick={() => remove(index)}>
+                <Trash2 aria-hidden="true" className="h-3 w-3" />
+              </Button>
             </li>
           ))}
         </ol>

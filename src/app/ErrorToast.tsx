@@ -1,18 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  Activity,
-  AlertCircle,
-  Bug,
-  Check,
-  CheckCircle2,
-  Copy,
-  Settings,
-  X,
-} from "lucide-react";
+/**
+ * 职责：顶部三段式错误与通知浮层（支持悬停暂停/恢复倒计时、复制诊断信息、跳转设置与上报问题）。
+ * 边界与依赖：归属 `src/app/`，依赖 `@/core/errors`、`@/ui/motion` 与 `@/ui/utils`。
+ * 核心不变量/约束：悬停期间严格保留剩余展示毫秒数；退场动画期间 `inert` 释放指针点击。
+ */
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, AlertCircle, Bug, Check, CheckCircle2, Copy, Settings, X } from "lucide-react";
 import type { ThreePartErrorView } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { cn, copyToClipboard } from "@/ui/utils";
 import { exitingAttrs, presenceClass, usePresentValue } from "@/ui/motion";
+import { cn, copyToClipboard } from "@/ui/utils";
 
 const TOAST_INFO_DURATION_MS = 2200;
 export const TOAST_ERROR_DURATION_MS = 6500;
@@ -38,21 +34,15 @@ export interface ToastAutoDismissController {
   clear: () => void;
 }
 
-function getDefaultToastClock(): ToastClock {
-  return {
-    now: () => Date.now(),
-    setTimeout: (fn, delayMs) => window.setTimeout(fn, delayMs),
-    clearTimeout: (id) => window.clearTimeout(id),
-  };
-}
+const defaultClock = (): ToastClock => ({
+  now: () => Date.now(),
+  setTimeout: (fn, delayMs) => window.setTimeout(fn, delayMs),
+  clearTimeout: (id) => window.clearTimeout(id),
+});
 
-/**
- * Deterministic auto-dismiss timer supporting pointer hover pause/resume while
- * preserving exact remaining display time across hover cycles.
- */
 export function createToastAutoDismissController(
   onDismiss: () => void,
-  clock: ToastClock = getDefaultToastClock(),
+  clock: ToastClock = defaultClock(),
 ): ToastAutoDismissController {
   let timerId: number | null = null;
   let active = false;
@@ -66,7 +56,6 @@ export function createToastAutoDismissController(
       timerId = null;
     }
   };
-
   const schedule = () => {
     stopTimer();
     if (!active || paused) return;
@@ -89,25 +78,20 @@ export function createToastAutoDismissController(
       stopTimer();
       active = true;
       remainingMs = Math.max(0, durationMs);
-      if (!paused) {
-        schedule();
-      }
+      if (!paused) schedule();
     },
     pause() {
       if (paused) return;
       paused = true;
       if (active && timerId !== null) {
         stopTimer();
-        const elapsed = Math.max(0, clock.now() - startedAtMs);
-        remainingMs = Math.max(0, remainingMs - elapsed);
+        remainingMs = Math.max(0, remainingMs - Math.max(0, clock.now() - startedAtMs));
       }
     },
     resume() {
       if (!paused) return;
       paused = false;
-      if (active) {
-        schedule();
-      }
+      if (active) schedule();
     },
     clear() {
       stopTimer();
@@ -117,12 +101,16 @@ export function createToastAutoDismissController(
   };
 }
 
+function ActionChip({ className, onClick, children }: { className: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]", className)}>
+      {children}
+    </button>
+  );
+}
+
 export function ErrorToast({
-  toast,
-  onDismiss,
-  onInspectRun,
-  onReportIssue,
-  onOpenSettings,
+  toast, onDismiss, onInspectRun, onReportIssue, onOpenSettings,
 }: {
   toast: ToastMessage | null;
   onDismiss: () => void;
@@ -132,159 +120,81 @@ export function ErrorToast({
 }) {
   const { t } = useI18n();
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  // A dismissed toast plays its exit; the next toast replaces it at once.
   const { value: renderedToast, exiting } = usePresentValue(toast, "base");
 
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
   const autoDismissRef = useRef<ToastAutoDismissController | null>(null);
   if (autoDismissRef.current === null) {
-    autoDismissRef.current = createToastAutoDismissController(() => {
-      onDismissRef.current();
-    });
+    autoDismissRef.current = createToastAutoDismissController(() => onDismissRef.current());
   }
 
-  // Auto-dismiss timer with hover pause/resume
   useEffect(() => {
     const controller = autoDismissRef.current;
     if (!controller) return;
-    if (toast === null) {
-      controller.clear();
-      return;
-    }
-    const duration =
-      toast.kind === "error"
-        ? TOAST_ERROR_DURATION_MS
-        : TOAST_INFO_DURATION_MS;
-    controller.start(duration);
+    if (toast === null) { controller.clear(); return; }
+    controller.start(toast.kind === "error" ? TOAST_ERROR_DURATION_MS : TOAST_INFO_DURATION_MS);
     return () => controller.clear();
   }, [toast?.id, toast?.kind, toast]);
 
-  // Auto-reset copied confirmation badge after 1.8s
   useEffect(() => {
     if (copiedId === null) return;
-    const timer = window.setTimeout(() => {
-      setCopiedId(null);
-    }, TOAST_COPIED_RESET_MS);
+    const timer = window.setTimeout(() => setCopiedId(null), TOAST_COPIED_RESET_MS);
     return () => window.clearTimeout(timer);
   }, [copiedId]);
 
   if (!renderedToast) return null;
-
   const isCopied = copiedId === renderedToast.id;
+  const view = renderedToast.kind === "error" ? renderedToast.errorView : undefined;
 
   return (
     <div className="pointer-events-none fixed top-[58px] left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-32px)]">
-      {/* Outer wrapper owns enter/exit transition + hover pause; inner wrapper owns error shake */}
-      <div
-        key={renderedToast.id}
-        role={renderedToast.kind === "error" ? "alert" : "status"}
-        onPointerEnter={() => autoDismissRef.current?.pause()}
-        onPointerLeave={() => autoDismissRef.current?.resume()}
-        {...exitingAttrs(exiting)}
-        className={cn(!exiting && "pointer-events-auto", presenceClass(exiting))}
-      >
-        <div
-          className={cn(
-            "rounded-xl bg-surface border px-3.5 py-2.5 text-[12.5px] shadow-popover",
-            renderedToast.kind === "error"
-              ? "border-accent-rose/40 animate-gentle-shake max-w-[420px]"
-              : "border-hairline flex items-center gap-2",
-          )}
-        >
-          {renderedToast.kind === "error" && renderedToast.errorView ? (
+      <div key={renderedToast.id} role={renderedToast.kind === "error" ? "alert" : "status"}
+        onPointerEnter={() => autoDismissRef.current?.pause()} onPointerLeave={() => autoDismissRef.current?.resume()}
+        {...exitingAttrs(exiting)} className={cn(!exiting && "pointer-events-auto", presenceClass(exiting))}>
+        <div className={cn(
+          "rounded-xl bg-surface border px-3.5 py-2.5 text-[12.5px] shadow-popover",
+          renderedToast.kind === "error" ? "border-accent-rose/40 animate-gentle-shake max-w-[420px]" : "border-hairline flex items-center gap-2",
+        )}>
+          {view ? (
             <div className="space-y-1.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-start gap-2 min-w-0">
                   <AlertCircle className="h-3.5 w-3.5 text-accent-rose shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <div className="font-medium text-ink-primary">
-                      {renderedToast.errorView.summary}
-                    </div>
-                    <div className="text-[11.5px] text-ink-secondary mt-0.5">
-                      {renderedToast.errorView.nextStep}
-                    </div>
+                    <div className="font-medium text-ink-primary">{view.summary}</div>
+                    <div className="text-[11.5px] text-ink-secondary mt-0.5">{view.nextStep}</div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={onDismiss}
-                  className="text-ink-muted hover:text-ink-primary shrink-0"
-                  aria-label={t("toast.dismissAria")}
-                >
+                <button type="button" onClick={onDismiss} className="text-ink-muted hover:text-ink-primary shrink-0" aria-label={t("toast.dismissAria")}>
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-hairline flex-wrap">
-                <span className="font-mono text-[10.5px] text-ink-muted">
-                  {renderedToast.errorView.code}
-                </span>
+                <span className="font-mono text-[10.5px] text-ink-muted">{view.code}</span>
                 <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                  {renderedToast.errorView.action === "open_settings" &&
-                    onOpenSettings && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDismiss();
-                          onOpenSettings();
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-accent-warm/45 bg-[var(--accent-warm-soft)] px-2 py-0.5 text-[11px] font-medium text-accent-warm hover:opacity-90"
-                      >
-                        <Settings className="h-3 w-3" />
-                        {t("toast.openSettings")}
-                      </button>
-                    )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (renderedToast.errorView) {
-                        void copyToClipboard(
-                          renderedToast.errorView.diagnosticText,
-                        ).then((ok) => {
-                          if (ok) {
-                            setCopiedId(renderedToast.id);
-                          }
-                        });
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink-secondary hover:text-ink-primary"
-                  >
-                    {isCopied ? (
-                      <Check className="h-3 w-3 text-accent-emerald" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    {isCopied
-                      ? t("diag.diagnosticsCopied")
-                      : t("diag.copyDiagnostics")}
-                  </button>
-                  {renderedToast.errorView.runId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const rid = renderedToast.errorView?.runId;
-                        onDismiss();
-                        if (rid) onInspectRun(rid);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-accent-cool/35 bg-[var(--accent-cool-soft)] px-2 py-0.5 text-[11px] text-accent-cool hover:opacity-90"
-                    >
-                      <Activity className="h-3 w-3" />
-                      {t("diag.whatHappened")}
-                    </button>
+                  {view.action === "open_settings" && onOpenSettings && (
+                    <ActionChip onClick={() => { onDismiss(); onOpenSettings(); }}
+                      className="border-accent-warm/45 bg-[var(--accent-warm-soft)] font-medium text-accent-warm hover:opacity-90">
+                      <Settings className="h-3 w-3" />{t("toast.openSettings")}
+                    </ActionChip>
+                  )}
+                  <ActionChip onClick={() => void copyToClipboard(view.diagnosticText).then((ok) => { if (ok) setCopiedId(renderedToast.id); })}
+                    className="border-hairline bg-elevated text-ink-secondary hover:text-ink-primary">
+                    {isCopied ? <Check className="h-3 w-3 text-accent-emerald" /> : <Copy className="h-3 w-3" />}
+                    {isCopied ? t("diag.diagnosticsCopied") : t("diag.copyDiagnostics")}
+                  </ActionChip>
+                  {view.runId && (
+                    <ActionChip onClick={() => { const rid = view.runId; onDismiss(); if (rid) onInspectRun(rid); }}
+                      className="border-accent-cool/35 bg-[var(--accent-cool-soft)] text-accent-cool hover:opacity-90">
+                      <Activity className="h-3 w-3" />{t("diag.whatHappened")}
+                    </ActionChip>
                   )}
                   {onReportIssue && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const view = renderedToast.errorView;
-                        onDismiss();
-                        if (view) onReportIssue(view);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-accent-rose/35 bg-accent-rose/10 px-2 py-0.5 text-[11px] text-accent-rose hover:opacity-90"
-                    >
-                      <Bug className="h-3 w-3" />
-                      {t("toast.reportIssue")}
-                    </button>
+                    <ActionChip onClick={() => { onDismiss(); onReportIssue(view); }}
+                      className="border-accent-rose/35 bg-accent-rose/10 text-accent-rose hover:opacity-90">
+                      <Bug className="h-3 w-3" />{t("toast.reportIssue")}
+                    </ActionChip>
                   )}
                 </div>
               </div>
@@ -292,15 +202,8 @@ export function ErrorToast({
           ) : (
             <>
               <CheckCircle2 className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
-              <span className="text-ink-primary truncate max-w-[340px]">
-                {renderedToast.text}
-              </span>
-              <button
-                type="button"
-                onClick={onDismiss}
-                className="text-ink-muted hover:text-ink-primary ml-1"
-                aria-label={t("toast.dismissAria")}
-              >
+              <span className="text-ink-primary truncate max-w-[340px]">{renderedToast.text}</span>
+              <button type="button" onClick={onDismiss} className="text-ink-muted hover:text-ink-primary ml-1" aria-label={t("toast.dismissAria")}>
                 <X className="h-3.5 w-3.5" />
               </button>
             </>

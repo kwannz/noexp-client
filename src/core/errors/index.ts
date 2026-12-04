@@ -1,13 +1,19 @@
-import { accountErrorDisplay } from "./account";
-import { gatewayRefusalDisplay } from "./gateway";
+/**
+ * 职责：前端统一错误解析、三段式本地化解释（`describeAppError`）、`CommandError` 封装与声明式 `ERROR_MAP` 路由。
+ * 边界与依赖：仅依赖 `@/core/bindings` 与 `@/core/i18n` 类型，不依赖传输层或任何 `features/`。
+ * 核心不变量/约束：严守 `UI-001` 防御性不变量（后端错误码绝不退化为 `UI-001`）；用户可见摘要剥离内部源码路径，诊断文本完整保留 `sourceFile:sourceLine` 与 `modulePath`。
+ */
 import type { AppErrorPayload, ErrorClass, FeedbackReport } from "@/core/bindings";
-import type { TranslateFn } from "@/core/i18n";
+import type { TranslateFn, TranslationKey } from "@/core/i18n";
 
 const FRONTEND_UNEXPECTED_ERROR_CODE = "UI-001";
-
 const BACKEND_CODE_RE = /\b([A-Z]{2,6}-\d{3,4})\b/;
+const SOURCE_LOC_RE = /(?:at\s+|\[)((?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|mjs|js)):(\d+)\]?/;
+const STRIP_SOURCE_LOC_RE =
+  /\s*(?:at\s+|\[)(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|mjs|js):\d+\]?/g;
 
 export type ErrorToastAction = "open_settings";
+export type ReportContext = Pick<FeedbackReport, "errorCode" | "runId" | "conversationId">;
 
 export interface ParsedAppError {
   code: string;
@@ -24,11 +30,6 @@ export interface ParsedAppError {
   sourceLocation: string | null;
 }
 
-/**
- * Shows a toast (the app shell's `useShowToast`). An info toast takes its text; an error toast
- * takes the raw error and shows the three-part explanation `describeAppError` gives it in the
- * current language (FE-STATE-05).
- */
 export interface ShowToast {
   (text: string, kind?: "info"): void;
   (err: unknown, kind: "error", meta?: { runId?: string | null }): void;
@@ -42,11 +43,6 @@ export interface ResolvedErrorDisplay {
 
 export interface ThreePartErrorView {
   summary: string;
-  /**
-   * The backend's own reason when `summary` is the app's general copy for the error's code (for
-   * example APP-400's "input is invalid" with the detail "Missing workspace parent"); null when
-   * the summary already is the backend's message or the error carries no backend code.
-   */
   detail: string | null;
   nextStep: string;
   code: string;
@@ -61,27 +57,6 @@ export interface ThreePartErrorView {
   diagnosticJson: string;
 }
 
-/**
- * Offensive invariant (M4 / Card 1 Item 8): `UI-001` is strictly reserved for
- * frontend's own unexpected exceptions. An error carrying a backend error code
- * must never resolve to `UI-001`.
- */
-export function assertUiCodeInvariant(
-  hasBackendCode: boolean,
-  resolvedCode: string,
-): void {
-  if (
-    hasBackendCode &&
-    resolvedCode.trim().toUpperCase() === FRONTEND_UNEXPECTED_ERROR_CODE
-  ) {
-    throw new Error(
-      `[${FRONTEND_UNEXPECTED_ERROR_CODE}] Invariant violated: backend error code fell back to ${FRONTEND_UNEXPECTED_ERROR_CODE}`,
-    );
-  }
-}
-
-export type ReportContext = Pick<FeedbackReport, "errorCode" | "runId" | "conversationId">;
-
 export interface FeedbackErrorPrefill {
   title: string;
   errorCode: string;
@@ -93,125 +68,163 @@ export interface FeedbackErrorPrefill {
   diagnosticJson: string;
 }
 
+type ErrorMapEntry = readonly [summary: TranslationKey, next: TranslationKey, action?: ErrorToastAction];
+
+const PRIORITY_ERROR_MAP: Readonly<Record<string, ErrorMapEntry>> = {
+  "ACC-001": ["account.error.ACC-001.summary", "account.errorNext.login"],
+  "ACC-002": ["account.error.ACC-002.summary", "account.errorNext.limit"],
+  "ACC-003": ["account.error.ACC-003.summary", "account.errorNext.login"],
+  "ACC-004": ["account.error.ACC-004.summary", "account.errorNext.config"],
+  "ACC-005": ["account.error.ACC-005.summary", "account.errorNext.retry"],
+  "ACC-006": ["account.error.ACC-006.summary", "account.errorNext.login"],
+  "ACC-007": ["account.error.ACC-007.summary", "account.errorNext.login"],
+  "ACC-008": ["account.error.ACC-008.summary", "account.errorNext.retry"],
+  "ACC-009": ["account.error.ACC-009.summary", "account.errorNext.retry"],
+  "ACC-010": ["account.error.ACC-010.summary", "account.errorNext.signOut"],
+  "ACC-011": ["account.error.ACC-011.summary", "account.errorNext.checkSignIn"],
+  "ACC-020": ["account.error.ACC-020.summary", "account.errorNext.admin"],
+  "ACC-021": ["account.error.ACC-021.summary", "account.errorNext.admin"],
+  "ACC-022": ["account.error.ACC-022.summary", "account.errorNext.retry"],
+  "ACC-023": ["account.error.ACC-023.summary", "account.errorNext.admin"],
+  "ACC-024": ["account.error.ACC-024.summary", "account.errorNext.keys"],
+  "ACC-025": ["account.error.ACC-025.summary", "account.errorNext.device"],
+  "ACC-026": ["account.error.ACC-026.summary", "account.errorNext.retry"],
+  "ACC-027": ["account.error.ACC-027.summary", "account.errorNext.retry"],
+  "ACC-028": ["account.error.ACC-028.summary", "account.errorNext.retry"],
+  "ACC-030": ["account.error.ACC-030.summary", "account.errorNext.config"],
+  "ACC-031": ["account.error.ACC-031.summary", "account.errorNext.device"],
+  "ACC-032": ["account.error.ACC-032.summary", "account.errorNext.admin"],
+  "ACC-033": ["account.error.ACC-033.summary", "account.errorNext.keys"],
+  "ACC-034": ["account.error.ACC-034.summary", "account.errorNext.retry"],
+  "ACC-035": ["account.error.ACC-035.summary", "account.errorNext.retry"],
+  "ACC-037": ["account.error.ACC-037.summary", "account.errorNext.storage"],
+  "ACC-039": ["account.error.ACC-039.summary", "account.errorNext.revoke"],
+  "ACC-040": ["account.error.ACC-040.summary", "account.errorNext.lan"],
+  "ACC-116": ["account.error.ACC-116.summary", "account.error.ACC-116.next"],
+  "ACC-117": ["account.error.ACC-117.summary", "account.errorNext.config"],
+  "NET-050": ["error.gatewayKeyMissing.summary", "error.gatewayKeyMissing.next", "open_settings"],
+  "NET-051": ["error.gatewayKeyInvalid.summary", "error.gatewayKeyInvalid.next", "open_settings"],
+  "NET-052": ["error.gatewayKeyDisabled.summary", "error.gatewayKeyDisabled.next", "open_settings"],
+  "NET-053": ["error.gatewayKeyExpired.summary", "error.gatewayKeyExpired.next", "open_settings"],
+  "NET-054": ["error.gatewayAccountInactive.summary", "error.gatewayAccountInactive.next"],
+  "NET-055": ["error.gatewayBalance.summary", "error.gatewayBalance.next", "open_settings"],
+  "NET-056": ["error.gatewayGroup.summary", "error.gatewayGroup.next", "open_settings"],
+  "NET-057": ["error.gatewayIpDenied.summary", "error.gatewayIpDenied.next", "open_settings"],
+  "NET-058": ["error.gatewayBilling.summary", "error.gatewayBilling.next", "open_settings"],
+  "NET-059": ["error.gatewayKeyQuota.summary", "error.gatewayKeyQuota.next", "open_settings"],
+  "NET-060": ["error.gatewayRateLimit.summary", "error.gatewayRateLimit.next"],
+  "NET-061": ["error.gatewayModel.summary", "error.gatewayModel.next"],
+  "NET-062": ["error.gatewayUsageWindow.summary", "error.gatewayUsageWindow.next", "open_settings"],
+};
+
+const ERROR_MAP: Readonly<Record<string, ErrorMapEntry>> = {
+  "APP-400": ["error.input.summary", "error.input.next"],
+  "BRW-051": ["error.browserOnboarding.summary", "error.browserOnboarding.next"],
+  "BRW-052": ["error.browserRuntime.summary", "error.browserRuntime.next"],
+  "CFG-002": ["error.apiKeyWhitespace.summary", "error.apiKeyWhitespace.next"],
+  "CFG-003": ["error.apiKeyTooLong.summary", "error.apiKeyTooLong.next"],
+  "CTX-012": ["error.sideContext.summary", "error.sideContext.next"],
+  "CTX-013": ["error.sideReference.summary", "error.sideReference.next"],
+  "CTX-019": ["error.contextOverflowRetry.summary", "error.contextOverflowRetry.next"],
+  "CTX-020": ["error.contextOverflowFailed.summary", "error.contextOverflowFailed.next"],
+  "CTX-021": ["error.contextSilentOverflow.summary", "error.contextSilentOverflow.next"],
+  "CTX-022": ["error.runItemNotSaved.summary", "error.runItemNotSaved.next"],
+  "CTX-023": ["error.runItemsLeftOut.summary", "error.runItemsLeftOut.next"],
+  "CTX-024": ["error.compactionSummaryRefused.summary", "error.compactionSummaryRefused.next"],
+  "CTX-025": ["error.compactionNotStopped.summary", "error.compactionNotStopped.next"],
+  "CTX-026": ["error.nothingToCompact.summary", "error.nothingToCompact.next"],
+  "CTX-029": ["error.replyWhileCompacting.summary", "error.replyWhileCompacting.next"],
+  "MDL-001": ["error.modelUnsynced.summary", "error.modelUnsynced.next"],
+  "MDL-002": ["error.modelNotOffered.summary", "error.modelNotOffered.next"],
+  "NET-018": ["error.contextOverflow.summary", "error.contextOverflow.next"],
+  "NET-024": ["error.cacheKeyRejected.summary", "error.cacheKeyRejected.next"],
+  "RUN-499": ["error.runCancel.summary", "error.runCancel.next"],
+  "RUN-508": ["error.runLoop.summary", "error.runLoop.next"],
+  "SSH-033": ["error.sshRemoteMayRun.summary", "error.sshRemoteMayRun.next"],
+  "STO-404": ["error.stoNotFound.summary", "error.stoNotFound.next"],
+  "UPD-012": ["error.updateStale.summary", "error.updateStale.next"],
+  "UPD-013": ["error.updateInstall.summary", "error.updateInstall.next"],
+  "WKS-032": ["error.fileConflict.summary", "error.fileConflict.next"],
+  "WKS-033": ["error.folderBinding.summary", "error.folderBinding.next"],
+  "WKS-060": ["error.runActive.summary", "error.runActive.next"],
+};
+
+const PREFIX_ERROR_MAP: ReadonlyArray<readonly [prefix: string, entry: ErrorMapEntry]> = [
+  ["STO-", ["error.sto.summary", "error.sto.next"]],
+  ["NET-", ["error.net.summary", "error.net.next"]],
+  ["BRW-", ["error.brw.summary", "error.brw.next"]],
+  ["UPD-", ["error.update.summary", "error.update.next"]],
+  ["SPK-", ["error.spk.summary", "error.spk.next"]],
+  ["STT-", ["error.stt.summary", "error.stt.next"]],
+  ["VID-", ["error.vid.summary", "error.vid.next"]],
+  ["SSH-", ["error.ssh.summary", "error.ssh.next"]],
+];
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null;
+}
+
 function isErrorClass(val: unknown): val is ErrorClass {
   return val === "user_fixable" || val === "transient" || val === "bug";
 }
 
+function trimStr(val: unknown): string {
+  return typeof val === "string" ? val.trim() : "";
+}
+
 function normalizeSourceFile(file: unknown): string | null {
-  if (typeof file !== "string") return null;
-  const trimmed = file.trim().replace(/\\/g, "/");
-  return trimmed.length > 0 ? trimmed : null;
+  const trimmed = trimStr(file).replace(/\\/g, "/");
+  return trimmed || null;
 }
 
 function normalizeSourceLine(line: unknown): number | null {
-  if (typeof line === "number" && Number.isInteger(line) && line > 0) {
-    return line;
-  }
-  if (typeof line === "string" && /^\d+$/.test(line.trim())) {
-    const parsed = Number.parseInt(line.trim(), 10);
+  if (typeof line === "number" && Number.isInteger(line) && line > 0) return line;
+  const s = trimStr(line);
+  if (/^\d+$/.test(s)) {
+    const parsed = Number.parseInt(s, 10);
     return parsed > 0 ? parsed : null;
   }
   return null;
 }
 
-function formatSourceLocation(
-  sourceFile: string | null,
-  sourceLine: number | null,
-): string | null {
-  if (!sourceFile) return null;
-  return sourceLine ? `${sourceFile}:${sourceLine}` : sourceFile;
+function formatSourceLocation(sourceFile: string | null, sourceLine: number | null): string | null {
+  return sourceFile ? (sourceLine ? `${sourceFile}:${sourceLine}` : sourceFile) : null;
 }
 
-function extractLocationFromText(text: string): {
-  sourceFile: string | null;
-  sourceLine: number | null;
-} {
-  const m = /(?:at\s+|\[)((?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|mjs|js)):(\d+)\]?/.exec(
-    text,
-  );
-  if (!m) {
-    return { sourceFile: null, sourceLine: null };
-  }
-  return {
-    sourceFile: normalizeSourceFile(m[1]),
-    sourceLine: normalizeSourceLine(m[2]),
-  };
+function extractLocationFromText(text: string): { sourceFile: string | null; sourceLine: number | null } {
+  const m = SOURCE_LOC_RE.exec(text);
+  return m
+    ? { sourceFile: normalizeSourceFile(m[1]), sourceLine: normalizeSourceLine(m[2]) }
+    : { sourceFile: null, sourceLine: null };
 }
 
 function extractCodeFromText(text: string): string | null {
-  const match = BACKEND_CODE_RE.exec(text);
-  return match ? match[1] : null;
+  return BACKEND_CODE_RE.exec(text)?.[1] ?? null;
 }
 
-function resolveCodeFields(
-  rec: Partial<AppErrorPayload> & Record<string, unknown>,
-  rawMessage: string,
-  detail: string,
-): { code: string; hasBackendCode: boolean } {
-  const nestedCode =
-    rec.error &&
-    typeof rec.error === "object" &&
-    typeof (rec.error as Record<string, unknown>).code === "string"
-      ? String((rec.error as Record<string, unknown>).code).trim()
-      : "";
-  const explicit =
-    (typeof rec.code === "string" && rec.code.trim()) ||
-    (typeof rec.errorCode === "string" && rec.errorCode.trim()) ||
-    nestedCode ||
-    "";
-  if (explicit) {
-    const isFrontendOnly =
-      explicit.toUpperCase() === FRONTEND_UNEXPECTED_ERROR_CODE;
-    return { code: explicit, hasBackendCode: !isFrontendOnly };
+export function assertUiCodeInvariant(hasBackendCode: boolean, resolvedCode: string): void {
+  if (hasBackendCode && resolvedCode.trim().toUpperCase() === FRONTEND_UNEXPECTED_ERROR_CODE) {
+    throw new Error(
+      `[${FRONTEND_UNEXPECTED_ERROR_CODE}] Invariant violated: backend error code fell back to ${FRONTEND_UNEXPECTED_ERROR_CODE}`,
+    );
   }
-  const embedded =
-    extractCodeFromText(rawMessage) ?? extractCodeFromText(detail);
-  if (embedded) {
-    const isFrontendOnly =
-      embedded.toUpperCase() === FRONTEND_UNEXPECTED_ERROR_CODE;
-    return { code: embedded, hasBackendCode: !isFrontendOnly };
-  }
-  return { code: FRONTEND_UNEXPECTED_ERROR_CODE, hasBackendCode: false };
 }
 
-function parseRecordObject(
-  rec: Partial<AppErrorPayload> & Record<string, unknown>,
-): ParsedAppError {
-  const nestedErrorMsg =
-    rec.error &&
-    typeof rec.error === "object" &&
-    typeof (rec.error as Record<string, unknown>).message === "string"
-      ? String((rec.error as Record<string, unknown>).message).trim()
-      : "";
-  const detail: string =
-    (typeof rec.detail === "string" && rec.detail.trim()) ||
-    (typeof rec.message === "string" && rec.message.trim()) ||
-    (typeof rec.error === "string" && rec.error.trim()) ||
-    nestedErrorMsg ||
-    "";
-  const rawMessage: string =
-    (typeof rec.message === "string" && rec.message.trim()) || detail || "";
-  const message: string = rawMessage || "Unexpected error";
-  const { code, hasBackendCode } = resolveCodeFields(rec, rawMessage, detail);
+function parseRecordObject(rec: Record<string, unknown>): ParsedAppError {
+  const nested = isRecord(rec.error) ? rec.error : null;
+  const detail = trimStr(rec.detail) || trimStr(rec.message) || trimStr(rec.error) || trimStr(nested?.message);
+  const rawMessage = trimStr(rec.message) || detail;
+  const message = rawMessage || "Unexpected error";
+
+  const explicit = trimStr(rec.code) || trimStr(rec.errorCode) || trimStr(nested?.code);
+  const candidateCode = explicit || extractCodeFromText(rawMessage) || extractCodeFromText(detail);
+  const code = candidateCode || FRONTEND_UNEXPECTED_ERROR_CODE;
+  const hasBackendCode = Boolean(candidateCode && candidateCode.toUpperCase() !== FRONTEND_UNEXPECTED_ERROR_CODE);
   assertUiCodeInvariant(hasBackendCode, code);
-  const errClass: ErrorClass = isErrorClass(rec.class)
-    ? rec.class
-    : "transient";
-  const causes = Array.isArray(rec.causes)
-    ? rec.causes.filter((c): c is string => typeof c === "string")
-    : [];
-  const runId =
-    typeof rec.runId === "string" && rec.runId.trim() ? rec.runId.trim() : null;
 
+  const causes = Array.isArray(rec.causes) ? rec.causes.filter((c): c is string => typeof c === "string") : [];
   let sourceFile = normalizeSourceFile(rec.sourceFile ?? rec.source_file);
   let sourceLine = normalizeSourceLine(rec.sourceLine ?? rec.source_line);
-  const modulePath =
-    typeof rec.modulePath === "string" && rec.modulePath.trim()
-      ? rec.modulePath.trim()
-      : typeof rec.module_path === "string" && rec.module_path.trim()
-        ? rec.module_path.trim()
-        : null;
-
   if (!sourceFile) {
     for (const candidate of [detail, message, ...causes]) {
       const extracted = extractLocationFromText(candidate);
@@ -226,52 +239,39 @@ function parseRecordObject(
   return {
     code,
     hasBackendCode,
-    class: errClass,
+    class: isErrorClass(rec.class) ? rec.class : "transient",
     message,
     rawMessage,
     detail: detail || message,
     causes,
-    runId,
+    runId: trimStr(rec.runId) || null,
     sourceFile,
     sourceLine,
-    modulePath,
+    modulePath: trimStr(rec.modulePath) || trimStr(rec.module_path) || null,
     sourceLocation: formatSourceLocation(sourceFile, sourceLine),
   };
 }
 
-function tryParseJsonObject(
-  text: string,
-): (Partial<AppErrorPayload> & Record<string, unknown>) | null {
+function tryParseJsonRecord(text: string): Record<string, unknown> | null {
   try {
     const decoded: unknown = JSON.parse(text);
-    if (decoded && typeof decoded === "object") {
-      return decoded as Partial<AppErrorPayload> & Record<string, unknown>;
-    }
-    return null;
+    return isRecord(decoded) ? decoded : null;
   } catch (err) {
     return err ? null : null;
   }
 }
 
-/**
- * Parses an unknown thrown error (IPC AppErrorPayload, structured HTTP Error, Error, or string)
- * into a structured 7.1 error object preserving exact `sourceFile:sourceLine` & `modulePath`.
- */
 export function parseAppError(err: unknown): ParsedAppError {
   if (typeof err === "string") {
     const trimmed = err.trim();
     const text = trimmed || "Unknown error";
     if (text.startsWith("{") && text.endsWith("}")) {
-      const decoded = tryParseJsonObject(text);
-      if (decoded) {
-        return parseRecordObject(decoded);
-      }
+      const decoded = tryParseJsonRecord(text);
+      if (decoded) return parseRecordObject(decoded);
     }
     const extractedCode = extractCodeFromText(text);
     const code = extractedCode ?? FRONTEND_UNEXPECTED_ERROR_CODE;
-    const hasBackendCode =
-      extractedCode !== null &&
-      extractedCode.toUpperCase() !== FRONTEND_UNEXPECTED_ERROR_CODE;
+    const hasBackendCode = extractedCode !== null && extractedCode.toUpperCase() !== FRONTEND_UNEXPECTED_ERROR_CODE;
     assertUiCodeInvariant(hasBackendCode, code);
     const loc = extractLocationFromText(text);
     return {
@@ -289,18 +289,11 @@ export function parseAppError(err: unknown): ParsedAppError {
       sourceLocation: formatSourceLocation(loc.sourceFile, loc.sourceLine),
     };
   }
-
-  if (err && typeof err === "object") {
-    const rec = err as Partial<AppErrorPayload> & Record<string, unknown>;
-    if (rec.payload && typeof rec.payload === "object") {
-      return parseRecordObject({
-        ...rec,
-        ...(rec.payload as Record<string, unknown>),
-      });
-    }
-    return parseRecordObject(rec);
+  if (isRecord(err)) {
+    const extra: Record<string, unknown> = { ...err };
+    if (err instanceof Error && !extra.message) extra.message = err.message;
+    return isRecord(err.payload) ? parseRecordObject({ ...extra, ...err.payload }) : parseRecordObject(extra);
   }
-
   return {
     code: FRONTEND_UNEXPECTED_ERROR_CODE,
     hasBackendCode: false,
@@ -317,13 +310,6 @@ export function parseAppError(err: unknown): ParsedAppError {
   };
 }
 
-/**
- * FE-STATE-05: the one shape a failed command rejects with, on both shells. The desktop shell's
- * Tauri `invoke` rejects with the backend's plain serialized `AppErrorPayload`, the Web shell's
- * HTTP client reads the same payload from the response body; `callCommand` turns either (and any
- * transport failure) into this class, so stores keep it as is and the UI presents it through
- * `describeAppError`. Being an `Error`, it never stringifies to `[object Object]`.
- */
 export class CommandError extends Error implements AppErrorPayload {
   readonly code: string;
   readonly class: ErrorClass;
@@ -333,7 +319,6 @@ export class CommandError extends Error implements AppErrorPayload {
   readonly sourceFile: string | null;
   readonly sourceLine: number | null;
   readonly modulePath: string | null;
-  /** The HTTP status of the Web shell's response; null on the desktop shell. */
   readonly httpStatus: number | null;
 
   constructor(payload: AppErrorPayload, httpStatus: number | null = null) {
@@ -351,11 +336,6 @@ export class CommandError extends Error implements AppErrorPayload {
   }
 }
 
-/**
- * A failure the frontend explains itself, its message already in the current language (for
- * example "create a conversation first"). `describeAppError` shows the message as the summary
- * instead of the generic copy it gives an unexpected exception.
- */
 export class LocalizedError extends Error {
   constructor(message: string) {
     super(message);
@@ -363,56 +343,43 @@ export class LocalizedError extends Error {
   }
 }
 
-/** Converts whatever a command rejected with into a `CommandError`, keeping every field it carried. */
 export function toCommandError(rejection: unknown): CommandError {
   if (rejection instanceof CommandError) return rejection;
-  const parsed = parseAppError(rejection);
+  const p = parseAppError(rejection);
   return new CommandError({
-    code: parsed.code,
-    class: parsed.class,
-    message: parsed.message,
-    detail: parsed.detail,
-    causes: parsed.causes,
-    runId: parsed.runId,
-    sourceFile: parsed.sourceFile,
-    sourceLine: parsed.sourceLine,
-    modulePath: parsed.modulePath,
+    code: p.code,
+    class: p.class,
+    message: p.message,
+    detail: p.detail,
+    causes: p.causes,
+    runId: p.runId,
+    sourceFile: p.sourceFile,
+    sourceLine: p.sourceLine,
+    modulePath: p.modulePath,
   });
 }
 
-function formatDiagnosticText(parsed: ParsedAppError): string {
-  const lines = [
-    `code: ${parsed.code}`,
-    `class: ${parsed.class}`,
-    `detail: ${parsed.detail}`,
-  ];
-  if (parsed.sourceLocation) {
-    lines.push(`location: ${parsed.sourceLocation}`);
-  }
-  if (parsed.modulePath) {
-    lines.push(`module: ${parsed.modulePath}`);
-  }
-  if (parsed.runId) {
-    lines.push(`runId: ${parsed.runId}`);
-  }
-  if (parsed.causes.length > 0) {
-    lines.push(`causes:\n  - ${parsed.causes.join("\n  - ")}`);
-  }
+function formatDiagnosticText(p: ParsedAppError): string {
+  const lines = [`code: ${p.code}`, `class: ${p.class}`, `detail: ${p.detail}`];
+  if (p.sourceLocation) lines.push(`location: ${p.sourceLocation}`);
+  if (p.modulePath) lines.push(`module: ${p.modulePath}`);
+  if (p.runId) lines.push(`runId: ${p.runId}`);
+  if (p.causes.length > 0) lines.push(`causes:\n  - ${p.causes.join("\n  - ")}`);
   return lines.join("\n");
 }
 
-function formatDiagnosticJson(parsed: ParsedAppError): string {
+function formatDiagnosticJson(p: ParsedAppError): string {
   return JSON.stringify(
     {
-      code: parsed.code,
-      class: parsed.class,
-      detail: parsed.detail,
-      sourceFile: parsed.sourceFile,
-      sourceLine: parsed.sourceLine,
-      modulePath: parsed.modulePath,
-      sourceLocation: parsed.sourceLocation,
-      runId: parsed.runId,
-      causes: parsed.causes,
+      code: p.code,
+      class: p.class,
+      detail: p.detail,
+      sourceFile: p.sourceFile,
+      sourceLine: p.sourceLine,
+      modulePath: p.modulePath,
+      sourceLocation: p.sourceLocation,
+      runId: p.runId,
+      causes: p.causes,
     },
     null,
     2,
@@ -427,9 +394,7 @@ export function buildFeedbackPrefill(
   const parsed = parseAppError(err);
   const runId = overrideRunId ?? parsed.runId;
   const normalized: ParsedAppError = { ...parsed, runId };
-  const locSuffix = normalized.sourceLocation
-    ? ` (${normalized.sourceLocation})`
-    : "";
+  const locSuffix = normalized.sourceLocation ? ` (${normalized.sourceLocation})` : "";
   return {
     title: `[${normalized.code}]${locSuffix}`,
     errorCode: normalized.code,
@@ -442,12 +407,6 @@ export function buildFeedbackPrefill(
   };
 }
 
-/**
- * Detects when an error represents the user's own confirmation decline (`U-09`),
- * which should be shown as a neutral notice rather than a red error.
- * Strictly matches `GRD-001` (user rejection) — never sandbox/read-before-edit
- * security blocks (`GRD-030`..`GRD-040`).
- */
 export function isUserApprovalDecline(err: unknown): boolean {
   const parsed = parseAppError(err);
   const code = parsed.code.toUpperCase();
@@ -468,13 +427,7 @@ function isAuthUnauthorizedError(
 ): boolean {
   const code = parsed.code.toUpperCase();
   if (code === "SRV-401" || code === "SRV-403" || code === "AUTH-401") return true;
-  if (
-    rawErr &&
-    typeof rawErr === "object" &&
-    (rawErr as Record<string, unknown>).httpStatus === 401
-  ) {
-    return true;
-  }
+  if (isRecord(rawErr) && rawErr.httpStatus === 401) return true;
   const lower = `${parsed.message} ${parsed.detail}`.toLowerCase();
   return (
     /\b401\b/.test(lower) ||
@@ -490,63 +443,33 @@ function isGatewayCredentialError(
   rawErr?: unknown,
 ): boolean {
   const code = parsed.code.toUpperCase();
-  if (code === "SRV-401" || code === "SRV-403" || code === "AUTH-401") {
-    return false;
-  }
-  if (code === "NET-401" || code === "NET-403") {
-    return true;
-  }
-  const rec =
-    rawErr && typeof rawErr === "object"
-      ? (rawErr as Record<string, unknown>)
-      : null;
+  if (code === "SRV-401" || code === "SRV-403" || code === "AUTH-401") return false;
+  if (code === "NET-401" || code === "NET-403") return true;
+  const rec = isRecord(rawErr) ? rawErr : null;
   const rawStatus =
-    typeof rec?.status === "number"
-      ? rec.status
-      : typeof rec?.httpStatus === "number"
-        ? rec.httpStatus
-        : null;
+    typeof rec?.status === "number" ? rec.status : typeof rec?.httpStatus === "number" ? rec.httpStatus : null;
   const combined = `${parsed.message} ${parsed.detail} ${parsed.causes.join(" ")}`.toLowerCase();
   const has401Or403 = /\b(?:http\s*)?(?:401|403)\b/.test(combined);
   const hasApiKeyRejected =
     /invalid[\s_-]?api[\s_-]?key|incorrect\s+api\s+key|invalid\s+x-api-key|authentication[_\s]?error|api\s*key.*(?:rejected|invalid|expired)|unauthorized|forbidden/.test(
       combined,
     );
-
-  if (code.startsWith("NET-")) {
-    if (rawStatus === 401 || rawStatus === 403) return true;
-    return has401Or403 || hasApiKeyRejected;
-  }
-  if (parsed.hasBackendCode && (code.endsWith("-401") || code.endsWith("-403"))) {
-    return true;
-  }
+  if (code.startsWith("NET-")) return rawStatus === 401 || rawStatus === 403 || has401Or403 || hasApiKeyRejected;
+  if (parsed.hasBackendCode && (code.endsWith("-401") || code.endsWith("-403"))) return true;
   const isLocalShellHttp401 = rec?.httpStatus === 401 && !code.startsWith("NET-");
-  if (!isLocalShellHttp401) {
-    if (
-      /gateway.*(?:401|403)|(?:401|403).*gateway|invalid[\s_-]?api[\s_-]?key|incorrect\s+api\s+key/.test(
-        combined,
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return (
+    !isLocalShellHttp401 &&
+    /gateway.*(?:401|403)|(?:401|403).*gateway|invalid[\s_-]?api[\s_-]?key|incorrect\s+api\s+key/.test(combined)
+  );
 }
 
-function sanitizePolicySummary(raw: string, fallback: string): string {
-  const stripped = raw
-    .replace(/\s*(?:at\s+|\[)(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|mjs|js):\d+\]?/g, "")
-    .trim();
-  return stripped || fallback;
+function renderEntry(entry: ErrorMapEntry, t: TranslateFn): ResolvedErrorDisplay {
+  const [summaryKey, nextKey, action] = entry;
+  return action
+    ? { summary: t(summaryKey), nextStep: t(nextKey), action }
+    : { summary: t(summaryKey), nextStep: t(nextKey) };
 }
 
-/**
- * Centralized M4 error display resolver (Card 1 Item 8).
- * Strict priority:
- *   1. i18n translation for the backend error code / classification (incl. 401/403 gateway credentials)
- *   2. Backend's non-empty `message` (sanitized of internal source file paths)
- *   3. Generic fallback copy ONLY when neither a translation nor a backend message exists
- */
 export function resolveErrorDisplay(
   parsed: ParsedAppError,
   t: TranslateFn,
@@ -555,284 +478,35 @@ export function resolveErrorDisplay(
   assertUiCodeInvariant(parsed.hasBackendCode, parsed.code);
   const code = parsed.code.toUpperCase();
 
-  const accountCopy = accountErrorDisplay(code, t);
-  if (accountCopy) return accountCopy;
-  const refusalCopy = gatewayRefusalDisplay(code, t);
-  if (refusalCopy) return refusalCopy;
-
-  // Priority 1: explicit i18n translation for known error codes & classes
+  const priority = PRIORITY_ERROR_MAP[code];
+  if (priority) return renderEntry(priority, t);
   if (isGatewayCredentialError(parsed, rawErr)) {
-    return {
-      summary: t("error.gatewayAuth.summary"),
-      nextStep: t("error.gatewayAuth.next"),
-      action: "open_settings",
-    };
+    return { summary: t("error.gatewayAuth.summary"), nextStep: t("error.gatewayAuth.next"), action: "open_settings" };
   }
   if (isAuthUnauthorizedError(parsed, rawErr)) {
-    return {
-      summary: t("auth.sessionExpiredNote", {
-        code: parsed.code || "SRV-401",
-      }),
-      nextStep: t("auth.sessionRenewHint"),
-    };
+    return { summary: t("auth.sessionExpiredNote", { code: parsed.code || "SRV-401" }), nextStep: t("auth.sessionRenewHint") };
   }
-  if (parsed.class === "bug") {
-    return {
-      summary: t("error.bug.summary"),
-      nextStep: t("error.bug.next"),
-    };
+  if (parsed.class === "bug") return { summary: t("error.bug.summary"), nextStep: t("error.bug.next") };
+
+  const exact = ERROR_MAP[code];
+  if (exact) return renderEntry(exact, t);
+
+  for (const [prefix, entry] of PREFIX_ERROR_MAP) {
+    if (code.startsWith(prefix)) return renderEntry(entry, t);
   }
-  if (code === "STO-404") {
-    return {
-      summary: t("error.stoNotFound.summary"),
-      nextStep: t("error.stoNotFound.next"),
-    };
-  }
-  if (code === "WKS-032") {
-    return {
-      summary: t("error.fileConflict.summary"),
-      nextStep: t("error.fileConflict.next"),
-    };
-  }
-  if (code === "WKS-033") {
-    return {
-      summary: t("error.folderBinding.summary"),
-      nextStep: t("error.folderBinding.next"),
-    };
-  }
-  if (code === "WKS-060") {
-    return {
-      summary: t("error.runActive.summary"),
-      nextStep: t("error.runActive.next"),
-    };
-  }
-  if (code === "CTX-012") {
-    return {
-      summary: t("error.sideContext.summary"),
-      nextStep: t("error.sideContext.next"),
-    };
-  }
-  if (code === "NET-018") {
-    return {
-      summary: t("error.contextOverflow.summary"),
-      nextStep: t("error.contextOverflow.next"),
-    };
-  }
-  if (code === "CTX-019") {
-    return {
-      summary: t("error.contextOverflowRetry.summary"),
-      nextStep: t("error.contextOverflowRetry.next"),
-    };
-  }
-  if (code === "CTX-020") {
-    return {
-      summary: t("error.contextOverflowFailed.summary"),
-      nextStep: t("error.contextOverflowFailed.next"),
-    };
-  }
-  if (code === "NET-024") {
-    return {
-      summary: t("error.cacheKeyRejected.summary"),
-      nextStep: t("error.cacheKeyRejected.next"),
-    };
-  }
-  if (code === "CTX-022") {
-    return {
-      summary: t("error.runItemNotSaved.summary"),
-      nextStep: t("error.runItemNotSaved.next"),
-    };
-  }
-  if (code === "CTX-023") {
-    return {
-      summary: t("error.runItemsLeftOut.summary"),
-      nextStep: t("error.runItemsLeftOut.next"),
-    };
-  }
-  if (code === "CTX-025") {
-    return {
-      summary: t("error.compactionNotStopped.summary"),
-      nextStep: t("error.compactionNotStopped.next"),
-    };
-  }
-  if (code === "CTX-029") {
-    return {
-      summary: t("error.replyWhileCompacting.summary"),
-      nextStep: t("error.replyWhileCompacting.next"),
-    };
-  }
-  if (code === "CTX-026") {
-    return {
-      summary: t("error.nothingToCompact.summary"),
-      nextStep: t("error.nothingToCompact.next"),
-    };
-  }
-  if (code === "CTX-024") {
-    return {
-      summary: t("error.compactionSummaryRefused.summary"),
-      nextStep: t("error.compactionSummaryRefused.next"),
-    };
-  }
-  if (code === "CTX-021") {
-    return {
-      summary: t("error.contextSilentOverflow.summary"),
-      nextStep: t("error.contextSilentOverflow.next"),
-    };
-  }
-  if (code === "CTX-013") {
-    return {
-      summary: t("error.sideReference.summary"),
-      nextStep: t("error.sideReference.next"),
-    };
-  }
-  if (code.startsWith("STO-")) {
-    return {
-      summary: t("error.sto.summary"),
-      nextStep: t("error.sto.next"),
-    };
-  }
-  if (code.startsWith("NET-")) {
-    return {
-      summary: t("error.net.summary"),
-      nextStep: t("error.net.next"),
-    };
-  }
-  if (code === "BRW-051") {
-    return { summary: t("error.browserOnboarding.summary"), nextStep: t("error.browserOnboarding.next") };
-  }
-  if (code === "BRW-052") {
-    return { summary: t("error.browserRuntime.summary"), nextStep: t("error.browserRuntime.next") };
-  }
-  if (code.startsWith("BRW-")) {
-    return {
-      summary: t("error.brw.summary"),
-      nextStep: t("error.brw.next"),
-    };
-  }
-  if (code === "SSH-033") {
-    return {
-      summary: t("error.sshRemoteMayRun.summary"),
-      nextStep: t("error.sshRemoteMayRun.next"),
-    };
-  }
-  if (code === "UPD-012") {
-    return {
-      summary: t("error.updateStale.summary"),
-      nextStep: t("error.updateStale.next"),
-    };
-  }
-  if (code === "UPD-013") {
-    return {
-      summary: t("error.updateInstall.summary"),
-      nextStep: t("error.updateInstall.next"),
-    };
-  }
-  if (code.startsWith("UPD-")) {
-    return {
-      summary: t("error.update.summary"),
-      nextStep: t("error.update.next"),
-    };
-  }
-  if (code.startsWith("SPK-")) {
-    return {
-      summary: t("error.spk.summary"),
-      nextStep: t("error.spk.next"),
-    };
-  }
-  if (code.startsWith("STT-")) {
-    return {
-      summary: t("error.stt.summary"),
-      nextStep: t("error.stt.next"),
-    };
-  }
-  if (code.startsWith("VID-")) {
-    return {
-      summary: t("error.vid.summary"),
-      nextStep: t("error.vid.next"),
-    };
-  }
-  if (code.startsWith("SSH-")) {
-    return {
-      summary: t("error.ssh.summary"),
-      nextStep: t("error.ssh.next"),
-    };
-  }
+
   if (isUserApprovalDecline(rawErr ?? parsed)) {
-    return {
-      summary: t("error.grd.summary"),
-      nextStep: t("error.grd.next"),
-    };
-  }
-  if (code === "RUN-499") {
-    return {
-      summary: t("error.runCancel.summary"),
-      nextStep: t("error.runCancel.next"),
-    };
-  }
-  if (code === "RUN-508") {
-    return {
-      summary: t("error.runLoop.summary"),
-      nextStep: t("error.runLoop.next"),
-    };
-  }
-  if (code === "CFG-002") {
-    return {
-      summary: t("error.apiKeyWhitespace.summary"),
-      nextStep: t("error.apiKeyWhitespace.next"),
-    };
-  }
-  if (code === "CFG-003") {
-    return {
-      summary: t("error.apiKeyTooLong.summary"),
-      nextStep: t("error.apiKeyTooLong.next"),
-    };
-  }
-  if (code === "MDL-001") {
-    return {
-      summary: t("error.modelUnsynced.summary"),
-      nextStep: t("error.modelUnsynced.next"),
-    };
-  }
-  if (code === "MDL-002") {
-    return {
-      summary: t("error.modelNotOffered.summary"),
-      nextStep: t("error.modelNotOffered.next"),
-    };
-  }
-  if (code === "APP-400") {
-    return {
-      summary: t("error.input.summary"),
-      nextStep: t("error.input.next"),
-    };
+    return { summary: t("error.grd.summary"), nextStep: t("error.grd.next") };
   }
 
-  // Priority 2: backend's own non-empty message for backend-coded errors without a dedicated translation
+  const fallbackNext = code.startsWith("GRD-") ? t("error.grd.next") : t("error.generic.next");
   if (parsed.hasBackendCode) {
-    const backendMessage = sanitizePolicySummary(parsed.rawMessage, "");
-    if (backendMessage) {
-      return {
-        summary: backendMessage,
-        nextStep: code.startsWith("GRD-")
-          ? t("error.grd.next")
-          : t("error.generic.next"),
-      };
-    }
+    const backendMessage = parsed.rawMessage.replace(STRIP_SOURCE_LOC_RE, "").trim();
+    if (backendMessage) return { summary: backendMessage, nextStep: fallbackNext };
   }
-
-  // Priority 3: generic fallback copy (no translation & no backend message, or pure frontend UI-001 exception)
-  return {
-    summary: t("error.generic.summary"),
-    nextStep: code.startsWith("GRD-")
-      ? t("error.grd.next")
-      : t("error.generic.next"),
-  };
+  return { summary: t("error.generic.summary"), nextStep: fallbackNext };
 }
 
-/**
- * Translates any backend/frontend error into the 7.1 three-part UI contract:
- * 1. Human-readable one-line summary resolved through `resolveErrorDisplay`
- * 2. Actionable next step (plus optional quick action such as `open_settings`)
- * 3. Error code + copyable diagnostic text/JSON preserving exact source location
- */
 export function describeAppError(
   err: unknown,
   t: TranslateFn,
@@ -841,10 +515,13 @@ export function describeAppError(
   const parsed = parseAppError(err);
   const runId = overrideRunId ?? parsed.runId;
   const normalized: ParsedAppError = { ...parsed, runId };
-  const resolved = err instanceof LocalizedError
-    ? { summary: err.message, nextStep: t("error.generic.next"), action: undefined }
-    : resolveErrorDisplay(normalized, t, err);
-  const backendDetail = normalized.hasBackendCode ? sanitizePolicySummary(normalized.detail, "") : "";
+  const resolved =
+    err instanceof LocalizedError
+      ? { summary: err.message, nextStep: t("error.generic.next"), action: undefined }
+      : resolveErrorDisplay(normalized, t, err);
+  const backendDetail = normalized.hasBackendCode
+    ? normalized.detail.replace(STRIP_SOURCE_LOC_RE, "").trim()
+    : "";
 
   return {
     summary: resolved.summary,
@@ -863,11 +540,6 @@ export function describeAppError(
   };
 }
 
-/**
- * The inline text for a stored failure, or null when there is none, so stores keep the raw error
- * and views stay null-safe: the summary `describeAppError` gives it, followed by the backend's own
- * reason whenever the summary is only the app's general copy for the error's code.
- */
 export function describeErrorSummary(err: unknown, t: TranslateFn): string | null {
   if (err === null || err === undefined) return null;
   const view = describeAppError(err, t);

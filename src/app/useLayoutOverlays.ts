@@ -1,3 +1,8 @@
+/**
+ * 职责：双区域工作区指针拖拽缩放、面板顶栏跨中线互换与布局覆盖层状态聚合。
+ * 边界与依赖：归属 `src/app/`，连接 `@/core/layoutModel` 纯几何计算与 `@/core/layoutStore`。
+ * 核心不变量/约束：拖拽松手时才持久化宽度；窄屏视口打开侧栏时自动收起浮层；零 `as` 断言。
+ */
 import {
   useCallback,
   useEffect,
@@ -7,75 +12,51 @@ import {
   type PointerEvent as ReactPointerEvent,
   type SetStateAction,
 } from "react";
-import {
-  canSwapPanels,
-  resizeRegionsFromPointer,
-  shouldSwapOnHeaderDrop,
-  type RegionId,
-} from "@/core/layoutModel";
+import { canSwapPanels, resizeRegionsFromPointer, shouldSwapOnHeaderDrop, type RegionId } from "@/core/layoutModel";
 import { useLayoutStore } from "@/core/layoutStore";
 
-/** Layout state and pointer handling for the regions; tools open through the tool registry. */
+function bindWindowDrag(onMove: (ev: PointerEvent) => void, onEnd: (ev: PointerEvent) => void): void {
+  const finish = (ev: PointerEvent) => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", finish);
+    window.removeEventListener("pointercancel", finish);
+    onEnd(ev);
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", finish);
+}
+
 export function useLayoutOverlays() {
-  const splitOpen = useLayoutStore((s) => s.splitOpen);
-  const setSplitOpen = useLayoutStore((s) => s.setSplitOpen);
-  const splitTab = useLayoutStore((s) => s.splitTab);
-  const setSplitTab = useLayoutStore((s) => s.setSplitTab);
+  const s = useLayoutStore();
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
-  const [dragSwapTargetRegion, setDragSwapTargetRegion] =
-    useState<RegionId | null>(null);
-  const regionsContainerRef = useRef<HTMLDivElement | null>(null);
+  const [dragSwapTargetRegion, setDragSwapTargetRegion] = useState<RegionId | null>(null);
+  const regionsContainerRef = useRef<HTMLDivElement>(null);
 
-  const viewportTier = useLayoutStore((s) => s.viewportTier);
-  const layout = useLayoutStore((s) => s.layout);
-  const narrowActivePane = useLayoutStore((s) => s.narrowActivePane);
-  const setViewportWidth = useLayoutStore((s) => s.setViewportWidth);
-  const setLayoutSidebarOpen = useLayoutStore((s) => s.setSidebarOpen);
-  const setRegionWidths = useLayoutStore((s) => s.setRegionWidths);
-  const swapPanels = useLayoutStore((s) => s.swapPanels);
-  const flipSidebarSide = useLayoutStore((s) => s.flipSidebarSide);
-  const resetLayout = useLayoutStore((s) => s.resetLayout);
-  const setNarrowActivePane = useLayoutStore((s) => s.setNarrowActivePane);
+  const isCompactViewport = s.viewportTier === "narrow";
+  const sidebarOpen = s.layout.sidebar.open;
+  const sidebarSide = s.layout.sidebar.side;
 
-  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
-  const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
-  const setModelPaletteOpen = useLayoutStore((s) => s.setModelPaletteOpen);
-  const toggleModelPalette = useLayoutStore((s) => s.toggleModelPalette);
-  const closeAllOverlays = useLayoutStore((s) => s.closeAllOverlays);
-
-  const isCompactViewport = viewportTier === "narrow";
-  const sidebarOpen = layout.sidebar.open;
-  const sidebarSide = layout.sidebar.side;
-
-  const setSidebarOpen: Dispatch<SetStateAction<boolean>> = useCallback(
-    (next) => {
-      const prev = useLayoutStore.getState().layout.sidebar.open;
-      const resolved = typeof next === "function" ? next(prev) : next;
-      setLayoutSidebarOpen(resolved);
-    },
-    [setLayoutSidebarOpen],
-  );
+  const setSidebarOpen: Dispatch<SetStateAction<boolean>> = useCallback((next) => {
+    const prev = useLayoutStore.getState().layout.sidebar.open;
+    s.setSidebarOpen(typeof next === "function" ? next(prev) : next);
+  }, [s.setSidebarOpen]);
 
   const toggleSidebar = useCallback(() => {
-    const prev = useLayoutStore.getState().layout.sidebar.open;
-    const next = !prev;
-    if (next && isCompactViewport) {
-      closeAllOverlays();
-    }
-    setLayoutSidebarOpen(next);
-  }, [closeAllOverlays, isCompactViewport, setLayoutSidebarOpen]);
+    const next = !useLayoutStore.getState().layout.sidebar.open;
+    if (next && isCompactViewport) s.closeAllOverlays();
+    s.setSidebarOpen(next);
+  }, [isCompactViewport, s.closeAllOverlays, s.setSidebarOpen]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onResize = () => setViewportWidth(window.innerWidth);
+    const onResize = () => s.setViewportWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [setViewportWidth]);
+  }, [s.setViewportWidth]);
 
-  // Smooth resizer adjusting `regions[0].width` & `regions[1].width` regardless of placement.
   const startSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (isCompactViewport) return;
-    const container = regionsContainerRef.current;
+    const container = !isCompactViewport ? regionsContainerRef.current : null;
     if (!container) return;
     e.preventDefault();
     const rect = container.getBoundingClientRect();
@@ -85,121 +66,72 @@ export function useLayoutOverlays() {
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
 
-    const onMove = (ev: PointerEvent) => {
-      const current = useLayoutStore.getState().layout;
-      const resized = resizeRegionsFromPointer(
-        current,
-        rect.left,
-        rect.width,
-        ev.clientX,
-      );
-      setRegionWidths(resized.regions[0].width, resized.regions[1].width, false);
+    const applyResize = (clientX: number, persist: boolean) => {
+      const resized = resizeRegionsFromPointer(useLayoutStore.getState().layout, rect.left, rect.width, clientX);
+      s.setRegionWidths(resized.regions[0].width, resized.regions[1].width, persist);
     };
-
-    const onUp = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      document.body.style.cursor = prevCursor;
-      document.body.style.userSelect = prevSelect;
-      setIsDraggingSplit(false);
-      const current = useLayoutStore.getState().layout;
-      const resized = resizeRegionsFromPointer(
-        current,
-        rect.left,
-        rect.width,
-        ev.clientX,
-      );
-      setRegionWidths(resized.regions[0].width, resized.regions[1].width, true);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    bindWindowDrag(
+      (ev) => applyResize(ev.clientX, false),
+      (ev) => {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        setIsDraggingSplit(false);
+        applyResize(ev.clientX, true);
+      },
+    );
   };
 
-  // M17 Entry #2: Drag panel header across horizontal midline to swap panels.
-  const startPanelHeaderDrag = (
-    panelRegion: RegionId,
-    e: ReactPointerEvent<HTMLElement>,
-  ) => {
-    if (!canSwapPanels(viewportTier)) return;
-    // Ignore clicks on buttons/inputs inside the header
-    if ((e.target as HTMLElement | null)?.closest("button, input, a, [role='button']")) {
-      return;
-    }
+  const startPanelHeaderDrag = (panelRegion: RegionId, e: ReactPointerEvent<HTMLElement>) => {
+    if (!canSwapPanels(s.viewportTier)) return;
+    if (e.target instanceof Element && e.target.closest("button, input, a, [role='button']")) return;
     const container = regionsContainerRef.current;
     if (!container) return;
     const startX = e.clientX;
     const rect = container.getBoundingClientRect();
     let dragging = false;
 
-    const onMove = (ev: PointerEvent) => {
-      if (!dragging && Math.abs(ev.clientX - startX) < 12) return;
-      dragging = true;
-      const willSwap = shouldSwapOnHeaderDrop(
-        panelRegion,
-        rect.left,
-        rect.width,
-        ev.clientX,
-      );
-      setDragSwapTargetRegion(
-        willSwap ? (panelRegion === "a" ? "b" : "a") : null,
-      );
-    };
-
-    const onUp = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      setDragSwapTargetRegion(null);
-      if (
-        dragging &&
-        shouldSwapOnHeaderDrop(panelRegion, rect.left, rect.width, ev.clientX)
-      ) {
-        swapPanels();
-      }
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    bindWindowDrag(
+      (ev) => {
+        if (!dragging && Math.abs(ev.clientX - startX) < 12) return;
+        dragging = true;
+        const willSwap = shouldSwapOnHeaderDrop(panelRegion, rect.left, rect.width, ev.clientX);
+        setDragSwapTargetRegion(willSwap ? (panelRegion === "a" ? "b" : "a") : null);
+      },
+      (ev) => {
+        setDragSwapTargetRegion(null);
+        if (dragging && shouldSwapOnHeaderDrop(panelRegion, rect.left, rect.width, ev.clientX)) s.swapPanels();
+      },
+    );
   };
-
-  const resetSplitWidth = () => {
-    resetLayout();
-  };
-
-  const anyDrawerOpen = activeDrawer !== null;
 
   return {
-    viewportTier,
-    layout,
-    narrowActivePane,
-    setNarrowActivePane,
+    viewportTier: s.viewportTier,
+    layout: s.layout,
+    narrowActivePane: s.narrowActivePane,
+    setNarrowActivePane: s.setNarrowActivePane,
     regionsContainerRef,
     isCompactViewport,
     sidebarOpen,
     sidebarSide,
     setSidebarOpen,
-    flipSidebarSide,
-    swapPanels,
-    resetLayout,
-    splitOpen,
-    setSplitOpen,
-    splitTab,
-    setSplitTab,
+    flipSidebarSide: s.flipSidebarSide,
+    swapPanels: s.swapPanels,
+    resetLayout: s.resetLayout,
+    splitOpen: s.splitOpen,
+    setSplitOpen: s.setSplitOpen,
+    splitTab: s.splitTab,
+    setSplitTab: s.setSplitTab,
     isDraggingSplit,
     dragSwapTargetRegion,
     startSplitDrag,
     startPanelHeaderDrag,
-    resetSplitWidth,
-    activeDrawer,
-    modelPaletteOpen,
-    setModelPaletteOpen,
-    anyDrawerOpen,
-    closeAllOverlays,
-    toggleModelPalette,
+    resetSplitWidth: s.resetLayout,
+    activeDrawer: s.activeDrawer,
+    modelPaletteOpen: s.modelPaletteOpen,
+    setModelPaletteOpen: s.setModelPaletteOpen,
+    anyDrawerOpen: s.activeDrawer !== null,
+    closeAllOverlays: s.closeAllOverlays,
+    toggleModelPalette: s.toggleModelPalette,
     toggleSidebar,
   };
 }

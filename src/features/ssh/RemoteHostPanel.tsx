@@ -1,3 +1,8 @@
+/**
+ * 职责：单台已保存 SSH 主机的实时状态、读写锁切换、远端工作目录与本地端口转发控制面板。
+ * 边界与依赖：依赖 `./sshLogic`、`./store` 与 `@/ui/primitives`；预览跳转通过 `onOpenPreview` 回调交由上层路由。
+ * 核心不变量/约束：端口转发仅在 `connected`/`direct_available` 态可增改；所有异常统一记录 `logWarn` 并经 `describeAppError` 呈现。
+ */
 import { useState } from "react";
 import { ExternalLink, Lock, Plug, PlugZap, Plus, Trash2, X } from "lucide-react";
 import type { SshHostSummary } from "@/core/bindings";

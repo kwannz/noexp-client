@@ -1,58 +1,54 @@
 /**
- * UI-04 / ADR-010: the one list of tools in the app shell. Every tool has exactly one entry
- * (a row of the left sidebar or of its More menu, a TopNav button, the sidebar's bottom row, or
- * a tab of the single right tool area; CREAO-UI-01 / ADR-019 moved the former TopNav Tools and
- * System menus into the sidebar); the sidebar rows, the TopNav tool buttons, the tool area tabs,
- * the drawer layer and the keyboard shortcuts are all generated from this list. Adding a tool
- * means adding it here (and its words to the catalog).
+ * 职责：应用全局唯一的工具注册表（UI-04 / ADR-010 / ADR-019），驱动侧边栏入口、更多菜单、TopNav 快捷按钮、右侧工作区页签与抽屉挂载。
+ * 边界与依赖：位于 `src/app/` 组装层，汇总各业务工具入口与 `@/core/layoutStore`。
+ * 核心不变量/约束：每个工具在全应用有且仅有一个入口；桌面专属工具（`desktop`）在 Web/LAN 壳下不渲染页签且不挂载。
  */
 import type { ComponentType } from "react";
 import {
-  Activity,
-  BookOpen,
-  Bot,
-  Brain,
-  FileDiff,
-  FolderOpen,
-  Gauge,
-  GitPullRequest,
-  Globe,
-  ListTodo,
-  Monitor,
-  Plug,
-  Settings2,
-  Shield,
-  Sparkles,
-  Terminal,
-  type LucideIcon,
+  Activity, BookOpen, Bot, Brain, FolderOpen, Gauge, GitPullRequest, Globe,
+  ListTodo, Monitor, Plug, Settings2, Shield, Sparkles, Terminal, type LucideIcon,
 } from "lucide-react";
-import type { TranslationKey } from "@/core/i18n";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import type { SplitPaneTab } from "@/core/layoutModel";
 import { useLayoutStore, type DrawerId } from "@/core/layoutStore";
 import { getActiveRunIdForConversation } from "@/core/runStore";
+import { ipc } from "@/core/transport";
 import { useChatStore } from "@/features/chat/store";
-import { requestSettingsClose } from "@/features/settings/SettingsDrawer";
+import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
+import { resolveBudgetWindowDisplay } from "@/features/context/contextLogic";
+import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
+import { PluginsDrawer } from "@/features/plugins/PluginsDrawer";
+import { RolesDrawer } from "@/features/roles/RolesDrawer";
+import { RulesDrawer } from "@/features/rules/RulesDrawer";
+import { DesktopUpdateProvider } from "@/features/settings/DesktopUpdates";
+import { SettingsDrawer, requestSettingsClose } from "@/features/settings/SettingsDrawer";
+import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
+import { BackgroundTasksPill } from "@/features/workflows/BackgroundTasksPill";
 import { DiagnosticsHubDrawer } from "@/app/DiagnosticsHubDrawer";
 import { TasksHubDrawer } from "@/app/TasksHubDrawer";
 import { inspectRun } from "@/app/diagnosticsRouting";
-import { useShellStore } from "@/app/shellStore";
-import {
-  BudgetTool,
-  MemoryTool,
-  PluginsTool,
-  RolesTool,
-  RulesTool,
-  SettingsTool,
-  SkillsTool,
-  type DrawerToolProps,
-} from "@/app/toolDrawers";
-import { BudgetButton, SettingsButton, TasksButton, type TopNavButtonProps } from "@/app/toolButtons";
+import { selectActiveConversationId, useShellStore, useShowToast } from "@/app/shellStore";
+import { useToolServices } from "@/app/toolServices";
+import { PRESS_TRANSITION } from "@/ui/motion";
+import { Button, Tooltip } from "@/ui/primitives";
+import { cn, formatContextWindow, formatShortcut, formatTokens } from "@/ui/utils";
 
 export interface ToolShortcut {
-  /** `KeyboardEvent.key` pressed with Cmd (macOS) or Ctrl. */
   key: string;
   mac: string;
   other: string;
+}
+
+export interface DrawerToolProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+export interface TopNavButtonProps {
+  tool: ButtonDrawerTool;
+  active: boolean;
+  onClick: () => void;
+  tooltipSide?: "top" | "bottom";
 }
 
 interface ToolBase {
@@ -65,22 +61,17 @@ interface DrawerToolBase extends ToolBase {
   id: DrawerId;
   opens: "drawer";
   component: ComponentType<DrawerToolProps>;
-  /** What opening it from its entry does first (for example, which run or task it shows). */
   onEntry?: () => void;
-  /** Closing asks the tool first (Settings guards unsaved changes); default closes at once. */
   requestClose?: () => void;
   afterClose?: () => void;
 }
 
 export interface NavDrawerTool extends DrawerToolBase {
-  /** A row of the left sidebar, or an item of the sidebar's More menu. */
   entry: "sidebar" | "sidebar-more";
 }
 
 export interface ButtonDrawerTool extends DrawerToolBase {
-  /** A button of the TopNav, or of the sidebar's bottom row. */
   entry: "topnav-button" | "sidebar-footer";
-  /** Its button, which shows the tool's own live signal. */
   button: ComponentType<TopNavButtonProps>;
 }
 
@@ -90,45 +81,168 @@ export interface ToolAreaTool extends ToolBase {
   id: SplitPaneTab;
   opens: "tool-area";
   entry: "tool-area";
-  /** Only the desktop app can show it (native screen control). */
   desktopOnly?: boolean;
 }
 
 export type ToolDefinition = DrawerTool | ToolAreaTool;
 export type ToolId = ToolDefinition["id"];
 
+function BudgetTool({ open, onClose }: DrawerToolProps) {
+  const conversationId = useShellStore(selectActiveConversationId);
+  const tree = useChatStore((s) => (conversationId ? s.trees[conversationId] ?? null : null));
+  const services = useToolServices();
+  return (
+    <TokenBudgetDrawer
+      open={open}
+      onClose={onClose}
+      conversationId={conversationId}
+      budget={tree?.budget ?? null}
+      activePath={tree?.activePath ?? []}
+      onToggleMute={services.toggleMute}
+      onCompactHistory={services.compactHistory}
+      onListCompactionSegments={services.listCompactionSegments}
+      onRestoreCompactedSegment={services.restoreCompactedSegment}
+    />
+  );
+}
+
+function SettingsTool({ open, onClose }: DrawerToolProps) {
+  const config = useShellStore((s) => s.config);
+  const focusApiKeyNonce = useShellStore((s) => s.settingsFocusApiKeyNonce);
+  const showGatewaySendGuide = useChatStore((s) => Object.keys(s.pendingGatewaySends).length > 0);
+  const { catalog, theme, saveConfig } = useToolServices();
+  return (
+    <DesktopUpdateProvider settingsOpen={open}>
+      <SettingsDrawer
+        open={open}
+        onClose={onClose}
+        isSyncingModels={catalog.syncing}
+        focusApiKeyNonce={focusApiKeyNonce}
+        showGatewaySendGuide={showGatewaySendGuide}
+        config={config}
+        models={catalog.models}
+        modelCatalogStatus={catalog.status}
+        modelCatalogError={catalog.error}
+        theme={theme.preference}
+        onThemeChange={theme.setPreference}
+        themePreset={theme.preset}
+        onThemePresetChange={theme.setPreset}
+        onSaveConfig={saveConfig}
+        onAccountConfigChanged={(next) => { useShellStore.getState().setConfig(next); if (next.hasApiKey) void catalog.sync(); }}
+        onSyncModels={catalog.sync}
+        onTestConnection={ipc.testGatewayConnection}
+      />
+    </DesktopUpdateProvider>
+  );
+}
+
+function MemoryTool({ open, onClose }: DrawerToolProps) {
+  return <MemoryPalaceDrawer open={open} onClose={onClose} conversationId={useShellStore(selectActiveConversationId)} onNotice={useShowToast()} />;
+}
+
+function makeNoticeTool(Drawer: ComponentType<DrawerToolProps & { onNotice: ReturnType<typeof useShowToast> }>) {
+  return function NoticeTool({ open, onClose }: DrawerToolProps) {
+    return <Drawer open={open} onClose={onClose} onNotice={useShowToast()} />;
+  };
+}
+
+function SkillsTool({ open, onClose }: DrawerToolProps) {
+  const owner = useShellStore((s) => s.skillsOwner);
+  const { selectedPresetId, applySkill } = useToolServices();
+  const ownerSkillId = useChatStore((s) => (owner ? s.trees[owner]?.conversation.skillId ?? null : null));
+  return <SkillsDrawer open={open} onClose={onClose} activeSkillId={owner ? ownerSkillId : selectedPresetId} onApplySkill={applySkill} />;
+}
+
+function BudgetButton({ tool, active, onClick }: TopNavButtonProps) {
+  const { t } = useI18n();
+  const conversationId = useShellStore(selectActiveConversationId);
+  const tree = useChatStore((s) => (conversationId ? s.trees[conversationId] ?? null : null));
+  const budget = tree?.budget ?? null;
+  const totalTokens = (tree?.activePath.length ?? 0) > 0 ? budget?.totalContextTokens ?? 0 : 0;
+  const utilPct = budget?.utilizationPct ?? 0;
+  const compactLabel = totalTokens > 0 ? `${Math.max(1, Math.round(utilPct))}%` : null;
+  const usageLabel = totalTokens > 0
+    ? utilPct >= 50 && budget
+      ? `${formatTokens(budget.totalContextTokens)}/${formatContextWindow(budget.contextWindow)} (${Math.round(utilPct)}%)`
+      : compactLabel
+    : null;
+  const utilColor = utilPct >= 80 ? "text-accent-rose" : utilPct >= 50 ? "text-accent-warm" : "text-ink-muted";
+  const tooltip = budget
+    ? t(resolveBudgetWindowDisplay(budget).systemProtocolMeasured ? "nav.contextTooltip" : "nav.contextTooltipNoSystem", {
+        used: formatTokens(budget.totalContextTokens),
+        total: formatContextWindow(budget.contextWindow),
+        pct: utilPct.toFixed(1),
+      })
+    : t(tool.labelKey);
+  const Icon = tool.icon;
+  return (
+    <Tooltip label={tooltip}>
+      <button type="button" data-tool-entry={tool.id} onClick={onClick}
+        aria-label={usageLabel ? `${t("nav.toggleBudgetAria")} ${usageLabel}` : t("nav.toggleBudgetAria")}
+        className={cn(
+          "flex items-center justify-center gap-1.5 h-8 rounded-md whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+          PRESS_TRANSITION,
+          totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
+          active ? "bg-subtle text-ink-primary" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
+        )}>
+        <Icon className={cn("h-3.5 w-3.5 shrink-0", utilColor)} strokeWidth={1.5} />
+        {usageLabel && (
+          <>
+            <span className="hidden 2xl:inline font-mono text-[11px] tabular-nums text-ink-primary">{usageLabel}</span>
+            <span className="hidden sm:inline 2xl:hidden font-mono text-[11px] tabular-nums text-ink-primary">{compactLabel}</span>
+          </>
+        )}
+      </button>
+    </Tooltip>
+  );
+}
+
+function TasksButton({ tool, active, onClick }: TopNavButtonProps) {
+  return <BackgroundTasksPill toolEntry={tool.id} onClick={onClick} active={active} />;
+}
+
+function SettingsButton({ tool, active, onClick, tooltipSide }: TopNavButtonProps) {
+  const { t } = useI18n();
+  const shortcut = tool.shortcut ? formatShortcut(tool.shortcut.mac, tool.shortcut.other) : null;
+  const Icon = tool.icon;
+  return (
+    <Tooltip label={shortcut ? `${t(tool.labelKey)} (${shortcut})` : t(tool.labelKey)} align="end" side={tooltipSide}>
+      <Button variant="ghost" size="icon" data-tool-entry={tool.id} onClick={onClick}
+        className={cn("text-ink-sidebar", active && "text-ink-sidebar-active bg-sidebar-active")}
+        aria-label={t("nav.toggleSettingsAria")}>
+        <Icon className="h-4 w-4" strokeWidth={1.5} />
+      </Button>
+    </Tooltip>
+  );
+}
+
 const activeConversationId = () => useShellStore.getState().mainSelection.id;
 
 const TOOL_REGISTRY: readonly ToolDefinition[] = [
-  // Right tool area (ADR-010: the single right-hand tool area), in tab order.
   { id: "files", opens: "tool-area", entry: "tool-area", labelKey: "files.tab", icon: FolderOpen },
-  { id: "diff", opens: "tool-area", entry: "tool-area", labelKey: "nav.diffTab", icon: FileDiff },
   { id: "preview", opens: "tool-area", entry: "tool-area", labelKey: "studio.title", icon: Sparkles },
   { id: "browser", opens: "tool-area", entry: "tool-area", labelKey: "browser.tabName", icon: Globe },
   { id: "terminal", opens: "tool-area", entry: "tool-area", labelKey: "nav.terminalShort", icon: Terminal },
   { id: "desktop", opens: "tool-area", entry: "tool-area", labelKey: "computer.tabTitle", icon: Monitor, desktopOnly: true },
   { id: "review", opens: "tool-area", entry: "tool-area", labelKey: "review.tabTitle", icon: GitPullRequest },
-  // Drawers.
   {
-    id: "skills", opens: "drawer", entry: "sidebar", labelKey: "nav.skillsTooltip", icon: BookOpen,
-    component: SkillsTool, onEntry: () => useShellStore.getState().setSkillsOwner(activeConversationId()),
+    id: "skills", opens: "drawer", entry: "sidebar", labelKey: "nav.skillsTooltip", icon: BookOpen, component: SkillsTool,
+    onEntry: () => useShellStore.getState().setSkillsOwner(activeConversationId()),
   },
   { id: "memory", opens: "drawer", entry: "sidebar", labelKey: "nav.memoryTooltip", icon: Brain, component: MemoryTool },
-  { id: "plugins", opens: "drawer", entry: "sidebar", labelKey: "nav.pluginsTooltip", icon: Plug, component: PluginsTool },
+  { id: "plugins", opens: "drawer", entry: "sidebar", labelKey: "nav.pluginsTooltip", icon: Plug, component: makeNoticeTool(PluginsDrawer) },
   { id: "budget", opens: "drawer", entry: "topnav-button", labelKey: "nav.contextEmptyTooltip", icon: Gauge, component: BudgetTool, button: BudgetButton },
   { id: "tasks", opens: "drawer", entry: "topnav-button", labelKey: "nav.tasksTooltip", icon: ListTodo, component: TasksHubDrawer, button: TasksButton },
   {
-    id: "diagnostics", opens: "drawer", entry: "sidebar-more", labelKey: "nav.diagnosticsTooltip", icon: Activity,
-    component: DiagnosticsHubDrawer,
+    id: "diagnostics", opens: "drawer", entry: "sidebar-more", labelKey: "nav.diagnosticsTooltip", icon: Activity, component: DiagnosticsHubDrawer,
     onEntry: () => inspectRun(getActiveRunIdForConversation(activeConversationId())),
   },
-  { id: "rules", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rulesItem", icon: Shield, component: RulesTool },
-  { id: "roles", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rolesItem", icon: Bot, component: RolesTool },
+  { id: "rules", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rulesItem", icon: Shield, component: makeNoticeTool(RulesDrawer) },
+  { id: "roles", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rolesItem", icon: Bot, component: makeNoticeTool(RolesDrawer) },
   {
     id: "settings", opens: "drawer", entry: "sidebar-footer", labelKey: "nav.settingsTooltip", icon: Settings2,
     component: SettingsTool, button: SettingsButton, shortcut: { key: ",", mac: "⌘,", other: "Ctrl+," },
-    requestClose: requestSettingsClose,
-    afterClose: () => useChatStore.getState().clearPendingGatewaySends(),
+    requestClose: requestSettingsClose, afterClose: () => useChatStore.getState().clearPendingGatewaySends(),
   },
 ];
 
@@ -138,19 +252,16 @@ export function toolsWithEntry(entry: NavDrawerTool["entry"]): NavDrawerTool[] {
   return DRAWER_TOOLS.filter((tool): tool is NavDrawerTool => tool.entry === entry);
 }
 
-function buttonTools(entry: ButtonDrawerTool["entry"]): ButtonDrawerTool[] {
-  return DRAWER_TOOLS.filter((tool): tool is ButtonDrawerTool => tool.entry === entry);
-}
+const buttonTools = (entry: ButtonDrawerTool["entry"]): ButtonDrawerTool[] =>
+  DRAWER_TOOLS.filter((tool): tool is ButtonDrawerTool => tool.entry === entry);
 
-/** The TopNav button tools, in registry order. */
 export const TOPNAV_BUTTON_TOOLS = buttonTools("topnav-button");
-
-/** The tools of the sidebar's bottom row (Settings), in registry order. */
 export const SIDEBAR_FOOTER_TOOLS = buttonTools("sidebar-footer");
 
 export function toolAreaTabs(desktopAvailable: boolean): ToolAreaTool[] {
-  return TOOL_REGISTRY.filter((tool): tool is ToolAreaTool =>
-    tool.opens === "tool-area" && (!tool.desktopOnly || desktopAvailable));
+  return TOOL_REGISTRY.filter(
+    (tool): tool is ToolAreaTool => tool.opens === "tool-area" && (!tool.desktopOnly || desktopAvailable),
+  );
 }
 
 function drawerTool(id: DrawerId): DrawerTool {
@@ -159,33 +270,30 @@ function drawerTool(id: DrawerId): DrawerTool {
   return tool;
 }
 
-/** Opens a tool where it lives: a drawer, or its tab of the right tool area. */
 export function openTool(id: ToolId) {
   const layout = useLayoutStore.getState();
   const tool = TOOL_REGISTRY.find((candidate) => candidate.id === id);
-  if (tool?.opens === "tool-area") {
+  if (!tool) return;
+  if (tool.opens === "tool-area") {
     layout.setSplitTab(tool.id);
     layout.setSplitOpen(true);
     return;
   }
   layout.collapseCompactSidebar();
-  layout.openDrawer(id as DrawerId);
+  layout.openDrawer(tool.id);
 }
 
-/** Opens Settings with the API key field focused (a send is waiting for a gateway). */
 export function openSettingsForGateway() {
   openTool("settings");
   useShellStore.getState().requestApiKeyFocus();
 }
 
-/** Closes the open drawer at once (after the tool's own cleanup). */
 export function closeTool() {
   const open = useLayoutStore.getState().activeDrawer;
   if (open) drawerTool(open).afterClose?.();
   useLayoutStore.getState().closeDrawer();
 }
 
-/** Closes the open drawer the way its tool wants (Settings may keep unsaved changes open). */
 export function requestCloseTool() {
   const open = useLayoutStore.getState().activeDrawer;
   if (!open) return;
@@ -194,14 +302,12 @@ export function requestCloseTool() {
   else closeTool();
 }
 
-/** What a drawer tool's single entry does: open it as the entry defines, or close it. */
 export function toggleDrawerTool(id: DrawerId) {
   if (useLayoutStore.getState().activeDrawer === id) {
     requestCloseTool();
     return;
   }
-  const tool = drawerTool(id);
-  if (tool.onEntry) tool.onEntry();
+  drawerTool(id).onEntry?.();
   openTool(id);
 }
 
