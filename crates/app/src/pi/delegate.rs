@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use core::tools::delegate::BuiltInRole;
 use kernel::pi::{PiBuiltinTool, PiProxyEvent};
 use kernel::{
     AppResult, EventSink, GlobalConfig, ModelStreamRequest, PermissionMode, RunPhase,
-    RunTraceEvent, TokenUsage,
+    RunTraceEvent, TokenUsage, WorktreeMergeOutcome,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -247,14 +248,171 @@ fn cancelled_delegate_json(
     })
 }
 
+struct IsolatedSubRunWorktree {
+    repo_root: String,
+    wt_path: String,
+    branch_name: String,
+    base_sha: String,
+}
+
+async fn allocate_subrun_worktree(
+    runtime: &PiRuntime,
+    conversation_id: &str,
+    sub_run_id: &str,
+    read_only: bool,
+    workspace_root: Option<&PathBuf>,
+) -> Option<IsolatedSubRunWorktree> {
+    if read_only {
+        return None;
+    }
+    let (host, ws_root) = (runtime.workspace_host()?, workspace_root?);
+    let repo_root = ws_root.to_string_lossy().into_owned();
+    if !host
+        .inspect_workspace(&repo_root, None)
+        .await
+        .ok()?
+        .is_git_repo
+    {
+        return None;
+    }
+    let wt_parent = runtime.paths().data_dir.join("worktrees");
+    let wt_parent_str = wt_parent.to_string_lossy().into_owned();
+    let branch_name = format!("noexp/subrun/{sub_run_id}");
+    let _guard = runtime.lock_repo(&repo_root).await;
+    let base_cp = host
+        .create_checkpoint(conversation_id, &repo_root, &format!("subrun-{sub_run_id}"))
+        .await
+        .ok()?;
+    let (wt_path, actual_branch) = host
+        .create_worktree_in(
+            &repo_root,
+            &branch_name,
+            Some(&wt_parent_str),
+            Some(&base_cp.snapshot_ref),
+        )
+        .await
+        .ok()?;
+    Some(IsolatedSubRunWorktree {
+        repo_root,
+        wt_path,
+        branch_name: actual_branch,
+        base_sha: base_cp.snapshot_ref,
+    })
+}
+
+async fn finalize_subrun_worktree(
+    runtime: &PiRuntime,
+    wt: &IsolatedSubRunWorktree,
+    cancelled: bool,
+) -> Option<Vec<String>> {
+    let host = runtime.workspace_host()?;
+    let _guard = runtime.lock_repo(&wt.repo_root).await;
+    let mut conflict_files = None;
+    if !cancelled && std::path::Path::new(&wt.wt_path).is_dir() {
+        if let Ok((_, changed)) = host
+            .git_diff_range(&wt.wt_path, &wt.base_sha, Some(&wt.branch_name))
+            .await
+        {
+            if !changed.is_empty() {
+                if let Ok(WorktreeMergeOutcome::Conflict { files }) = host
+                    .merge_worktree_branch(&wt.repo_root, &wt.branch_name)
+                    .await
+                {
+                    conflict_files = Some(files);
+                }
+            }
+        }
+    }
+    let _rm = host
+        .remove_worktree(&wt.repo_root, &wt.wt_path, Some(&wt.branch_name))
+        .await;
+    conflict_files
+}
+
+fn resolve_role_l3_prompts(runtime: &PiRuntime, role: &str, step_note: &str) -> Vec<String> {
+    let mut prompts = Vec::new();
+    if let Some(builtin) = BuiltInRole::from_str_name(role) {
+        prompts.push(builtin.prompt_template().to_string());
+    } else if let Ok(customs) = runtime.store().list_custom_roles() {
+        if let Some(c) = customs
+            .into_iter()
+            .find(|r| r.id.eq_ignore_ascii_case(role))
+        {
+            if !c.system_prompt.trim().is_empty() {
+                prompts.push(c.system_prompt);
+            }
+        }
+    }
+    prompts.push(format!(
+        "You are a delegated '{role}' sub-agent working on a bounded task.{step_note} Do not attempt further delegation."
+    ));
+    prompts
+}
+
 pub(crate) async fn execute_delegated_sub_run(
     runtime: &PiRuntime,
-    spec: DelegateCallSpec,
+    mut spec: DelegateCallSpec,
     sink: Arc<dyn EventSink>,
     cancel_rx: watch::Receiver<bool>,
 ) -> AppResult<Value> {
     let sub_run_id = format!("sub-{}", Uuid::new_v4());
     let read_only = is_read_only_role(&spec.role);
+    let allocated_wt = allocate_subrun_worktree(
+        runtime,
+        &spec.conversation_id,
+        &sub_run_id,
+        read_only,
+        spec.workspace_root.as_ref(),
+    )
+    .await;
+    if let Some(ref wt) = allocated_wt {
+        let p = PathBuf::from(&wt.wt_path);
+        spec.workspace_cwd = p.clone();
+        spec.workspace_root = Some(p);
+    }
+    let res =
+        execute_delegated_sub_run_inner(runtime, spec, &sub_run_id, read_only, sink, &cancel_rx)
+            .await;
+    if let Some(ref wt) = allocated_wt {
+        let is_cancelled = *cancel_rx.borrow()
+            || res
+                .as_ref()
+                .is_ok_and(|v| v.get("status").and_then(Value::as_str) == Some("cancelled"));
+        if let Some(files) = finalize_subrun_worktree(runtime, wt, is_cancelled).await {
+            if let Ok(mut val) = res {
+                let msg = format!(
+                    "[Worktree Merge Conflict] Conflicting concurrent edits on: {}",
+                    files.join(", ")
+                );
+                let prev = val
+                    .get("conclusion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let merged_text = if prev.is_empty() {
+                    msg
+                } else {
+                    format!("{prev}\n{msg}")
+                };
+                val["status"] = json!("conflict");
+                val["summary"] = json!(merged_text);
+                val["conclusion"] = json!(merged_text);
+                return Ok(val);
+            }
+        }
+    }
+    res
+}
+
+async fn execute_delegated_sub_run_inner(
+    runtime: &PiRuntime,
+    spec: DelegateCallSpec,
+    sub_run_id: &str,
+    read_only: bool,
+    sink: Arc<dyn EventSink>,
+    cancel_rx: &watch::Receiver<bool>,
+) -> AppResult<Value> {
+    let sub_run_id = sub_run_id.to_string();
     let effective_mode = if read_only {
         PermissionMode::Plan
     } else {
@@ -278,10 +436,7 @@ pub(crate) async fn execute_delegated_sub_run(
     let step_note = spec.max_tool_steps.map_or_else(String::new, |s| {
         format!(" Stay within at most {s} tool calls.")
     });
-    let system_note = format!(
-        "You are a delegated '{}' sub-agent working on a bounded task.{step_note} Do not attempt further delegation.",
-        spec.role
-    );
+    let worker_prompts = resolve_role_l3_prompts(runtime, &spec.role, &step_note);
     let base_prompt = match effective_criteria.as_deref() {
         Some(criteria) => format!("Task:\n{}\n\nAcceptance Criteria:\n{}", spec.task, criteria),
         None => spec.task.clone(),
@@ -307,7 +462,7 @@ pub(crate) async fn execute_delegated_sub_run(
             conversation_id: spec.conversation_id.clone(),
             model_id: spec.model_id.clone(),
             prompt: current_prompt.clone(),
-            append_system_prompts: vec![system_note.clone()],
+            append_system_prompts: worker_prompts.clone(),
             workspace_cwd: spec.workspace_cwd.clone(),
             workspace_root: spec.workspace_root.clone(),
             mode_override: Some(effective_mode),
@@ -405,7 +560,8 @@ pub(crate) async fn execute_delegated_sub_run(
             model_id: spec.model_id.clone(),
             prompt: verifier_prompt,
             append_system_prompts: vec![
-                "You are an independent read-only verifier sub-agent.".to_string()
+                BuiltInRole::Verifier.prompt_template().to_string(),
+                "You are an independent read-only verifier sub-agent.".to_string(),
             ],
             workspace_cwd: spec.workspace_cwd.clone(),
             workspace_root: spec.workspace_root.clone(),
@@ -483,7 +639,18 @@ pub(crate) async fn execute_delegated_sub_run(
             }
         } else {
             verified = false;
-            verifier_summary = Some(ver_out.content.trim().to_string());
+            let raw_trimmed = ver_out.content.trim().to_string();
+            record_sub_trace_coded(
+                runtime,
+                &ver_run_id,
+                Some(&spec.parent_run_id),
+                &spec.conversation_id,
+                Some("verifier"),
+                "verifier_parse_failed",
+                Some("VER-001"),
+                &raw_trimmed,
+            );
+            verifier_summary = Some(raw_trimmed);
         }
 
         if !verified && rework == 0 {
@@ -571,6 +738,55 @@ fn record_sub_trace_with_phase(
     event: &str,
     summary: &str,
 ) {
+    record_sub_trace_full(
+        runtime,
+        run_id,
+        parent_run_id,
+        conversation_id,
+        role,
+        phase,
+        event,
+        None,
+        summary,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_sub_trace_coded(
+    runtime: &PiRuntime,
+    run_id: &str,
+    parent_run_id: Option<&str>,
+    conversation_id: &str,
+    role: Option<&str>,
+    event: &str,
+    error_code: Option<&str>,
+    summary: &str,
+) {
+    record_sub_trace_full(
+        runtime,
+        run_id,
+        parent_run_id,
+        conversation_id,
+        role,
+        "executing_tool",
+        event,
+        error_code,
+        summary,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_sub_trace_full(
+    runtime: &PiRuntime,
+    run_id: &str,
+    parent_run_id: Option<&str>,
+    conversation_id: &str,
+    role: Option<&str>,
+    phase: &str,
+    event: &str,
+    error_code: Option<&str>,
+    summary: &str,
+) {
     let trace = RunTraceEvent {
         run_id: run_id.to_string(),
         parent_run_id: parent_run_id.map(str::to_string),
@@ -583,7 +799,7 @@ fn record_sub_trace_with_phase(
         step: 0,
         role: role.map(str::to_string),
         event: event.to_string(),
-        error_code: None,
+        error_code: error_code.map(str::to_string),
         summary: summary.to_string(),
     };
     if let Err(err) = runtime.store().append_run_trace(&trace) {
@@ -700,23 +916,20 @@ impl PiRuntime {
             &synthesis_cards.join("\n---\n"),
         );
         let synth_user = format!(
-            "Synthesize these {} delegated sub-run results into a concise final answer:\n\n{}",
-            synthesis_cards.len(),
-            untrusted_cards
+            "Synthesize these {} delegated sub-run results into a concise final answer:\n\n{untrusted_cards}",
+            synthesis_cards.len()
         );
-        let mut input = vec![json!({
-            "role": "user",
-            "content": [{ "type": "input_text", "text": synth_user }]
-        })];
+        let user_item = |text: String| json!({ "role": "user", "content": [{ "type": "input_text", "text": text }] });
+        let mut input = vec![user_item(synth_user)];
         let mut synth_confirm_ids = Vec::new();
         while let Ok(steered) = turn.steer_rx.try_recv() {
             if let Some(ref qid) = steered.queued_message_id {
-                if let Ok(Some(claimed)) = self.store().claim_queued_message(
+                if let Ok(Some(c)) = self.store().claim_queued_message(
                     &turn.conversation_id,
                     &turn.run_id,
                     Some(qid),
                 ) {
-                    synth_confirm_ids.push(claimed.id);
+                    synth_confirm_ids.push(c.id);
                 }
             }
             if let Some(ack) = steered.ack_tx {
@@ -724,10 +937,7 @@ impl PiRuntime {
             }
             let (formatted, _) =
                 encode_prompt_and_attachments(&steered.content, &steered.attachments);
-            input.push(json!({
-                "role": "user",
-                "content": [{ "type": "input_text", "text": formatted }]
-            }));
+            input.push(user_item(formatted));
         }
 
         sequencer.emit_phase(RunPhase::Streaming, None);

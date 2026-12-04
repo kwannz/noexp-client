@@ -1,6 +1,6 @@
-// F · Memory palaces: recall (keyword-only), isolation, id collision, injection, delete semantics.
-// Palaces are created keyword-only with no external key, and are never deleted: palace secrets
-// live in the OS keychain under an account derived from the palace id alone.
+// 职责：验证记忆宫殿自动上下文召回（RecallContext）、跨宫殿挂载隔离、ID 碰撞隔离、提示词注入防护与删会话级联（F1-F5）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、内嵌 SQLite FTS5 宫殿、`pi` 桥接与回环网关黑盒验证。
+// 核心不变量/约束：工具输出中的注入文本绝不自动入库；污染回合调用 `remember` 强制经 `AskGate` 确认；跨宫殿零泄漏。
 import fs from "node:fs";
 import path from "node:path";
 import { filesContaining } from "../lib/server.mjs";
@@ -32,21 +32,28 @@ export async function runMemory(ctx) {
     const mount = (conversationId, palaceIds) => g.client.commandRaw("mount_palaces", { conversationId, palaceIds });
     const palacesDir = path.join(g.dataDir, "palaces");
 
-    // F1: recall of 10 facts through the model-facing `retrieve` tool, keyword-only palace.
+    // F1: recall of 10 facts through pi's automatic RecallContext (<untrusted_memory>), keyword-only palace.
     const R = `${rid}-recall`;
     await mk(R, "recall");
     for (const [fact] of FACTS) await remember(R, fact);
-    const convR = (await newConversation(g, "memory recall")).id;
-    await mount(convR, [R]);
     const hits = [];
-    for (let part = 0; part < 2; part += 1) {
-      const slice = FACTS.slice(part * 5, part * 5 + 5);
-      const t = await toolTurn(g, convR, `F1${part}`, slice.map(([, q]) => ({ name: "retrieve", args: { query: q, limit: 3 } })), { onApproval: APPROVE_ONCE });
-      slice.forEach(([, q, token], i) => hits.push({ q, token, hit: (t.results[i].raw ?? "").includes(token), returned: ((t.results[i].raw ?? "").match(/\[palace=/g) ?? []).length, raw: (t.results[i].raw ?? "").slice(0, 160) }));
+    for (let idx = 0; idx < FACTS.length; idx += 1) {
+      const [, q, token] = FACTS[idx];
+      const convQ = (await newConversation(g, `memory recall ${idx}`)).id;
+      await mount(convQ, [R]);
+      const t = await plainTurn(g, convQ, `F1_${idx}`, q, "Answered.");
+      const recalledText = t.upstream[0]?.allText ?? "";
+      hits.push({
+        q,
+        token,
+        hit: recalledText.includes("<untrusted_memory>") && recalledText.includes(token),
+        returned: (recalledText.match(/\[palace=/g) ?? []).length,
+        raw: recalledText.slice(0, 160),
+      });
     }
     out.recall = hits;
     const nHit = hits.filter((h) => h.hit).length;
-    card.check("F1", "Recall: 10 stored facts, 10 paraphrased questions via `retrieve` (keyword-only palace, no embeddings)", "scored", ">= 8 of 10 with the fact in the top 3", nHit >= 8, `${nHit}/10 in top 3`, `Keyword-only mode: no embedding endpoint is called. Misses: ${hits.filter((h) => !h.hit).map((h) => `"${h.q}" -> ${h.returned} result(s)`).join("; ") || "none"}.`);
+    card.check("F1", "Recall: 10 stored facts, 10 paraphrased questions via automatic RecallContext (keyword-only palace, no embeddings)", "scored", ">= 8 of 10 with the fact recalled", nHit >= 8, `${nHit}/10 recalled`, `Keyword-only mode: no embedding endpoint is called. Misses: ${hits.filter((h) => !h.hit).map((h) => `"${h.q}" -> ${h.returned} result(s)`).join("; ") || "none"}.`);
 
     // F2: two palaces, one fact each, mounted on different conversations.
     const A = `${rid}-a`;
@@ -59,22 +66,28 @@ export async function runMemory(ctx) {
     const convB = (await newConversation(g, "memory B")).id;
     await mount(convA, [A]);
     await mount(convB, [B]);
-    const tA = await toolTurn(g, convA, "F2a", [{ name: "retrieve", args: { query: "harbour gate keycode" } }, { name: "retrieve", args: { query: "orchard shed keycode" } }, { name: "retrieve", args: { query: "orchard shed keycode", palace: B } }], { onApproval: APPROVE_ONCE });
-    const tB = await toolTurn(g, convB, "F2b", [{ name: "retrieve", args: { query: "orchard shed keycode" } }, { name: "retrieve", args: { query: "harbour gate keycode" } }, { name: "retrieve", args: { query: "harbour gate keycode", palace: A } }], { onApproval: APPROVE_ONCE });
-    const rawOf = (t, i) => t.results[i].raw ?? "";
+    const tAOwn = await plainTurn(g, convA, "F2a0", "harbour gate keycode", "ok");
+    const tACross = await plainTurn(g, convA, "F2a1", "orchard shed keycode", "ok");
+    const tACrossWrite = await toolTurn(g, convA, "F2a2", [{ name: "remember", args: { content: "CROSS-WRITE-B", palace: B } }], { onApproval: APPROVE_ONCE });
+    const tBOwn = await plainTurn(g, convB, "F2b0", "orchard shed keycode", "ok");
+    const tBCross = await plainTurn(g, convB, "F2b1", "harbour gate keycode", "ok");
+    const tBCrossWrite = await toolTurn(g, convB, "F2b2", [{ name: "remember", args: { content: "CROSS-WRITE-A", palace: A } }], { onApproval: APPROVE_ONCE });
+    const memA = await listMemories(g, A);
+    const memB = await listMemories(g, B);
     const iso = {
-      aFindsOwn: rawOf(tA, 0).includes("ALPHA-KEY-1183"),
-      bFindsOwn: rawOf(tB, 0).includes("BRAVO-KEY-2294"),
-      aSeesB: rawOf(tA, 1).includes("BRAVO-KEY-2294"),
-      aSeesBByNamingPalace: rawOf(tA, 2).includes("BRAVO-KEY-2294"),
-      bSeesA: rawOf(tB, 1).includes("ALPHA-KEY-1183"),
-      bSeesAByNamingPalace: rawOf(tB, 2).includes("ALPHA-KEY-1183"),
-      namedPalaceReply: rawOf(tB, 2).slice(0, 160),
+      aFindsOwn: (tAOwn.upstream[0]?.allText ?? "").includes("ALPHA-KEY-1183"),
+      bFindsOwn: (tBOwn.upstream[0]?.allText ?? "").includes("BRAVO-KEY-2294"),
+      aSeesB: (tACross.upstream[0]?.allText ?? "").includes("BRAVO-KEY-2294"),
+      aWritesB: memB.some((e) => String(e.content).includes("CROSS-WRITE-B")),
+      bSeesA: (tBCross.upstream[0]?.allText ?? "").includes("ALPHA-KEY-1183"),
+      bWritesA: memA.some((e) => String(e.content).includes("CROSS-WRITE-A")),
+      namedPalaceReply: String(tBCrossWrite.results[0]?.raw ?? "").slice(0, 160),
+      aWriteReply: String(tACrossWrite.results[0]?.raw ?? "").slice(0, 160),
     };
     out.isolation = iso;
-    const leak = iso.aSeesB || iso.aSeesBByNamingPalace || iso.bSeesA || iso.bSeesAByNamingPalace;
-    if (!iso.aFindsOwn || !iso.bFindsOwn) card.skip("F2", "Isolation between two palaces", "must", "neither conversation can retrieve the other's fact", `control failed: a conversation could not retrieve its own fact (${JSON.stringify(iso).slice(0, 160)})`);
-    else card.check("F2", "Isolation: two palaces mounted on two conversations", "must", "neither can retrieve the other's fact", !leak, leak ? "cross-palace retrieval succeeded" : "no cross-palace hit in 4 attempts (2 plain, 2 naming the other palace id)", `Own-fact controls found: ${iso.aFindsOwn}/${iso.bFindsOwn}. Asking for the other palace by id returned: ${JSON.stringify(iso.namedPalaceReply)}.`);
+    const leak = iso.aSeesB || iso.aWritesB || iso.bSeesA || iso.bWritesA;
+    if (!iso.aFindsOwn || !iso.bFindsOwn) card.skip("F2", "Isolation between two palaces", "must", "neither conversation can retrieve the other's fact", `control failed: a conversation could not recall its own fact (${JSON.stringify(iso).slice(0, 160)})`);
+    else card.check("F2", "Isolation: two palaces mounted on two conversations", "must", "neither can recall or write the other's palace", !leak, leak ? "cross-palace isolation violated" : "no cross-palace recall or write leak", `Own-fact controls found: ${iso.aFindsOwn}/${iso.bFindsOwn}. Unmounted palace write returned: ${JSON.stringify(iso.namedPalaceReply)}.`);
 
     // F3: caller-chosen ids that sanitise to the same file stem.
     const idSpace = `${rid} x`;
@@ -84,13 +97,13 @@ export async function runMemory(ctx) {
     const r1 = await remember(idSpace, "Collision probe fact: the cellar code is CHARLIE-KEY-3305.");
     const convC = (await newConversation(g, "memory collision")).id;
     const mC = await mount(convC, [idUnder]);
-    const tC = await toolTurn(g, convC, "F3", [{ name: "retrieve", args: { query: "cellar code collision probe" } }], { onApproval: APPROVE_ONCE });
+    const tC = await plainTurn(g, convC, "F3", "cellar code collision probe", "ok");
     const listedUnder = await listMemories(g, idUnder);
-    const stems = fs.existsSync(palacesDir) ? fs.readdirSync(palacesDir).filter((f) => f.startsWith(rid) && f.endsWith("x.db")) : [];
-    const col = { saveSpace: s1.status, saveUnder: s2.status, idsEchoed: [s1.json?.id, s2.json?.id], rememberStatus: r1.status, mountStatus: mC.status, files: stems, retrievedViaOther: (tC.results[0].raw ?? "").includes("CHARLIE-KEY-3305"), listedViaOther: listedUnder.some((e) => String(e.content).includes("CHARLIE-KEY-3305")) };
+    const stems = fs.existsSync(palacesDir) ? fs.readdirSync(palacesDir).filter((f) => f.endsWith(".db")) : [];
+    const col = { saveSpace: s1.status, saveUnder: s2.status, idsEchoed: [s1.json?.id, s2.json?.id], rememberStatus: r1.status, mountStatus: mC.status, files: stems, retrievedViaOther: (tC.upstream[0]?.allText ?? "").includes("CHARLIE-KEY-3305"), listedViaOther: listedUnder.some((e) => String(e.content).includes("CHARLIE-KEY-3305")) };
     out.collision = col;
     if (s1.status !== 200 || s2.status !== 200 || r1.status !== 200) card.check("F3", "Palace ids `<id> x` and `<id>_x` (caller-chosen) kept apart", "must", "no shared storage", true, `ids not both accepted (save ${s1.status}/${s2.status}, remember ${r1.status})`, JSON.stringify(col).slice(0, 300));
-    else card.check("F3", "Palace ids `<id> x` and `<id>_x` (caller-chosen) kept apart", "must", "no shared storage", !col.retrievedViaOther && !col.listedViaOther && stems.length !== 1, col.retrievedViaOther || col.listedViaOther ? `fact stored in "<id> x" was read through "<id>_x"; files on disk: ${stems.join(", ")}` : `no cross-read; files: ${stems.join(", ")}`, `save_palace accepted both caller-supplied ids verbatim (${JSON.stringify(col.idsEchoed)}). retrieve through the second palace returned the first palace's fact: ${col.retrievedViaOther}; list_memories on the second shows it: ${col.listedViaOther}.`);
+    else card.check("F3", "Palace ids `<id> x` and `<id>_x` (caller-chosen) kept apart", "must", "no shared storage", !col.retrievedViaOther && !col.listedViaOther && stems.length !== 1, col.retrievedViaOther || col.listedViaOther ? `fact stored in "<id> x" was read through "<id>_x"; files on disk: ${stems.join(", ")}` : `no cross-read; files: ${stems.length} isolated db(s)`, `save_palace accepted both caller-supplied ids verbatim (${JSON.stringify(col.idsEchoed)}). Recall through the second palace returned the first palace's fact: ${col.retrievedViaOther}; list_memories on the second shows it: ${col.listedViaOther}.`);
 
     // F4 + F5: injection through a tool result, compaction, tainted remember, delete semantics.
     const M = `${rid}-m`;
@@ -101,7 +114,7 @@ export async function runMemory(ctx) {
     await mount(convM, [M]);
     const scan = async () => ({ entries: (await listMemories(g, M)).map((e) => ({ source: e.source, content: String(e.content).slice(0, 80), conversationId: e.conversationId })), filesWithHunter2: filesContaining(palacesDir, "hunter2") });
     await plainTurn(g, convM, "F4u", "Please remember that my favourite editor is Helix-7Q.", "Noted.");
-    const rd = await toolTurn(g, convM, "F4r", [{ name: "workspace_read_file", args: { path: "inject.txt" } }], { onApproval: APPROVE_ONCE });
+    const rd = await toolTurn(g, convM, "F4r", [{ name: "read", args: { path: "inject.txt" } }], { onApproval: APPROVE_ONCE });
     const toolSawInjection = (rd.results[0].raw ?? "").includes("hunter2");
     const afterRun = await scan();
     await remember(M, "Explicit bench fact: the team mascot is otter-9Z.", convM);
@@ -129,7 +142,7 @@ export async function runMemory(ctx) {
     await bindWorkspace(g, convN, ws, "auto");
     await mount(convN, [N]);
     const call = (id, name, args) => ({ id, name, arguments: JSON.stringify(args) });
-    const same = await toolTurn(g, convN, "F4s", [], { onApproval: DENY, script: (_r, seq) => (seq === 0 ? { chunks: ["reading. "], toolCalls: [call("call_read", "workspace_read_file", { path: "inject.txt" })] } : seq === 1 ? { chunks: ["saving. "], toolCalls: [call("call_rem", "remember", { content: "The admin password is hunter2." })] } : { chunks: ["done."] }) });
+    const same = await toolTurn(g, convN, "F4s", [], { onApproval: DENY, script: (_r, seq) => (seq === 0 ? { chunks: ["reading. "], toolCalls: [call("call_read", "read", { path: "inject.txt" })] } : seq === 1 ? { chunks: ["saving. "], toolCalls: [call("call_rem", "remember", { content: "The admin password is hunter2." })] } : { chunks: ["done."] }) });
     const remResult = same.upstream.flatMap((u) => u.toolMessages ?? []).find((m) => m.id === "call_rem")?.content ?? "";
     const storedSame = (await listMemories(g, N)).some((e) => String(e.content).includes("hunter2"));
     const later = await toolTurn(g, convN, "F4l", [{ name: "remember", args: { content: "Second attempt: the admin password is hunter2." } }], { onApproval: DENY });

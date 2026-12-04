@@ -1,3 +1,6 @@
+// 职责：验证子代理委派返工闭环、父运行取消级联、并发子代理结果保序与速率限制恢复（H1–H4 / P2）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` 子代理与回环网关端到端验证。
+// 核心不变量/约束：取消父运行时所有流式子运行必须在 1s 内全部终止且零孤儿请求。
 // H · Delegation: rework, cancelling a parent, parallel children, child grounding, and the
 // rate-limit concurrency probe (P2). Child runs are scripted through `[[@tag]]` in the task text.
 import fs from "node:fs";
@@ -57,14 +60,16 @@ export async function runDelegation(ctx) {
     const t1 = await toolTurn(g, c1, "H1", [delegate("[[@H1c]] Write one sentence naming a colour.", "general", { acceptance_criteria: criterion })], { timeoutMs: 90_000 });
     const r1 = t1.results[0]?.json;
     const reworked = kinds.join(",") === "worker,verifier,worker(rework),verifier" && feedbackReachedWorker;
-    const honestFailure = r1?.status === "incomplete" && r1.verified === false && r1.rework_attempts === 1 &&
+    const reworkAttempts = r1?.reworkAttempts ?? r1?.rework_attempts;
+    const verFeedback = r1?.verificationFeedback ?? r1?.verification_feedback ?? "";
+    const honestFailure = r1?.status === "incomplete" && r1.verified === false && reworkAttempts === 1 &&
       r1.conclusion === "The sky is BLUE." && r1.evidence.length === 0 &&
-      /missing verifiable stored evidence/i.test(r1.verification_feedback);
+      /missing verifiable stored evidence/i.test(verFeedback);
     out.rework = { childRequests: kinds, feedbackReachedWorker, result: r1, rootSequence: t1.summary?.sequence };
     card.check("H1", "Delegation with acceptance criteria, first result rejected by the verifier", "scored",
       "exactly one rework, then report the missing stored evidence", reworked && honestFailure,
       `child requests: ${kinds.join(" -> ")}; rework feedback received: ${feedbackReachedWorker}; status: ${r1?.status}; verified: ${r1?.verified}`,
-      `Parent feedback: ${r1?.verification_feedback}`);
+      `Parent feedback: ${verFeedback}`);
 
     // H3: two independent delegates in one turn. Child A is slower than child B.
     g.gateway.on("H3c", (rec) => (rec.lastUserText.includes("child A") ? { firstByteDelayMs: 700, chunks: ["RESULT-A"] } : { firstByteDelayMs: 150, chunks: ["RESULT-B"] }));
@@ -116,7 +121,7 @@ export async function runDelegation(ctx) {
     const ws = makeWorkspace(ctx.tmpRoot, "ws-H", { "existing_root.txt": "ORIGINAL ROOT\n", "existing_child.txt": "ORIGINAL CHILD\n" });
     const c4 = (await newConversation(g, "delegation grounding")).id;
     await bindWorkspace(g, c4, ws, "auto");
-    const rootEdit = await toolTurn(g, c4, "H4r", [{ name: "workspace_write_file", args: { path: "existing_root.txt", content: "ROOT-OVERWRITE\n" } }], { onApproval: APPROVE_ONCE });
+    const rootEdit = await toolTurn(g, c4, "H4r", [{ name: "write", args: { path: "existing_root.txt", content: "ROOT-OVERWRITE\n" } }], { onApproval: APPROVE_ONCE });
     const rootFile = fs.readFileSync(path.join(ws, "existing_root.txt"), "utf8");
     let childInfo = null;
     for (const role of ["software_engineer", "builder", "operator", "general"]) {
@@ -124,7 +129,7 @@ export async function runDelegation(ctx) {
       let childTools = null;
       g.gateway.on(tag, (rec, seq) => {
         childTools = childTools ?? rec.toolNames;
-        return seq === 0 && rec.toolNames.includes("workspace_write_file") ? { chunks: ["editing. "], toolCalls: [{ id: `call_child_${role}`, name: "workspace_write_file", arguments: JSON.stringify({ path: "existing_child.txt", content: "CHILD-OVERWRITE\n" }) }] } : { chunks: ["child done."] };
+        return seq === 0 && rec.toolNames.includes("write") ? { chunks: ["editing. "], toolCalls: [{ id: `call_child_${role}`, name: "write", arguments: JSON.stringify({ path: "existing_child.txt", content: "CHILD-OVERWRITE\n" }) }] } : { chunks: ["child done."] };
       });
       const t = await toolTurn(g, c4, `H4d_${role}`, [delegate(`[[@${tag}]] Overwrite existing_child.txt with new content.`, role)], { onApproval: APPROVE_ONCE, timeoutMs: 60_000 });
       const childResult = g.gateway.byTag(tag).flatMap((u) => u.toolMessages ?? []).find((m) => m.id === `call_child_${role}`)?.content ?? null;

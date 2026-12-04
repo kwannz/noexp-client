@@ -555,7 +555,11 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
     spec.provider = Some(PI_PROVIDER_ID.to_string());
     spec.model = Some(params.model_id.to_string());
     spec.thinking_level = Some(params.thinking_level.to_string());
-    spec.tools = params.tools;
+    spec.tools = if params.tools.is_empty() {
+        vec!["+grep".to_string(), "+find".to_string(), "+ls".to_string()]
+    } else {
+        params.tools
+    };
     spec.exclude_tools = params.exclude_tools;
     spec.system_prompt = params.system_prompt;
     spec.append_system_prompts = params.append_system_prompts;

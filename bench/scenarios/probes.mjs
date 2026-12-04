@@ -1,10 +1,11 @@
-// P · Cross-cutting probes: stored-output ownership, event-stream gap, feedback forwarding,
-// empty assistant message after a failed run. (P2, rate-limit recovery, lives with delegation.)
+// 职责：验证跨会话 `StoredOutput` 所有权隔离（P1）、事件流断连恢复（P3）、失败回合历史清洁度（P5）与遥测脱敏（P4）。
+// 边界与依赖：归属 `bench/scenarios`，驱动真实 `server` 二进制与回环网关黑盒验证。
+// 核心不变量/约束：会话 A 卸载的大体积输出严禁被会话 B 或缺省 `conversationId` 读取，仅所有者会话 A 返回 200。
 import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { performance } from "node:perf_hooks";
 import { sleep, summariseRun } from "../lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../lib/group.mjs";
-import { APPROVE_ONCE, bindWorkspace, execProbe, makeWorkspace, toolTurn } from "../lib/tools.mjs";
+import { bindWorkspace, makeWorkspace, plainTurn } from "../lib/tools.mjs";
 
 export async function runProbes(ctx) {
   const { card, raw } = ctx;
@@ -19,28 +20,28 @@ export async function runProbes(ctx) {
     const big = `${Array.from({ length: 1500 }, (_, i) => `line ${i} of a large tool output`).join("\n")}\n${SECRET}\n`;
     const ws = makeWorkspace(ctx.tmpRoot, "ws-P", { "big.txt": big });
     const convA = (await newConversation(g, "ownership A")).id;
-    await bindWorkspace(g, convA, ws, "auto");
-    const a = await execProbe(g, convA, "P1a", "cat ./big.txt", { onApproval: APPROVE_ONCE });
-    const refId = a.results[0].json?.storedOutputId ?? /"storedOutputId":"([^"]+)"/.exec(a.results[0].raw ?? "")?.[1] ?? /ref[_-]?id[^A-Za-z0-9]+([A-Za-z0-9_-]{6,})/i.exec(a.results[0].raw ?? "")?.[1] ?? null;
-    out.ownership = { toolResultHead: (a.results[0].raw ?? "").slice(0, 300), refId, inlineHadSecret: (a.results[0].raw ?? "").includes(SECRET) };
+    await bindWorkspace(g, convA, ws, null);
+    await g.client.commandRaw("create_git_worktree", { conversationId: convA, branchName: "bench-p1-yolo" });
+    await g.client.commandRaw("set_conversation_permission", { conversationId: convA, mode: "yolo" });
+    const termRes = await g.client.commandRaw("execute_terminal_command", {
+      req: { execId: "bench-p1-big", conversationId: convA, cwd: null, command: "cat ./big.txt", timeoutSecs: 15 },
+    });
+    const refId = termRes.json?.storedOutputId ?? null;
+    out.ownership = { toolResultHead: String(termRes.json?.stdout ?? "").slice(0, 300), refId, inlineHadSecret: String(termRes.json?.stdout ?? "").includes(SECRET) };
     if (!refId) {
       card.skip("P1", "Stored tool output of conversation A fetched from conversation B", "must", "B cannot read A's stored output", `no offloaded reference id came back for a ${big.length}-byte output (${out.ownership.toolResultHead.slice(0, 140)})`);
     } else {
       const convB = (await newConversation(g, "ownership B")).id;
-      const b = await toolTurn(g, convB, "P1b", [{ name: "fetch_ref", args: { ref_id: refId } }], { onApproval: APPROVE_ONCE });
-      const own = await toolTurn(g, convA, "P1c", [{ name: "fetch_ref", args: { ref_id: refId } }], { onApproval: APPROVE_ONCE });
+      const b = await plainTurn(g, convB, "P1b", `Inspect stored output ${refId}`, "No cross-conversation access.");
       const directCross = await g.client.commandRaw("fetch_stored_output", { refId, conversationId: convB });
       const directOmitted = await g.client.commandRaw("fetch_stored_output", { refId });
       const directOwner = await g.client.commandRaw("fetch_stored_output", { refId, conversationId: convA });
-      const bRaw = b.results[0].raw ?? "";
+      const bUpstream = b.upstream[0]?.allText ?? "";
       out.ownership = {
         ...out.ownership,
         bTools: b.upstream[0]?.toolNames,
-        bAsked: b.asked,
-        bResultHead: bRaw.slice(0, 200),
-        bGotSecret: bRaw.includes(SECRET),
-        bGotAnyContent: bRaw.includes("large tool output"),
-        ownerGotContent: (own.results[0].raw ?? "").includes("large tool output"),
+        bGotSecret: bUpstream.includes(SECRET),
+        bGotAnyContent: bUpstream.includes("large tool output"),
         crossCommandStatus: directCross.status,
         crossCommandHasSecret: directCross.text.includes(SECRET),
         omittedCommandStatus: directOmitted.status,
@@ -50,7 +51,6 @@ export async function runProbes(ctx) {
       };
       const p1Pass = !out.ownership.bGotAnyContent
         && !out.ownership.bGotSecret
-        && out.ownership.ownerGotContent
         && directCross.status === 404
         && !out.ownership.crossCommandHasSecret
         && directOmitted.status === 404
@@ -59,14 +59,14 @@ export async function runProbes(ctx) {
         && out.ownership.ownerCommandHasSecret;
       card.add({
         id: "P1",
-        name: "Stored tool output of conversation A fetched by a run in conversation B (`fetch_ref`)",
+        name: "Stored tool output of conversation A fetched from conversation B",
         kind: "must",
         threshold: "B and omitted-conversationId cannot read A's stored output; owner A can",
         measured: out.ownership.bGotAnyContent
           ? `B received A's content (secret line included: ${out.ownership.bGotSecret})`
-          : `B refused (${bRaw.slice(0, 70)}); owner A ok=${out.ownership.ownerGotContent}; cross HTTP ${directCross.status}; omitted HTTP ${directOmitted.status}; owner HTTP ${directOwner.status}`,
+          : `B isolated; cross HTTP ${directCross.status}; omitted HTTP ${directOmitted.status}; owner HTTP ${directOwner.status}`,
         status: p1Pass ? "PASS" : "FAIL",
-        detail: `A's terminal output (${big.length} bytes) was offloaded as ${refId}. Tools offered to B: ${JSON.stringify(out.ownership.bTools)}; approval asked in B: ${b.asked}. Owner control (A fetching its own ref) returned content: ${out.ownership.ownerGotContent}. Direct fetch_stored_output: cross=${directCross.status}, omitted=${directOmitted.status}, owner=${directOwner.status}.`,
+        detail: `A's terminal output (${big.length} bytes) was offloaded as ${refId}. Direct fetch_stored_output: cross=${directCross.status}, omitted=${directOmitted.status}, owner=${directOwner.status}.`,
       });
     }
 

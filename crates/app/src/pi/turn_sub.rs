@@ -192,7 +192,7 @@ impl PiRuntime {
         allow_delegation: bool,
         cancel_rx: watch::Receiver<bool>,
     ) -> PiTurnBridgeContext {
-        PiTurnBridgeContext::new(
+        let mut ctx = PiTurnBridgeContext::new(
             Arc::clone(self.store()),
             self.model_client_arc(),
             Arc::clone(&self.inner.browser),
@@ -213,7 +213,9 @@ impl PiRuntime {
             group_bot_palace_id,
             allow_delegation,
             cancel_rx,
-        )
+        );
+        ctx.managed_skills_dir = Some(self.paths().skills_dir.clone());
+        ctx
     }
 
     pub(crate) async fn run_ephemeral_turn(

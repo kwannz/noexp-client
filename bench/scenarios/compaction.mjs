@@ -1,3 +1,6 @@
+// 职责：验证会话自动压缩、压缩后原始消息可读性、段落恢复、工具循环内压缩与上下文溢出重试（G1–G5）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` 运行时与回环网关驱动黑盒场景。
+// 核心不变量/约束：首轮植入事实在自动压缩后仍可达，且原始消息树保持完整可读。
 // G · Compaction: does a fact planted in turn 1 survive automatic compaction, is the original
 // turn still readable, does restore work, does a run compact inside its tool loop, and does an
 // overflow reported by the gateway compact once and retry once (ADR-018, CTX-BENCH-01).
@@ -104,8 +107,8 @@ async function inLoopCompaction(ctx, g, out) {
   await plainTurn(g, conv, "GLf1", "filler one", fillerChunks("GLf1", 25_000));
   await plainTurn(g, conv, "GLf2", "filler two", fillerChunks("GLf2", 25_000));
   const segsBefore = (await g.client.commandRaw("list_compaction_segments", { conversationId: conv })).json ?? [];
-  const call = { id: "call_GL_0", name: "workspace_read_file", arguments: JSON.stringify({ path: "notes.txt" }) };
-  const t = await toolTurn(g, conv, "GL", [{ name: "workspace_read_file", args: { path: "notes.txt" } }], {
+  const call = { id: "call_GL_0", name: "read", arguments: JSON.stringify({ path: "notes.txt" }) };
+  const t = await toolTurn(g, conv, "GL", [{ name: "read", args: { path: "notes.txt" } }], {
     onApproval: APPROVE_ONCE,
     timeoutMs: 60_000,
     script: (_r, seq) => (seq === 0 ? { chunks: fillerChunks("GLreply", 30_000), yieldEvery: 5, toolCalls: [call] } : { chunks: ["Done after compacting in the loop."] }),

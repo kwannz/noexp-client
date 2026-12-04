@@ -1,6 +1,6 @@
-// Card 1.2, M4: verify that after a failed run (401) or fast-fail race where the terminal
-// event arrives before send_message returns, the frontend run store returns to sendable state
-// (isConversationStreaming === false) within <= 1 second.
+// 职责：验证网关失败（HTTP 401）与乱序响应竞态后前端 `runStore` 在 <= 1s 内恢复可发送态（B12）。
+// 边界与依赖：归属 `bench/scenarios`，驱动真实生产 `httpShell.ts` + `runStore.ts` 与回环服务端验证。
+// 核心不变量/约束：终态事件先于 `send_message` 响应返回时，绝不可将已终结运行回退为流式锁定态。
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "vite";
@@ -76,6 +76,12 @@ export async function runUiRecovery(ctx) {
       unlisten.push(await client.listen(event, (ev) => useRunStore.getState().onStreamEvent(ev)));
     }
     await client.ensureSession();
+
+    // Warm the pi sidecar pool once so B12a measures failure -> UI sendable recovery rather than cold Node boot.
+    const warmConv = await newConversation(group, "ui recovery warmup");
+    group.gateway.on("B12_WARM", { chunks: ["warm"] });
+    const warmSent = await group.client.send(warmConv.id, "[[B12_WARM]] warmup");
+    await group.client.waitTerminal(warmSent.started.runId, 15_000);
 
     // Case 1: Gateway returns HTTP 401 -> UI must become sendable within <= 1000 ms.
     group.gateway.on("B12a", {

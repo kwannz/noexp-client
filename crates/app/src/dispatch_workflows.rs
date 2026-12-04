@@ -201,6 +201,7 @@ impl AppContext {
         }) {
             tracing::warn!(code = "TRC-004", error = %err, "Failed to record workflow_approved trace");
         }
+        self.pi.prewarm_conversation(conversation_id).await;
         Ok(saved)
     }
 

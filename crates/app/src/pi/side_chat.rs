@@ -273,7 +273,11 @@ pub fn format_active_plan_section(active_plan: Option<&WorkflowState>) -> Option
     if !goal.is_empty() {
         lines.push(format!("Goal: {goal}"));
     }
-    lines.push(format!("Stage: {:?}", wf.stage));
+    let stage_label = match wf.stage {
+        WorkflowStage::Verify => "Verify",
+        _ => "Execute",
+    };
+    lines.push(format!("Stage: {stage_label}"));
     if !wf.steps.is_empty() {
         lines.push("Steps:".to_string());
         for step in &wf.steps {

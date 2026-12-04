@@ -415,88 +415,26 @@ impl PiRuntime {
                 .await;
         }
 
-        let mut system_extras: Vec<String> = Vec::new();
-        if !cfg.global_user_rules.trim().is_empty() {
-            system_extras.push(cfg.global_user_rules.trim().to_string());
-        }
-        if let Some(ref sid) = conv.skill_id {
-            if let Ok(Some(sk)) = self.store().get_skill(sid) {
-                if !sk.system_prompt.trim().is_empty() {
-                    system_extras.push(sk.system_prompt.trim().to_string());
-                }
-            }
-        }
-        if conv.context_end_message_id.is_none() {
-            if let Ok(wf) = self.store().get_workflow_state(&turn.conversation_id) {
-                if let Some(plan_block) = format_active_plan_section(wf.as_ref()) {
-                    system_extras.push(plan_block);
-                }
-            }
-        }
-        if let Ok(ssh_hosts) = self.inner.ssh.probe_profiles_cached().await {
-            if !ssh_hosts.is_empty() {
-                let mut block = String::from("## Configured SSH Hosts (`ssh_exec`)\n");
-                for h in ssh_hosts {
-                    let mode_tag = if h.read_only_mode {
-                        "read-only"
-                    } else {
-                        "read-write"
-                    };
-                    block.push_str(&format!(
-                        "- profile_id=`{}` alias=`{}` label={:?} state={:?} ({mode_tag})\n",
-                        h.id, h.alias, h.label, h.state
-                    ));
-                }
-                system_extras.push(block);
-            }
-        }
-
         let proxy = self.ensure_proxy().await?;
-        let joined_instr = system_extras.join("\n\n");
-        let skills = self.store().list_skills()?;
-        let profile = sync_managed_agent_profile(
-            self.paths(),
-            self.store(),
-            &cfg,
-            &proxy.base_url(),
-            &[turn.model_id.as_str()],
-            (!joined_instr.trim().is_empty()).then_some(joined_instr.as_str()),
-        )?;
-        if profile.any_tampered {
-            self.evict_idle_processes();
-        }
-        let skill_files = write_managed_skills(self.paths(), &skills)?;
+        let (enabled_mcp_tools, cwd, spec) = self
+            .prepare_root_launch(
+                &cfg,
+                &conv,
+                bound_ws.clone(),
+                &turn.model_id,
+                turn.reasoning_effort,
+                turn.enable_thinking,
+                &turn.session_prep.jsonl_path,
+                proxy,
+            )
+            .await?;
 
         let (grant, proxy_lease, mut sideband_rx) = proxy.issue_run_grant(PiProxyRunSpec {
             run_id: turn.run_id.clone(),
             conversation_id: turn.conversation_id.clone(),
             prompt_cache_key: Some(turn.conversation_id.clone()),
-            declared_tools: active_declared_tools(&profile.enabled_mcp_tools, &[]),
+            declared_tools: active_declared_tools(&enabled_mcp_tools, &[]),
             cancel_rx: Some(turn.cancel_rx.clone()),
-        })?;
-
-        let cwd = bound_ws
-            .clone()
-            .unwrap_or_else(|| self.paths().scratch_workspace_dir.clone());
-        let spec = build_launch_spec(LaunchSpecParams {
-            paths: self.paths(),
-            agent_dir_override: Some(profile.agent_dir),
-            cwd: cwd.clone(),
-            workspace_root: bound_ws.clone(),
-            session: PiSessionTarget::Persistent {
-                session_file: turn.session_prep.jsonl_path.clone(),
-                session_dir: Some(self.paths().sessions_dir.clone()),
-            },
-            mode: conv.permission_mode,
-            model_id: &turn.model_id,
-            thinking_level: thinking_level_str(turn.reasoning_effort, turn.enable_thinking),
-            tools: Vec::new(),
-            exclude_tools: Vec::new(),
-            system_prompt: None,
-            append_system_prompts: system_extras,
-            skills: skill_files,
-            enable_builtin_mcp: profile.has_enabled_mcp,
-            proxy_port: proxy.port(),
         })?;
 
         let rt_for_del = self.clone();
@@ -951,5 +889,98 @@ impl PiRuntime {
         drop(lease);
         drain_sideband(sideband_rx, sequencer, last_usage);
         self.finalize_cancelled_without_pi(turn, sequencer, has_confirmed_steers)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn prepare_root_launch(
+        &self,
+        cfg: &kernel::GlobalConfig,
+        conv: &kernel::Conversation,
+        bound_ws: Option<std::path::PathBuf>,
+        model_id: &str,
+        effort: ReasoningEffort,
+        enable_thinking: bool,
+        jsonl_path: &Path,
+        proxy: &net::pi_gateway_proxy::PiGatewayProxy,
+    ) -> AppResult<(Vec<String>, std::path::PathBuf, drivers::pi::PiLaunchSpec)> {
+        let mut system_extras: Vec<String> = Vec::new();
+        if conv.permission_mode == kernel::PermissionMode::Plan {
+            system_extras.push(
+                "[PLAN MODE — 3-PHASE DECISION-COMPLETE PROTOCOL]\nYou are in read-only Plan mode. Inspect files and search context, never mutate files or run mutating commands, and produce a decision-complete plan with explicit verification steps."
+                    .to_string(),
+            );
+        }
+        if !cfg.global_user_rules.trim().is_empty() {
+            system_extras.push(cfg.global_user_rules.trim().to_string());
+        }
+        if let Some(ref sid) = conv.skill_id {
+            if let Ok(Some(sk)) = self.store().get_skill(sid) {
+                if !sk.system_prompt.trim().is_empty() {
+                    system_extras.push(sk.system_prompt.trim().to_string());
+                }
+            }
+        }
+        if conv.context_end_message_id.is_none() {
+            if let Ok(wf) = self.store().get_workflow_state(&conv.id) {
+                if let Some(plan_block) = format_active_plan_section(wf.as_ref()) {
+                    system_extras.push(plan_block);
+                }
+            }
+        }
+        if let Ok(ssh_hosts) = self.inner.ssh.probe_profiles_cached().await {
+            if !ssh_hosts.is_empty() {
+                let mut block = String::from("## Configured SSH Hosts (`ssh_exec`)\n");
+                for h in ssh_hosts {
+                    let mode_tag = if h.read_only_mode {
+                        "read-only"
+                    } else {
+                        "read-write"
+                    };
+                    block.push_str(&format!(
+                        "- profile_id=`{}` alias=`{}` label={:?} state={:?} ({mode_tag})\n",
+                        h.id, h.alias, h.label, h.state
+                    ));
+                }
+                system_extras.push(block);
+            }
+        }
+        let joined_instr = system_extras.join("\n\n");
+        let skills = self.store().list_skills()?;
+        let profile = sync_managed_agent_profile(
+            self.paths(),
+            self.store(),
+            cfg,
+            &proxy.base_url(),
+            &[model_id],
+            (!joined_instr.trim().is_empty()).then_some(joined_instr.as_str()),
+        )?;
+        if profile.any_tampered {
+            self.evict_idle_processes();
+        }
+        let skill_files = write_managed_skills(self.paths(), &skills)?;
+        let cwd = bound_ws
+            .clone()
+            .unwrap_or_else(|| self.paths().scratch_workspace_dir.clone());
+        let spec = build_launch_spec(LaunchSpecParams {
+            paths: self.paths(),
+            agent_dir_override: Some(profile.agent_dir),
+            cwd: cwd.clone(),
+            workspace_root: bound_ws,
+            session: PiSessionTarget::Persistent {
+                session_file: jsonl_path.to_path_buf(),
+                session_dir: Some(self.paths().sessions_dir.clone()),
+            },
+            mode: conv.permission_mode,
+            model_id,
+            thinking_level: thinking_level_str(effort, enable_thinking),
+            tools: Vec::new(),
+            exclude_tools: Vec::new(),
+            system_prompt: None,
+            append_system_prompts: system_extras,
+            skills: skill_files,
+            enable_builtin_mcp: profile.has_enabled_mcp,
+            proxy_port: proxy.port(),
+        })?;
+        Ok((profile.enabled_mcp_tools, cwd, spec))
     }
 }

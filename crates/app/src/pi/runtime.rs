@@ -774,6 +774,10 @@ impl PiRuntime {
         Ok(forked)
     }
 
+    pub(super) async fn lock_repo(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.inner.fanout.lock_repo(key).await
+    }
+
     pub fn get_fanout_session(
         &self,
         session_id: Option<&str>,
@@ -875,7 +879,7 @@ fn derive_conversation_title(content: &str) -> Option<String> {
     (!collapsed.is_empty()).then(|| collapsed.chars().take(60).collect())
 }
 
-fn resolve_reasoning(
+pub(super) fn resolve_reasoning(
     req_effort: Option<ReasoningEffort>,
     req_thinking: bool,
     conv_effort: ReasoningEffort,
@@ -884,5 +888,60 @@ fn resolve_reasoning(
         Some(eff) => (eff, eff.is_thinking() || req_thinking),
         None if req_thinking && !conv_effort.is_thinking() => (ReasoningEffort::Medium, true),
         None => (conv_effort, conv_effort.is_thinking() || req_thinking),
+    }
+}
+
+impl PiRuntime {
+    pub async fn prewarm_conversation(&self, conversation_id: &str) {
+        if self.is_conversation_active(conversation_id) {
+            return;
+        }
+        let fut = async {
+            let cfg = self.store().get_config()?;
+            if !cfg.has_api_key && cfg.api_key.trim().is_empty() {
+                return Ok::<(), AppError>(());
+            }
+            let conv = self.store().get_conversation(conversation_id)?;
+            self.store().require_offered_model(&conv.active_model)?;
+            let active_leaf = if conv.root_message_id.is_some() {
+                self.store()
+                    .get_active_path(&conv.id)?
+                    .last()
+                    .map(|n| n.id.clone())
+            } else {
+                None
+            };
+            let session_prep = prepare_conversation_pi_session(
+                self.store(),
+                self.paths(),
+                conversation_id,
+                active_leaf.as_deref(),
+            )?;
+            let (eff, thk) = resolve_reasoning(None, false, conv.reasoning_effort);
+            let proxy = self.ensure_proxy().await?;
+            let bound_ws = super::fanout::resolve_active_workspace_path(&conv);
+            let (_, _, spec) = self
+                .prepare_root_launch(
+                    &cfg,
+                    &conv,
+                    bound_ws,
+                    &conv.active_model,
+                    eff,
+                    thk,
+                    &session_prep.jsonl_path,
+                    proxy,
+                )
+                .await?;
+            let lease = self
+                .inner
+                .pool
+                .acquire(&session_prep.session_id, spec, None)
+                .await?;
+            lease.release().await;
+            Ok(())
+        };
+        if let Err(err) = tokio::time::timeout(Duration::from_secs(4), fut).await {
+            tracing::debug!(conversation_id, error = %err, "Workflow prewarm timed out");
+        }
     }
 }

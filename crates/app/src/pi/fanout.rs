@@ -72,7 +72,7 @@ impl EventSink for ApprovalForwardingSink {
 }
 
 impl PiFanoutController {
-    async fn lock_repo(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    pub(super) async fn lock_repo(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let lock_arc = {
             let mut map = lock_std(&self.repo_locks);
             Arc::clone(

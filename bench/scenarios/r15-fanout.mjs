@@ -1,11 +1,6 @@
-// R15a · Prompt Fanout (Parallel Agent Comparison) Standalone Benchmark.
-//
-// Spec: docs/benchmark.md@34ff896 (R15a, must-pass)
-//   - 2–3 agents edit the SAME file simultaneously on isolated Git worktrees without interference
-//   - Non-Git workspace explicitly rejected (no silent degrade)
-//   - Pre-merge R3 safety checkpoint created before merge
-//   - Merge conflict returns explicit `Conflict { files }` without overwriting main workspace
-//   - Both `MergeFanoutBranch` and `DiscardFanout` leave 0 leftover fanout worktrees & `noexp/fanout/*` branches
+// 职责：验证 R15 Prompt Fanout 并行 Git worktree 隔离编辑、合并前安全检查点、冲突原样上报与 100% 资源清理（R15a）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、Git 仓库、`pi` 子进程与回环网关黑盒验证。
+// 核心不变量/约束：非 Git 工作区显式拒绝；合并与丢弃后零残留 fanout worktree 或 `noexp/fanout/*` 分支。
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -123,7 +118,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
         toolCalls: [
           {
             id: `call_${worker}_read`,
-            name: "workspace_read_file",
+            name: "read",
             arguments: JSON.stringify({ path: "shared.txt" }),
           },
         ],
@@ -136,11 +131,11 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
         toolCalls: [
           {
             id: `call_${worker}_edit`,
-            name: "workspace_edit_file",
+            name: "edit",
             arguments: JSON.stringify({
               path: "shared.txt",
-              old_string: "value=baseline",
-              new_string: `value=from-${worker}`,
+              oldText: "value=baseline",
+              newText: `value=from-${worker}`,
             }),
           },
         ],
@@ -152,7 +147,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
         toolCalls: [
           {
             id: `call_${worker}_verify`,
-            name: "workspace_terminal_exec",
+            name: "bash",
             arguments: JSON.stringify({ command: "test -f shared.txt" }),
           },
         ],

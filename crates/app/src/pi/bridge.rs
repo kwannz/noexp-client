@@ -150,6 +150,7 @@ pub(crate) struct PiTurnBridgeContext {
     pub(crate) proxy_grant: PiProxyTokenGrant,
     pub(crate) conversation_id: String,
     pub(crate) workspace_cwd: PathBuf,
+    pub(crate) managed_skills_dir: Option<PathBuf>,
     pub(crate) has_bound_workspace: bool,
     pub(crate) mode_override: Option<PermissionMode>,
     pub(crate) group_bot_palace_id: Option<String>,
@@ -205,6 +206,7 @@ impl PiTurnBridgeContext {
             proxy_grant,
             conversation_id,
             workspace_cwd,
+            managed_skills_dir: None,
             has_bound_workspace,
             mode_override,
             group_bot_palace_id,
@@ -358,6 +360,35 @@ impl PiTurnBridgeContext {
         self.sequencer
             .record_trace("tool_error", Some(code), &detail);
         BeforeToolCallDecision::deny(format!("{code}: {detail}"))
+    }
+
+    async fn check_target_user_rules(
+        &self,
+        target: &str,
+        corpus: &str,
+        preview: String,
+        cat: RiskCategory,
+    ) -> Option<BeforeToolCallDecision> {
+        let policy =
+            core::guard::user_rules::load_guard_policy_for_target(self.store.as_ref(), target);
+        let finding =
+            core::guard::rules::evaluate_user_rules(&policy, corpus, None, None, &[preview], cat)
+                .into_iter()
+                .max_by_key(|f| f.denied_by_policy)?;
+        if finding.denied_by_policy {
+            return Some(self.deny_traced("GRD-012", finding.summary));
+        }
+        Some(
+            self.ask_user_for_verdict(
+                finding.summary,
+                None,
+                finding.category,
+                finding.rule_layer,
+                finding.matched_rule,
+                false,
+            )
+            .await,
+        )
     }
 
     async fn verdict_to_decision(
@@ -532,6 +563,19 @@ impl PiTurnBridgeContext {
             if cmd.is_empty() {
                 return BeforeToolCallDecision::deny("Empty shell command is not allowed");
             }
+            if let Some(rule_dec) = self
+                .check_target_user_rules(
+                    "terminal",
+                    cmd,
+                    format!("Execute shell command '{cmd}'"),
+                    RiskCategory::HighRiskSsh,
+                )
+                .await
+            {
+                if !rule_dec.allow {
+                    return rule_dec;
+                }
+            }
             let verdict = evaluate_mode_policy(&policy_ctx, M5Action::ExecCommand { command: cmd });
             let mut decision = self.verdict_to_decision(verdict, false).await;
             if decision.allow && !is_read_only_inspection_command(cmd) {
@@ -550,12 +594,27 @@ impl PiTurnBridgeContext {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or(".");
-            let verdict = evaluate_mode_policy(
-                &policy_ctx,
-                M5Action::ReadWorkspace {
-                    path: Path::new(raw_path),
-                },
-            );
+            let target_path = Path::new(raw_path);
+            let read_root = self
+                .managed_skills_dir
+                .as_deref()
+                .filter(|sd| {
+                    parsed.tool_name == PiBuiltinTool::Read.as_str()
+                        && target_path.is_absolute()
+                        && core::guard::workspace_sandbox::resolve_sandboxed_path(
+                            sd,
+                            target_path,
+                            false,
+                        )
+                        .is_ok()
+                })
+                .unwrap_or(&self.workspace_cwd);
+            let read_ctx = ModePolicyContext {
+                workspace_root: read_root,
+                ..policy_ctx
+            };
+            let verdict =
+                evaluate_mode_policy(&read_ctx, M5Action::ReadWorkspace { path: target_path });
             return self.verdict_to_decision(verdict, false).await;
         }
 
@@ -635,35 +694,20 @@ impl PiTurnBridgeContext {
                 }
             }
 
-            let plugin_policy = core::guard::user_rules::load_guard_policy_for_target(
-                self.store.as_ref(),
-                "plugin",
-            );
             let corpus = format!("{} {}", parsed.tool_name, parsed.input);
-            let rule_finding = core::guard::rules::evaluate_user_rules(
-                &plugin_policy,
-                &corpus,
-                None,
-                None,
-                &[format!("Execute MCP tool '{}'", parsed.tool_name)],
-                RiskCategory::ExternalSubmit,
-            )
-            .into_iter()
-            .max_by_key(|f| f.denied_by_policy);
-
-            let mut decision = if let Some(f) = rule_finding {
-                if f.denied_by_policy {
-                    return self.deny_traced("GRD-012", f.summary);
-                }
-                self.ask_user_for_verdict(
-                    f.summary,
-                    None,
-                    f.category,
-                    f.rule_layer,
-                    f.matched_rule,
-                    false,
+            let mut decision = if let Some(rule_dec) = self
+                .check_target_user_rules(
+                    "plugin",
+                    &corpus,
+                    format!("Execute MCP tool '{}'", parsed.tool_name),
+                    RiskCategory::ExternalSubmit,
                 )
                 .await
+            {
+                if !rule_dec.allow {
+                    return rule_dec;
+                }
+                rule_dec
             } else if mode == PermissionMode::Collaborate && !auto_approved {
                 self.ask_user_for_verdict(
                     format!("Execute MCP tool '{}'", parsed.tool_name),

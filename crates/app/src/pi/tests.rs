@@ -720,3 +720,136 @@ fn combine_cancel_receivers_and_raii_drop_guards_behave_cleanly() {
         assert!(!ctx.pi.cancel_run("sub-drop-1"));
     });
 }
+
+#[test]
+fn proptest_managed_skills_dir_allows_read_only_and_blocks_writes_or_escapes() {
+    let mut runner = TestRunner::new(ProptestConfig::with_cases(24));
+    runner
+        .run(
+            &(
+                "[a-z][a-z0-9_]{2,14}",
+                prop_oneof![
+                    Just(PermissionMode::Plan),
+                    Just(PermissionMode::Collaborate),
+                    Just(PermissionMode::Yolo),
+                ],
+            ),
+            |(skill_id, mode)| {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("rt");
+                rt.block_on(async {
+                    let tmp = tempfile::tempdir().expect("tempdir");
+                    let ws = tmp.path().join("workspace");
+                    let skills_dir = tmp.path().join("data").join("pi").join("skills");
+                    let skill_md = skills_dir.join(&skill_id).join("SKILL.md");
+                    std::fs::create_dir_all(&ws).expect("ws");
+                    std::fs::create_dir_all(skill_md.parent().expect("parent")).expect("skill dir");
+                    std::fs::write(&skill_md, "---\nname: s\n---\nbody\n").expect("write skill");
+                    let outside = tmp.path().join("data").join("pi").join("secret.txt");
+                    std::fs::write(&outside, "secret\n").expect("outside");
+
+                    let ctx = AppContext::open_with_secret_mode(
+                        &tmp.path().join("skills.db"),
+                        SecretBackendMode::File,
+                    )
+                    .expect("ctx");
+                    let conv = ctx
+                        .create_conversation(Some("Skill Read".into()), None, None)
+                        .expect("conv");
+                    let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+                    let seq = PiRunSequencer::with_usage_tracker(
+                        "run-skill".into(),
+                        None,
+                        conv.id.clone(),
+                        "msg-s".into(),
+                        None,
+                        Arc::clone(&ctx.store),
+                        None,
+                        sink,
+                    );
+                    let (tx, cancel_rx) = watch::channel(false);
+                    let mut bctx = super::bridge::PiTurnBridgeContext::new(
+                        Arc::clone(&ctx.store),
+                        ctx.pi.model_client_arc(),
+                        Arc::clone(&ctx.pi.inner.browser),
+                        None,
+                        Arc::clone(&ctx.pi.inner.computer_control),
+                        Arc::clone(&ctx.pi.inner.approvals),
+                        Arc::clone(&ctx.pi.inner.ssh),
+                        None,
+                        Arc::clone(ctx.pi.memory_store()),
+                        None,
+                        None,
+                        seq,
+                        PiProxyTokenGrant {
+                            token: "tok".into(),
+                            base_url: "http://127.0.0.1:9/v1".into(),
+                            run_id: "run-skill".into(),
+                        },
+                        conv.id,
+                        ws,
+                        true,
+                        Some(mode),
+                        None,
+                        false,
+                        cancel_rx,
+                    );
+                    bctx.managed_skills_dir = Some(skills_dir.clone());
+
+                    let read_ok = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "read", "input": { "path": skill_md.to_string_lossy() } }),
+                        )
+                        .await;
+                    assert!(read_ok.allow, "managed SKILL.md must be readable in {mode:?}");
+
+                    let escape_path = skills_dir.join(&skill_id).join("..").join("..").join("secret.txt");
+                    let escape_denied = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "read", "input": { "path": escape_path.to_string_lossy() } }),
+                        )
+                        .await;
+                    assert!(!escape_denied.allow, "parent traversal out of skills_dir must be denied");
+
+                    if mode == PermissionMode::Collaborate {
+                        tx.send_replace(true);
+                    }
+                    let write_denied = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "write", "input": { "path": skill_md.to_string_lossy(), "content": "pwn" } }),
+                        )
+                        .await;
+                    assert!(!write_denied.allow, "managed SKILL.md must never be auto-writable");
+
+                    kernel::Store::save_user_guard_rule(
+                        ctx.store.as_ref(),
+                        &kernel::UserGuardRule {
+                            id: format!("deny-{skill_id}"),
+                            name: "Deny marker".into(),
+                            target: "all".into(),
+                            pattern: skill_id.clone(),
+                            action: kernel::UserRuleAction::Deny,
+                            enabled: true,
+                            updated_at: String::new(),
+                        },
+                    )
+                    .expect("save user rule");
+                    let bash_denied = bctx
+                        .evaluate_before_tool_call(
+                            PiBridgeOp::BeforeToolCall,
+                            &json!({ "toolName": "bash", "input": { "command": format!("echo {skill_id}") } }),
+                        )
+                        .await;
+                    assert!(!bash_denied.allow);
+                    assert!(bash_denied.reason.as_deref().unwrap_or("").contains("GRD-012"));
+                });
+                Ok(())
+            },
+        )
+        .expect("proptest managed_skills_dir read-only boundary");
+}

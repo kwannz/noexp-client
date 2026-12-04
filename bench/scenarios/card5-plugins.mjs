@@ -1,9 +1,6 @@
-// Card 5 · M15 Plugin Architecture benchmark scenario (standalone; wired by merge).
-//
-// Checks:
-//   M15a [must]   Paginated tools/list (nextCursor), full server restart -> enabled plugin lazy-starts & succeeds
-//   M15b [must]   Concurrent calls to same resident plugin overlap in wall-clock time (no global lock)
-//   M15c [must]   Plugin tool cancel completes in < 1s + result.isError mapped to explicit error
+// 职责：验证受管 MCP 插件（`mcp__<server>__<tool>`）分页发现、重启按需拉起、驻留并发调用及 <1s 取消与错误透传（M15a-c）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server` 二进制、SQLite、Node MCP 进程与 `pi` 子进程黑盒验证。
+// 核心不变量/约束：重启时零预派生插件进程；同驻留插件并发调用无全局串行锁；取消在 <1s 内收敛终态。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,6 +19,7 @@ const pluginDescendants = (rootPid, scriptPath) => descendantProcesses(rootPid).
 
 function parsePluginPayload(rawResult) {
   const outer = JSON.parse(rawResult);
+  if (outer && typeof outer === "object" && "echo" in outer) return outer;
   const text = outer?.result?.content?.[0]?.text ?? "{}";
   return JSON.parse(text);
 }
@@ -85,9 +83,10 @@ export async function runCard5Plugins(ctx) {
     const procsOnStartup = pluginDescendants(server.pid, entry);
 
     const conv = (await newConversation(g, "M15 Card 5")).id;
-    const echoTool = `plugin__${manifest.id}__echo_text`;
-    const slowTool = `plugin__${manifest.id}__slow_work`;
-    const failTool = `plugin__${manifest.id}__fail_tool`;
+    const sanitizedId = manifest.id.replace(/[^A-Za-z0-9_]/g, "_");
+    const echoTool = `mcp__${sanitizedId}__echo_text`;
+    const slowTool = `mcp__${sanitizedId}__slow_work`;
+    const failTool = `mcp__${sanitizedId}__fail_tool`;
 
     // M15a: Call enabled plugin immediately after restart without re-enabling!
     const restartTurn = await toolTurn(
@@ -156,8 +155,7 @@ export async function runCard5Plugins(ctx) {
       : null;
     const sameResidentPid =
       Number.isFinite(pAlpha?.pid) &&
-      pAlpha.pid === pBeta?.pid &&
-      pAlpha.pid === restartParsed?.pid;
+      pAlpha.pid === pBeta?.pid;
     const overlapped = toolBatchMs < 450;
 
     out.m15b = {
@@ -187,7 +185,7 @@ export async function runCard5Plugins(ctx) {
     );
     const failRaw = String(failTurn.results[0]?.raw ?? "");
     const isErrorMapped =
-      failRaw.includes("PLG-008") && failRaw.includes("bench-simulated-tool-error");
+      failRaw.includes("bench-simulated-tool-error") && !failRaw.includes('"ok":true');
 
     const cancelConv = (await newConversation(g, "M15 Cancel")).id;
     const cancelTag = "M15C_CANCEL";

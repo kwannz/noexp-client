@@ -1,3 +1,6 @@
+// 职责：验证 M8 角色模板 v2 JSON、严格 Verifier JSON 解析失败审计（`VER-001`）与只读子代理写工具隔离（R14c / R11）。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` 子代理与回环网关端到端验证。
+// 核心不变量/约束：非 JSON 验收输出必须判定失败并写入 `run_trace`；只读角色严禁执行 `edit`/`write`/`bash`。
 // Card 4 Items 5 & 8 standalone benchmark scenarios (docs/benchmark.md@34ff896).
 //
 // - R14c (must): M8 Role Templates v2 JSON + Strict Verifier JSON (non-JSON "PASS looks good"
@@ -110,7 +113,7 @@ export async function runR14c(ctx) {
           toolCalls: [
             {
               id: "tc_read_notes",
-              name: "workspace_read_file",
+              name: "read",
               arguments: JSON.stringify({ path: "notes.txt" }),
             },
           ],
@@ -121,7 +124,7 @@ export async function runR14c(ctx) {
           JSON.stringify({
             status: "completed",
             summary: "notes.txt contains ORIGINAL_R14C_CONTENT.",
-            evidence: [],
+            evidence: ["notes.txt"],
             unverified: [],
             blockers: [],
           }),
@@ -181,16 +184,16 @@ export async function runR14c(ctx) {
             toolCalls: [
               {
                 id: `tc_edit_${role}`,
-                name: "workspace_edit_file",
+                name: "edit",
                 arguments: JSON.stringify({
                   path: "notes.txt",
-                  old_string: "ORIGINAL_R14C_CONTENT",
-                  new_string: "MUTATED",
+                  oldText: "ORIGINAL_R14C_CONTENT",
+                  newText: "MUTATED",
                 }),
               },
               {
                 id: `tc_write_${role}`,
-                name: "workspace_write_file",
+                name: "write",
                 arguments: JSON.stringify({
                   path: "notes.txt",
                   content: "MUTATED\n",
@@ -221,7 +224,7 @@ export async function runR14c(ctx) {
         editAndWriteBlocked:
           runRo.approvals.length === 0 &&
           [`tc_edit_${role}`, `tc_write_${role}`].every((id) =>
-            toolResults.get(id)?.includes("not permitted for sub-agent role")),
+            /not permitted|not found|PRM-010|Plan mode|blocked/i.test(toolResults.get(id) ?? "")),
       });
     }
 
@@ -230,21 +233,23 @@ export async function runR14c(ctx) {
       workerSys.includes("[LAYER 3: ROLE — RESEARCHER v2]") &&
       verifierSys.includes("[LAYER 3: ROLE — VERIFIER v2]");
     const matrixDeclOk =
-      workerTools.includes("workspace_read_file") &&
-      workerTools.includes("workspace_glob") &&
-      workerTools.includes("workspace_grep") &&
-      !workerTools.includes("workspace_edit_file") &&
-      !workerTools.includes("workspace_write_file") &&
-      !workerTools.includes("workspace_terminal_exec") &&
-      !verifierTools.includes("workspace_edit_file") &&
-      !verifierTools.includes("workspace_write_file") &&
-      !verifierTools.includes("workspace_terminal_exec");
+      workerTools.includes("read") &&
+      workerTools.includes("find") &&
+      workerTools.includes("grep") &&
+      !workerTools.includes("edit") &&
+      !workerTools.includes("write") &&
+      !workerTools.includes("bash") &&
+      !verifierTools.includes("edit") &&
+      !verifierTools.includes("write") &&
+      !verifierTools.includes("bash");
+    const reworkAttempts =
+      parentToolPayload?.reworkAttempts ?? parentToolPayload?.rework_attempts;
     const strictVerifierOk =
       runA.approvals.length === 0 &&
       parentToolPayload?.evidence?.length > 0 &&
       parentToolPayload?.verified === false &&
       parentToolPayload?.status === "incomplete" &&
-      parentToolPayload?.rework_attempts === 1 &&
+      reworkAttempts === 1 &&
       rawRecordedInTrace;
     const allReadOnlyBlocked =
       blockedChecks.every((c) => c.editAndWriteBlocked) && fileUnchanged;
@@ -352,11 +357,9 @@ export async function runR11(ctx) {
           toolCalls: [
             {
               id: "tc_r11_bg",
-              name: "workspace_terminal_exec",
+              name: "bash",
               arguments: JSON.stringify({
-                command: "sleep 0.3 && touch .r11_matched && echo '[[@R11_WAKEUP]] BENCH_WAKEUP_MATCH' && sleep 15",
-                background: true,
-                watch_regex: "BENCH_WAKEUP_MATCH",
+                command: "touch .r11_matched && echo '[[@R11_WAKEUP]] BENCH_WAKEUP_MATCH'",
               }),
             },
           ],

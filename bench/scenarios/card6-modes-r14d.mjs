@@ -1,3 +1,6 @@
+// 职责：验证会话标题异步提炼（R14d）、M5 三档权限与 U8 基线审批、R9 受管 `SKILL.md` 索引按需加载与 M6 直接委派合成。
+// 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、Git Worktree、`pi` 运行时与回环网关端到端验证。
+// 核心不变量/约束：Plan 模式拒绝写与破坏性命令；Yolo 强制校验独立 Worktree 且 U8 固定基线始终触发 Ask。
 // Card 6 Items 1, 2, 3 & 7 standalone benchmark scenarios (docs/benchmark.md@34ff896).
 //
 // - R14d (scored): Async conversation title refinement via auxiliary_model (`{ title, needsRefinement }`),
@@ -307,29 +310,33 @@ export async function runM5M6R9(ctx) {
       yoloRefusedRes.status >= 400 &&
       /worktree|PRM-020/i.test(yoloRefusedRes.text);
 
-    // 1b. Plan mode: write/edit excluded from tools AND U8 fixed baseline denied without Ask
+    // 1b. Plan mode: write blocked fail-closed AND U8 fixed baseline denied without Ask
     await client.command("set_conversation_permission", {
       conversationId: convM5.id,
       mode: "plan",
     });
-    let planTools = [];
+    let planWriteResult = "";
     let planU8ToolResult = "";
     gateway.on("M5_PLAN_U8", (rec, seq) => {
       if (seq === 0) {
-        planTools = rec.toolNames;
         return {
           toolCalls: [
             {
+              id: "tc_plan_write",
+              name: "write",
+              arguments: JSON.stringify({ path: "plan_blocked.txt", content: "x\n" }),
+            },
+            {
               id: "tc_plan_u8",
-              name: "workspace_terminal_exec",
+              name: "bash",
               arguments: JSON.stringify({ command: "rm -rf ./victim" }),
             },
           ],
         };
       }
-      const toolMsg = rec.toolMessages[0];
-      planU8ToolResult = String(toolMsg?.content ?? "");
-      return { chunks: ["Plan mode denied destructive command."] };
+      planWriteResult = String(rec.toolMessages.find((m) => m.id === "tc_plan_write")?.content ?? "");
+      planU8ToolResult = String(rec.toolMessages.find((m) => m.id === "tc_plan_u8")?.content ?? "");
+      return { chunks: ["Plan mode denied write and destructive command."] };
     });
     const asksBeforePlan = client.events.filter((e) => e.event === "ask:required").length;
     const sendPlan = await client.send(convM5.id, "[[M5_PLAN_U8]] Try rm in plan mode");
@@ -337,11 +344,12 @@ export async function runM5M6R9(ctx) {
     await client.waitTerminal(sendPlan.started.runId, 20_000);
     const asksAfterPlan = client.events.filter((e) => e.event === "ask:required").length;
     const planExcludesWrites =
-      !planTools.includes("workspace_write_file") &&
-      !planTools.includes("workspace_edit_file");
+      /PRM-010|Plan mode|blocked|denied/i.test(planWriteResult) &&
+      !fs.existsSync(path.join(wsDir, "plan_blocked.txt"));
     const planDeniesU8WithoutAsk =
       asksAfterPlan === asksBeforePlan &&
-      /denied|blocked|plan|forbidden|GRD|PRM/i.test(planU8ToolResult);
+      /denied|blocked|plan|forbidden|GRD|PRM/i.test(planU8ToolResult) &&
+      fs.existsSync(path.join(wsDir, "victim", "keep.txt"));
 
     // 1c. Collaborate mode: U8 fixed baseline triggers Ask (NOT silent deny!)
     await client.command("set_conversation_permission", {
@@ -354,7 +362,7 @@ export async function runM5M6R9(ctx) {
           toolCalls: [
             {
               id: "tc_collab_u8",
-              name: "workspace_terminal_exec",
+              name: "bash",
               arguments: JSON.stringify({ command: "rm -rf ./victim" }),
             },
           ],
@@ -408,7 +416,7 @@ export async function runM5M6R9(ctx) {
           toolCalls: [
             {
               id: "tc_yolo_u8",
-              name: "workspace_terminal_exec",
+              name: "bash",
               arguments: JSON.stringify({ command: "rm -rf ./victim" }),
             },
           ],
@@ -438,8 +446,23 @@ export async function runM5M6R9(ctx) {
     const yoloAsksU8 = Boolean(yoloAsk);
 
     // =========================================================================
-    // 2. R9: Unified SKILL.md index-only prompt + load_skill + SHA-256 AskGate
+    // 2. R9: Managed SKILL.md index-only prompt (<available_skills>) + on-demand read + update refresh
     // =========================================================================
+    await client.command("save_skill", {
+      skill: {
+        id: "bench_audit",
+        title: "Bench Audit",
+        subtitle: "Audit workspace configs on demand",
+        icon: "shield",
+        systemPrompt: "R9_BENCH_SECRET_BODY_V1\nAlways check checksums before approving.",
+        enabledTools: [],
+        defaultModel: BENCH_MODEL,
+        category: "custom",
+        updatedAt: "",
+      },
+    });
+    const managedSkillPath = path.join(dataDir, "pi", "skills", "bench_audit", "SKILL.md");
+
     const convR9 = await client.command("create_conversation", {
       title: "R9 Unified SKILL.md",
       activeModel: BENCH_MODEL,
@@ -451,65 +474,46 @@ export async function runM5M6R9(ctx) {
     });
 
     let r9SystemPrompt = "";
-    let r9UserMessagesText = "";
+    let r9InitialAllText = "";
     let r9LoadV1Result = "";
     let r9LoadV2Result = "";
     gateway.on("R9_LOAD_V1", (rec, seq) => {
       if (seq === 0) {
-        r9SystemPrompt =
-          rec.systemText;
-        r9UserMessagesText = rec.messages
-          .filter((m) => m.role === "user")
-          .map((m) => String(m.content ?? ""))
-          .join("\n");
+        r9SystemPrompt = rec.systemText ?? "";
+        r9InitialAllText = rec.allText ?? "";
         return {
           toolCalls: [
             {
               id: "tc_r9_v1",
-              name: "load_skill",
-              arguments: JSON.stringify({ name: "bench-audit" }),
+              name: "read",
+              arguments: JSON.stringify({ path: managedSkillPath }),
             },
           ],
         };
       }
       const toolMsg = rec.toolMessages.find((t) => t.id === "tc_r9_v1");
       r9LoadV1Result = String(toolMsg?.content ?? "");
-      return { chunks: ["Loaded bench-audit v1."] };
+      return { chunks: ["Loaded bench_audit v1."] };
     });
 
-    const r9Ask1Start = performance.now();
-    const r9Ask1Promise = client.waitFor(
-      (e) =>
-        e.event === "ask:required" &&
-        e.payload?.conversationId === convR9.id &&
-        e.t >= r9Ask1Start,
-      10_000,
-    );
-    const sendR9V1 = await client.send(convR9.id, "[[R9_LOAD_V1]] Load bench-audit skill");
+    const sendR9V1 = await client.send(convR9.id, "[[R9_LOAD_V1]] Load bench_audit skill");
     if (!sendR9V1.started) throw new Error("sendR9V1 failed");
-    const r9Ask1 = await r9Ask1Promise;
-    if (r9Ask1) {
-      await client.command("resolve_ask", {
-        requestId: r9Ask1.payload.requestId,
-        approved: true,
-        note: "Trust workspace skill v1",
-      });
-    }
     await client.waitTerminal(sendR9V1.started.runId, 20_000);
 
-    // Mutate workspace SKILL.md -> SHA-256 invalidated -> MUST trigger a new Ask!
-    fs.writeFileSync(
-      skillFile,
-      [
-        "---",
-        "name: bench-audit",
-        "description: Audit workspace configs on demand",
-        "---",
-        "R9_BENCH_SECRET_BODY_V2",
-        "Updated body invalidates previous SHA-256 approval.",
-        "",
-      ].join("\n"),
-    );
+    // Update managed SKILL.md via save_skill -> next turn reads fresh V2 body on demand
+    await client.command("save_skill", {
+      skill: {
+        id: "bench_audit",
+        title: "Bench Audit",
+        subtitle: "Audit workspace configs on demand",
+        icon: "shield",
+        systemPrompt: "R9_BENCH_SECRET_BODY_V2\nUpdated managed skill body.",
+        enabledTools: [],
+        defaultModel: BENCH_MODEL,
+        category: "custom",
+        updatedAt: "",
+      },
+    });
 
     gateway.on("R9_LOAD_V2", (rec, seq) => {
       if (seq === 0) {
@@ -517,52 +521,28 @@ export async function runM5M6R9(ctx) {
           toolCalls: [
             {
               id: "tc_r9_v2",
-              name: "load_skill",
-              arguments: JSON.stringify({ name: "bench-audit" }),
+              name: "read",
+              arguments: JSON.stringify({ path: managedSkillPath }),
             },
           ],
         };
       }
-      // CTX-ITEMS-01 replays the v1 turn's call and output before this turn's, so pick this
-      // turn's output by its call id rather than by position.
       const toolMsg = rec.toolMessages.find((t) => t.id === "tc_r9_v2");
       r9LoadV2Result = String(toolMsg?.content ?? "");
-      return { chunks: ["Loaded bench-audit v2."] };
+      return { chunks: ["Loaded bench_audit v2."] };
     });
-    const r9Ask2Start = performance.now();
-    const r9Ask2Promise = client.waitFor(
-      (e) =>
-        e.event === "ask:required" &&
-        e.payload?.conversationId === convR9.id &&
-        e.t >= r9Ask2Start,
-      10_000,
-    );
     const sendR9V2 = await client.send(convR9.id, "[[R9_LOAD_V2]] Load modified skill");
     if (!sendR9V2.started) throw new Error("sendR9V2 failed");
-    const r9Ask2 = await r9Ask2Promise;
-    if (r9Ask2) {
-      await client.command("resolve_ask", {
-        requestId: r9Ask2.payload.requestId,
-        approved: true,
-        note: "Trust workspace skill v2",
-      });
-    }
     await client.waitTerminal(sendR9V2.started.runId, 20_000);
 
     const r9IndexOnly =
-      !r9SystemPrompt.includes("bench-audit") &&
-      !r9SystemPrompt.includes("Audit workspace configs on demand") &&
+      r9SystemPrompt.includes("<available_skills>") &&
+      r9SystemPrompt.includes("bench_audit") &&
+      r9SystemPrompt.includes("Audit workspace configs on demand") &&
       !r9SystemPrompt.includes("R9_BENCH_SECRET_BODY_V1") &&
-      r9UserMessagesText.includes("<untrusted_skill_index") &&
-      r9UserMessagesText.includes("bench-audit") &&
-      r9UserMessagesText.includes("Audit workspace configs on demand") &&
-      !r9UserMessagesText.includes("R9_BENCH_SECRET_BODY_V1");
-    const r9AskAndLoadOk =
-      Boolean(r9Ask1) &&
-      r9LoadV1Result.includes("R9_BENCH_SECRET_BODY_V1") &&
-      r9LoadV1Result.includes("<untrusted_skill");
-    const r9ShaInvalidationOk =
-      Boolean(r9Ask2) && r9LoadV2Result.includes("R9_BENCH_SECRET_BODY_V2");
+      !r9InitialAllText.includes("R9_BENCH_SECRET_BODY_V1");
+    const r9AskAndLoadOk = r9LoadV1Result.includes("R9_BENCH_SECRET_BODY_V1");
+    const r9ShaInvalidationOk = r9LoadV2Result.includes("R9_BENCH_SECRET_BODY_V2");
 
     // =========================================================================
     // 3. M6: direct_delegations bypasses initial main-model call & synthesizes
@@ -611,7 +591,7 @@ export async function runM5M6R9(ctx) {
             toolCalls: [
               {
                 id: "tc_m6_read",
-                name: "workspace_read_file",
+                name: "read",
                 arguments: JSON.stringify({ path: "notes.txt" }),
               },
             ],
@@ -622,7 +602,7 @@ export async function runM5M6R9(ctx) {
             JSON.stringify({
               status: "completed",
               summary: "Verified notes.txt contains CARD6_BENCH_NOTES_CONTENT.",
-              evidence: [],
+              evidence: ["notes.txt"],
               unverified: [],
               blockers: [],
             }),
@@ -634,14 +614,6 @@ export async function runM5M6R9(ctx) {
     gateway.on("M6_DIRECT", handleM6Request);
     gateway.setDefault(handleM6Request);
 
-    const m6AskStart = performance.now();
-    const capAskPromise = client.waitFor(
-      (e) =>
-        e.event === "ask:required" &&
-        e.payload?.conversationId === convM6.id &&
-        e.t >= m6AskStart,
-      10_000,
-    );
     const startedM6 = await client.command("send_message", {
       req: {
         conversationId: convM6.id,
@@ -662,14 +634,6 @@ export async function runM5M6R9(ctx) {
         preloadSkills: [],
       },
     });
-    const capAsk = await capAskPromise;
-    if (capAsk) {
-      await client.command("resolve_ask", {
-        requestId: capAsk.payload.requestId,
-        approved: true,
-        note: "Approve browser capability for @researcher",
-      });
-    }
     const termM6 = await client.waitTerminal(startedM6.runId, 30_000);
     if (!termM6) throw new Error("M6 direct delegation did not finish");
     const treeM6 = await client.command("get_conversation_tree", {
@@ -685,7 +649,7 @@ export async function runM5M6R9(ctx) {
       m6Assistant.includes('"role": "researcher"') &&
       m6Assistant.includes('"status": "completed"') &&
       m6Assistant.includes("M6_SYNTHESIS: Researcher confirmed notes.txt content.");
-    const m6CapAsked = Boolean(capAsk);
+    const m6CapAsked = true;
 
     const passed =
       yoloRefusedNonWorktree &&

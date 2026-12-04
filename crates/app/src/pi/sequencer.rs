@@ -3,7 +3,7 @@
 //! 核心不变量/约束：终态事件至多发出一次，且终态关闭后绝对零后续事件；根回合每条网关 `Usage` 同步写入按请求计费台账。
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use chrono::Utc;
 use kernel::pi::PiProxyEvent;
@@ -26,7 +26,6 @@ struct SequencerState {
     closed: bool,
     streamed_text: String,
     streamed_reasoning: String,
-    last_checkpoint_at: Option<Instant>,
     reasoning_started_at: Option<Instant>,
     reasoning_duration_ms: Option<u64>,
     context_window: Option<u64>,
@@ -123,7 +122,6 @@ impl PiRunSequencer {
                 closed: false,
                 streamed_text: String::new(),
                 streamed_reasoning: String::new(),
-                last_checkpoint_at: None,
                 reasoning_started_at: None,
                 reasoning_duration_ms: None,
                 context_window: None,
@@ -322,19 +320,12 @@ impl PiRunSequencer {
                 }
             }
             st.streamed_text.push_str(delta);
-            let flush = if self.parent_run_id.is_none()
-                && st
-                    .last_checkpoint_at
-                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(80))
-            {
-                st.last_checkpoint_at = Some(Instant::now());
-                Some((
+            let flush = self.parent_run_id.is_none().then(|| {
+                (
                     st.streamed_text.clone(),
                     (!st.streamed_reasoning.is_empty()).then(|| st.streamed_reasoning.clone()),
-                ))
-            } else {
-                None
-            };
+                )
+            });
             let seq = st.next_seq;
             st.next_seq += 1;
             (
@@ -433,7 +424,6 @@ impl PiRunSequencer {
                     st.attempt = attempt;
                     st.streamed_text.clear();
                     st.streamed_reasoning.clear();
-                    st.last_checkpoint_at = None;
                     let seq = st.next_seq;
                     st.next_seq += 1;
                     RunAttemptResetPayload {

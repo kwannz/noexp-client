@@ -1,3 +1,6 @@
+// 职责：验证完整测试套件（`pnpm test`）执行前后系统钥匙串 `ai.noexp.workspace` 条目数绝对不变（S1）。
+// 边界与依赖：归属 `bench/scenarios`，在文件密钥后端模式下运行全量 TS 与 Rust 测试并只读统计 macOS 钥匙串。
+// 核心不变量/约束：自动化测试严禁向真实系统钥匙串写入或泄漏任何条目（`before === after`）。
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +27,12 @@ export async function runKeychain(ctx) {
   const before = keychainEntryCount();
   const result = spawnSync("pnpm", ["test"], {
     cwd: repo,
-    env: { ...process.env, NOEXP_TEST_MODE: "1", NOEXP_SECRET_BACKEND: "file" },
+    env: {
+      ...process.env,
+      NOEXP_TEST_MODE: "1",
+      NOEXP_SECRET_BACKEND: "file",
+      NOEXP_TEST_CONCURRENCY: process.env.NOEXP_TEST_CONCURRENCY ?? "4",
+    },
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: TEST_SUITE_TIMEOUT_MS,
