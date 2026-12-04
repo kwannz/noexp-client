@@ -340,6 +340,9 @@ async function clickFound(page, find, description) {
   const point = await until(() => page.evaluate(`(async () => {
     const el = ${find};
     if (!el) return null;
+    const flowExiting = [...document.querySelectorAll('.ease-apple-in[inert]')].some((n) =>
+      n.parentElement?.contains(el) && !!(n.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    if (flowExiting) return null;
     el.scrollIntoView({ block: "nearest" });
     const first = el.getBoundingClientRect();
     await new Promise(requestAnimationFrame);

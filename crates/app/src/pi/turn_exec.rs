@@ -89,16 +89,16 @@ pub(super) async fn prepare_warm_lease(lease: &PiPoolLease, switch_to: Option<&P
     if let Some(path) = switch_to {
         let _switched = lease
             .process()
-            .switch_session(path, Duration::from_secs(5))
+            .switch_session(path, Duration::from_secs(15))
             .await;
     }
     let _r1 = lease
         .process()
-        .set_auto_retry(false, Duration::from_secs(5))
+        .set_auto_retry(false, Duration::from_secs(15))
         .await;
     let _r2 = lease
         .process()
-        .set_auto_compaction(false, Duration::from_secs(5))
+        .set_auto_compaction(false, Duration::from_secs(15))
         .await;
 }
 

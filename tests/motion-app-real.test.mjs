@@ -54,11 +54,16 @@ async function withApp(t, run) {
     });
     await page.call("Page.navigate", { url: server.baseUrl });
     await until(() => page.evaluate("!!document.querySelector('header button')"), "the app must load and sign in");
-    const pointOf = (expression) => page.evaluate(`(() => {
+    const pointOf = (expression) => page.evaluate(`(async () => {
       const el = ${expression};
       if (!el || !el.checkVisibility()) return null;
-      const r = el.getBoundingClientRect();
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      const first = el.getBoundingClientRect();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      if (!el.isConnected) return null;
+      const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      if (Math.abs(r.x - first.x) + Math.abs(r.y - first.y) > 0.2) return null;
+      return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
     })()`);
     const clickAt = async (point) => {
       await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
