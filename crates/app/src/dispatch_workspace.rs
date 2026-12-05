@@ -98,6 +98,7 @@ impl AppContext {
         conversation_id: &str,
         branch_name: &str,
     ) -> AppResult<Conversation> {
+        let _identity = self.pi.begin_conversation_change(conversation_id)?;
         let conv = self.store.get_conversation(conversation_id)?;
         let root_path = conv.workspace_root.as_deref().ok_or_else(|| {
             AppError::InvalidInput("Bind a workspace before creating a Git worktree".to_string())
@@ -241,7 +242,7 @@ impl AppContext {
         req: TerminalExecRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<TerminalExecResult> {
-        self.execute_terminal(req, None, sink).await
+        self.execute_terminal_owned(req, None, sink).await
     }
 
     pub(crate) async fn execute_terminal(
@@ -283,6 +284,10 @@ impl AppContext {
             },
         };
 
+        let _workspace_lease = self.pi.begin_terminal_workspace(
+            bound_root.as_deref().unwrap_or(&effective_cwd),
+            conv_id_opt.as_deref(),
+        )?;
         let session_key = conv_id_opt.as_deref().unwrap_or("terminal");
         let session_prefixes = self.approval_gate.session_allowed_prefixes(session_key);
         let verdict = evaluate_workspace_action(

@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-TERMINAL-HISTORY, 2026-12-05.** Undo/redo and Git commits now refuse overlapping workspaces owned by pending, attached or retained terminals. History operations reserve conversation identity across rebinding, branch changes and deletion; queued file edits recheck unfinished recovery after locking. Deletion waits for run and terminal cleanup. Pipe request disconnects retain lifecycle ownership until actual completion. [Ledger](fix-ledger.md#p9-terminal-history)
+
 - **P9-CLI-PATH, 2026-12-05.** Local `--cwd` accepts relative paths and resolves them before the shared workspace guard. The documented `--cwd .` example now passes a real binary regression.
 
 - **P9-CHROME, 2026-12-05.** Added the 50px collapsed rail, centered Settings, real notifications, and shared entity pages. Browser navigation preserves open Settings drafts. Real Chromium checks cover all three locales, routes, measured usage, pending requests, errors and discard confirmation. [Ledger](fix-ledger.md#p9-chrome)

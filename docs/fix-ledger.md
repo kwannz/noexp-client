@@ -2665,3 +2665,14 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 失败与回归：`crates/drivers/tests/pty_sessions.rs` 先因缺少 PTY API 失败；真实 `/bin/sh -i` 后台 job 暴露了仅杀前台/root 进程组会留孤儿的问题（`job-group-red.log`），已由会话进程组枚举修复。`crates/app/tests/pty_commands.rs` 先复现获批后台请求断开后任务永久 running（`disconnect-red.log`），现由独立执行任务收尾。两者共 8 个真实测试覆盖输入、resize、UTF-8 分块、Stop 最后输出排空、空命令、失败、取消、detach 拒绝/批准、重复 ID、LAN 拒绝和进程清理。`tests/terminal-pty.test.mjs` 通过真实 HTTP 服务验证前台/后台子进程及待审批请求在正常退出时全部结束，同时用真实 Ask payload 检查三语渲染；既有 terminal/permissions Node 回归保留。
 
 真机：macOS arm64 上的真实 server + ego lite 已走过空状态、键盘输入、`stty size`（38 × 83）、exit 0、exit 7、后台保留审批、离开再选择及 Kill。通过局域网 IP 访问时，输入框禁用且实际 HTTP 调用返回 `ACC-040`。审批标题与原因已在真实中文界面和三语 SSR 中核验。截图与原始日志保存在当前隔离工作树的 `bench/results/p9-pty/`。Linux/Windows 原生 PTY、打包后的桌面窗口以及真实远程 SSH 未在此分支验收；桌面编译与清理接线受 workspace 编译门禁检查。CLI 两条退出路径由 Phase 9 集成调用 `AppContext::shutdown_terminals()`；本分支不宣称 CLI 已接线。
+
+
+<a id="p9-terminal-history"></a>
+
+### P9-TERMINAL-HISTORY：终端与历史修改共用生命周期互斥
+
+来源：Phase 9 交付项 2 与 4 的集成边界。原有历史守卫只记录当前目录；终端不经过该守卫，待审批、附着和获批后台命令均可与撤销同时修改工作区。另有会话改绑绕过身份守卫、排队文件写在获锁后未复查恢复状态，以及删除赶在终端登记完成前移除会话的窗口。
+
+实现：终端在审批或派生之前，通过同一个生命周期锁登记规范化工作区租约；真实执行任务持有到进程清理与记账结束。目录别名、父子目录及其他会话使用同一目录都参与互斥，普通回合仍可与终端并行。历史修改同时保留会话身份与目录，改绑、创建工作树、分支切换和删除不能绕过；提交 Git 使用同一历史守卫及工作区写锁。删除先取消并等待运行与终端租约全部释放，再移除会话数据。管道命令和 PTY 统一由现有执行任务监督，调用方断开不提前释放租约；获批后台终端保留原行为。排队编辑获锁后再次检查未完成恢复日志。
+
+失败与验证：`crates/app/tests/p9_terminal_history.rs` 使用真实 PTY、管道、Git、JSONL 与 SQLite，覆盖待审批、子目录附着、后台保留、断连、停止后撤销/重做、会话删除、排队文件写及 pending 状态拒绝改绑/删除。`crates/app/src/pi/history.rs` 直接执行生产守卫与命令入口，覆盖反向启动、Git 提交、身份改动、路径别名、多个终端计数、普通回合并行、32 轮双线程登记互斥及删除等待登记收尾。四份修复前行为失败日志与修复后结果保存于 `bench/results/p9-terminal-history/`：待审批命令仍可撤销、改绑绕过历史租约、排队写覆盖恢复文件、删除提前移除会话。既有撤销崩溃恢复和终端审批套件同时通过。本项真机证据使用 macOS 本机真实进程与 Git；整合后的 UI、远端 SSH 和其他系统由最终验收单独记录。

@@ -34,11 +34,20 @@ impl Drop for TerminalRequest {
 impl AppContext {
     pub(crate) async fn execute_interactive_terminal(
         &self,
-        mut req: TerminalExecRequest,
+        req: TerminalExecRequest,
         size: TerminalSize,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<TerminalExecResult> {
-        size.validate()?;
+        self.execute_terminal_owned(req, Some(size.validate()?), sink)
+            .await
+    }
+
+    pub(crate) async fn execute_terminal_owned(
+        &self,
+        mut req: TerminalExecRequest,
+        size: Option<TerminalSize>,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<TerminalExecResult> {
         let id = req
             .exec_id
             .as_deref()
@@ -46,19 +55,23 @@ impl AppContext {
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        if !self
-            .terminal_requests
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(id.clone())
-        {
-            return Err(AppError::InvalidInput(
-                "Terminal execution ID is already active".into(),
-            ));
-        }
-        let request = TerminalRequest {
-            requests: self.terminal_requests.clone(),
-            id: id.clone(),
+        let request = if size.is_some() {
+            if !self
+                .terminal_requests
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id.clone())
+            {
+                return Err(AppError::InvalidInput(
+                    "Terminal execution ID is already active".into(),
+                ));
+            }
+            Some(TerminalRequest {
+                requests: self.terminal_requests.clone(),
+                id: id.clone(),
+            })
+        } else {
+            None
         };
         req.exec_id = Some(id.clone());
         let ctx = self.clone();
@@ -72,7 +85,7 @@ impl AppContext {
                     "Terminal request ended before launch".into(),
                 ));
             }
-            let execution = ctx.execute_terminal(req, Some(size), sink);
+            let execution = ctx.execute_terminal(req, size, sink);
             tokio::pin!(execution);
             tokio::select! {
                 biased;
@@ -82,7 +95,7 @@ impl AppContext {
                     execution.await
                 }
                 _ = async { disconnected.wait_for(|closed| *closed).await.is_ok() } => {
-                    let detached = ctx.require_workspace_host()?.terminal_sessions().iter()
+                    let detached = size.is_some() && ctx.require_workspace_host()?.terminal_sessions().iter()
                         .any(|session| session.exec_id == id && session.detached);
                     if !detached {
                         ctx.cancel_terminal_command(&id).await?;
@@ -93,7 +106,7 @@ impl AppContext {
             }
         })
         .await
-        .map_err(|error| AppError::Internal(format!("Interactive terminal task failed: {error}")))?
+        .map_err(|error| AppError::Internal(format!("Terminal task failed: {error}")))?
     }
 
     pub(crate) async fn detach_terminal(
@@ -151,6 +164,36 @@ impl AppContext {
             source.require_loopback("Interactive terminal control")?;
         }
         Ok(())
+    }
+
+    pub(crate) async fn stop_conversation_terminals(&self, conversation_id: &str) -> AppResult<()> {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let tasks: Vec<_> = self
+                    .background_tracker
+                    .list_tasks()
+                    .into_iter()
+                    .filter(|task| {
+                        task.kind == kernel::BackgroundTaskKind::Terminal
+                            && task.cancellable
+                            && task.conversation_id.as_deref() == Some(conversation_id)
+                    })
+                    .collect();
+                if tasks.is_empty() && !self.pi.has_conversation_terminal(conversation_id) {
+                    return Ok(());
+                }
+                for task in tasks {
+                    self.cancel_background_task(&task.task_id).await?;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            AppError::Internal(
+                "Terminal cleanup did not finish before conversation deletion".into(),
+            )
+        })?
     }
 
     pub fn shutdown_terminals(&self) {

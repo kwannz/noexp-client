@@ -152,6 +152,14 @@ impl AppContext {
     }
 
     pub async fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
+        let _identity = match self.pi.begin_conversation_change(conversation_id) {
+            Ok(guard) => guard,
+            Err(AppError::NotFound(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let _cancelled = self.pi.cancel_conversation_runs(conversation_id);
+        self.pi.wait_for_conversation_runs(conversation_id).await?;
+        self.stop_conversation_terminals(conversation_id).await?;
         if let Err(err) = self
             .memory
             .delete_auto_for_conversation(conversation_id)
@@ -170,7 +178,6 @@ impl AppContext {
             }
         }
         self.approval_gate.clear_session_prefixes(conversation_id);
-        let _cancelled = self.pi.cancel_conversation_runs(conversation_id);
         crate::pi::cleanup_deleted_conversation_sessions(
             &self.store,
             self.pi.paths(),
@@ -219,6 +226,7 @@ impl AppContext {
         parent_id: &str,
         child_id: &str,
     ) -> AppResult<ConversationTreeView> {
+        let _identity = self.pi.begin_conversation_change(conversation_id)?;
         self.store
             .switch_branch(conversation_id, parent_id, child_id)
     }

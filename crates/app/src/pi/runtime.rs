@@ -133,7 +133,8 @@ pub(crate) struct PiRuntimeInner {
     pub(super) group: PiGroupController,
     pub(super) active_runs: Mutex<Vec<ActivePiRunControl>>,
     pub(super) lifecycle_gate: Mutex<()>,
-    pub(super) history_editing: Mutex<HashSet<String>>,
+    pub(super) history_editing: Mutex<HashSet<super::history::HistoryWorkspace>>,
+    pub(super) terminal_workspaces: Mutex<HashMap<super::history::TerminalWorkspace, usize>>,
     active_compactions: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
 
@@ -194,6 +195,7 @@ impl PiRuntime {
                 active_runs: Mutex::new(Vec::new()),
                 lifecycle_gate: Mutex::new(()),
                 history_editing: Mutex::new(HashSet::new()),
+                terminal_workspaces: Mutex::new(HashMap::new()),
                 active_compactions: Mutex::new(HashMap::new()),
             }),
         })
