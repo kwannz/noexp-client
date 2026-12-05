@@ -810,14 +810,6 @@ pub(crate) async fn reverify_target(
     prove_physical_receiver(driver, &req.action, req.headed, window).await
 }
 
-/// A screenshot ready for single-use model input: metadata for the tool output, the image
-/// itself, and a digest used to notice a screen that stopped changing.
-pub(crate) struct AuthorizedScreenshot {
-    pub(crate) shot: ComputerScreenshotResult,
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) digest: u64,
-}
-
 /// Captures exactly one authorised window, or the whole display when every visible window is
 /// authorised. Plan mode allows only the single-window form.
 pub async fn capture_authorized_screenshot(
@@ -825,16 +817,6 @@ pub async fn capture_authorized_screenshot(
     req: &ComputerScreenshotRequest,
     cancel_rx: Option<&mut watch::Receiver<bool>>,
 ) -> AppResult<Result<ComputerScreenshotResult, Option<String>>> {
-    Ok(capture_screenshot(ctx, req, cancel_rx)
-        .await?
-        .map(|s| s.shot))
-}
-
-pub(crate) async fn capture_screenshot(
-    ctx: &ComputerCallContext<'_>,
-    req: &ComputerScreenshotRequest,
-    cancel_rx: Option<&mut watch::Receiver<bool>>,
-) -> AppResult<Result<AuthorizedScreenshot, Option<String>>> {
     let shot = if let Some(screen) = req.screen {
         require_mode_capability(ctx.mode, ModeCapability::ComputerInput)?;
         let unapproved: Vec<String> = live_windows(ctx.driver)
@@ -885,8 +867,6 @@ pub(crate) async fn capture_screenshot(
         shot.window_id = Some(window.id.clone());
         shot
     };
-    let mut hasher = DefaultHasher::new();
-    shot.base64_png.hash(&mut hasher);
     ctx.record_trace(
         COMPUTER_SCREENSHOT_TOOL_NAME,
         None,
@@ -898,10 +878,7 @@ pub(crate) async fn capture_screenshot(
             shot.height.unwrap_or(0)
         ),
     );
-    Ok(Ok(AuthorizedScreenshot {
-        shot,
-        digest: hasher.finish(),
-    }))
+    Ok(Ok(shot))
 }
 
 #[cfg(test)]

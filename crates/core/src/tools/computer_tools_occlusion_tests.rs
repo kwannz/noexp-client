@@ -30,7 +30,7 @@ async fn a_click_where_an_unapproved_window_overlaps_the_focused_one_is_refused(
         ..Default::default()
     };
     let (granted, _) = tokio::join!(
-        capture_screenshot(&ctx, &calculator, None),
+        capture_authorized_screenshot(&ctx, &calculator, None),
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
     );
     assert!(granted.expect("authorise").is_ok());
@@ -59,7 +59,7 @@ async fn a_click_is_refused_while_a_visible_window_reports_no_position() {
         ..Default::default()
     };
     let (granted, _) = tokio::join!(
-        capture_screenshot(&ctx, &calculator, None),
+        capture_authorized_screenshot(&ctx, &calculator, None),
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
     );
     assert!(granted.expect("authorise").is_ok());

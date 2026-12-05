@@ -6,14 +6,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use drivers::CuaDriver;
-use kernel::{AskDecision, CapabilityKind, EventSink, PermissionMode, RunEvent};
+use kernel::{
+    AskDecision, CapabilityKind, ComputerScreenshotRequest, EventSink, PermissionMode, RunEvent,
+};
 use serde_json::json;
 use store::SqliteStore;
 use tempfile::TempDir;
 
 use crate::guard::AskGate;
-use crate::tools::computer_control::{ComputerControl, RULE_COMPUTER_APP_ACCESS};
-use crate::tools::spec::response_tools;
+use crate::tools::computer_control::{
+    capture_authorized_screenshot, ComputerControl, RULE_COMPUTER_APP_ACCESS,
+};
 
 use super::*;
 
@@ -140,31 +143,6 @@ fn press(app: &str) -> ComputerActionRequest {
     }
 }
 
-fn tool(name: &str, args: serde_json::Value) -> ToolCallRequest {
-    ToolCallRequest {
-        id: format!("call-{name}"),
-        name: name.into(),
-        arguments: args.to_string(),
-    }
-}
-
-#[test]
-fn computer_tools_expose_their_action_schema_in_responses() {
-    let specs = computer_tool_specs();
-    assert_eq!(specs.len(), 3);
-    let tools = response_tools(&specs);
-    assert_eq!(tools.len(), specs.len());
-    for (spec, tool) in specs.iter().zip(&tools) {
-        assert_eq!(tool["type"], "function");
-        assert_eq!(tool["name"], spec.name);
-        assert_eq!(tool["parameters"], spec.parameters);
-    }
-    let act_enum = specs[1].parameters["properties"]["action"]["properties"]["type"]["enum"]
-        .as_array()
-        .expect("action type enum");
-    assert_eq!(act_enum.len(), 23);
-}
-
 #[tokio::test]
 async fn approving_one_app_window_does_not_authorise_another_and_a_replaced_window_asks_again() {
     let desk = Desk::two_apps();
@@ -257,46 +235,47 @@ async fn a_window_replaced_while_waiting_for_approval_is_refused_before_delivery
 async fn plan_mode_allows_only_a_screenshot_of_one_authorised_window() {
     let desk = Desk::two_apps();
     let ctx = desk.ctx(PermissionMode::Plan, Some("run-plan"));
-    let (_tx, mut cancel) = watch::channel(false);
-
-    for call in [
-        tool(
-            COMPUTER_ACT_TOOL_NAME,
-            json!({"app": "Calculator", "action": {"type": "click", "targetRef": "s00000001:1"}}),
-        ),
-        tool(
-            COMPUTER_OBSERVE_TOOL_NAME,
-            json!({"mode": "snapshot", "app": "Calculator"}),
-        ),
-        tool(COMPUTER_OBSERVE_TOOL_NAME, json!({"mode": "windows"})),
-        tool(COMPUTER_SCREENSHOT_TOOL_NAME, json!({"screen": 0})),
-    ] {
-        let err = execute_computer_agent_tool(&call, &ctx, &mut cancel)
-            .await
-            .err()
-            .expect("refused in Plan");
-        assert_eq!(err.code(), "PRM-015", "{}: {err}", call.arguments);
-    }
+    let err = execute_guarded_computer_action(&ctx, click("Calculator"), None)
+        .await
+        .expect_err("actions refused in Plan");
+    assert_eq!(err.code(), "PRM-015");
+    let err = snapshot_authorized_window(
+        &ctx,
+        ComputerSnapshotRequest {
+            app: Some("Calculator".into()),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .expect_err("AX snapshots refused in Plan");
+    assert_eq!(err.code(), "PRM-015");
+    let err = capture_authorized_screenshot(
+        &ctx,
+        &ComputerScreenshotRequest {
+            screen: Some(0),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .expect_err("whole-display capture refused in Plan");
+    assert_eq!(err.code(), "PRM-015");
     assert!(desk.gate.list_pending().is_empty());
     assert_eq!(desk.delivered(), 0);
 
-    let shot_call = tool(COMPUTER_SCREENSHOT_TOOL_NAME, json!({"app": "Calculator"}));
+    let request = ComputerScreenshotRequest {
+        app: Some("Calculator".into()),
+        ..Default::default()
+    };
     let (shot, _) = tokio::join!(
-        execute_computer_agent_tool(&shot_call, &ctx, &mut cancel),
+        capture_authorized_screenshot(&ctx, &request, None),
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
     );
-    let ToolExecOutcome::Screenshot {
-        output,
-        image_data_url,
-        ..
-    } = shot.expect("screenshot")
-    else {
-        panic!("expected a screenshot outcome");
-    };
-    assert!(image_data_url.starts_with("data:image/png;base64,iVBOR"));
-    let meta: serde_json::Value = serde_json::from_str(&output).expect("metadata json");
-    assert_eq!(meta["windowId"], "10");
-    assert!(!output.contains("iVBOR"));
+    let shot = shot.expect("screenshot").expect("not cancelled");
+    assert!(shot.base64_png.starts_with("iVBOR"));
+    assert_eq!(shot.mime_type, "image/png");
+    assert_eq!(shot.window_id.as_deref(), Some("10"));
     assert!(desk.peer.calls().iter().any(|c| {
         c["name"] == "get_window_state"
             && c["arguments"]["window_id"] == 10
@@ -330,7 +309,7 @@ async fn whole_display_capture_requires_every_visible_window_to_be_authorised() 
         screen: Some(0),
         ..Default::default()
     };
-    let err = capture_screenshot(&ctx, &screen, None)
+    let err = capture_authorized_screenshot(&ctx, &screen, None)
         .await
         .err()
         .expect("unauthorised display");
@@ -348,17 +327,17 @@ async fn whole_display_capture_requires_every_visible_window_to_be_authorised() 
             ..Default::default()
         };
         let (res, _) = tokio::join!(
-            capture_screenshot(&ctx, &req, None),
+            capture_authorized_screenshot(&ctx, &req, None),
             desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
         );
         assert!(res.expect("window capture").is_ok());
     }
-    let display = capture_screenshot(&ctx, &screen, None)
+    let display = capture_authorized_screenshot(&ctx, &screen, None)
         .await
         .expect("authorised display")
         .ok()
         .expect("not cancelled");
-    assert!(display.shot.width.is_some());
+    assert!(display.width.is_some());
 }
 
 #[tokio::test]
@@ -408,11 +387,10 @@ async fn a_click_whose_receiving_window_cannot_be_proven_is_refused() {
 async fn the_run_trajectory_records_action_app_and_coordinates_but_no_screenshot() {
     let desk = Desk::two_apps();
     let ctx = desk.ctx(PermissionMode::Collaborate, Some("run-traj"));
-    let (_tx, mut cancel) = watch::channel(false);
-    let call = tool(
-        COMPUTER_ACT_TOOL_NAME,
+    let request: ComputerActionRequest = serde_json::from_value(
         json!({"app": "Calculator", "action": {"type": "mouse_click", "x": 40, "y": 50}}),
-    );
+    )
+    .expect("action request");
     let approvals = async {
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce)
             .await;
@@ -420,10 +398,10 @@ async fn the_run_trajectory_records_action_app_and_coordinates_but_no_screenshot
             .await;
     };
     let (out, ()) = tokio::join!(
-        execute_computer_agent_tool(&call, &ctx, &mut cancel),
+        execute_guarded_computer_action(&ctx, request, None),
         approvals
     );
-    assert!(matches!(out.expect("click"), ToolExecOutcome::Output(_)));
+    assert!(out.expect("click").expect("not cancelled").ok);
     let delivered = desk.peer.delivered();
     assert_eq!(delivered.len(), 1);
     assert_eq!(delivered[0]["name"], "click");
@@ -471,7 +449,7 @@ async fn global_stop_cancels_an_approval_wait_and_an_in_flight_action_within_one
         ..Default::default()
     };
     let (granted, _) = tokio::join!(
-        capture_screenshot(&ctx, &calculator, None),
+        capture_authorized_screenshot(&ctx, &calculator, None),
         desk.answer(RULE_COMPUTER_APP_ACCESS, AskDecision::ApproveOnce),
     );
     assert!(granted.expect("authorise").is_ok());
@@ -503,68 +481,69 @@ async fn protected_targets_are_refused_before_any_question_or_delivery() {
         window("93", "Terminal", "zsh", 4, false),
     ]);
     let ctx = desk.ctx(PermissionMode::Yolo, Some("run-privacy"));
-    let (_tx, mut cancel) = watch::channel(false);
-    for args in [
-        (
-            COMPUTER_OBSERVE_TOOL_NAME,
-            json!({"mode": "snapshot", "app": "1Password"}),
-        ),
-        (
-            COMPUTER_SCREENSHOT_TOOL_NAME,
-            json!({"app": "Keychain Access"}),
-        ),
-        (
-            COMPUTER_OBSERVE_TOOL_NAME,
-            json!({"mode": "snapshot", "window_id": "91"}),
-        ),
-        (
-            COMPUTER_ACT_TOOL_NAME,
-            json!({"app": "Calculator", "action": {"type": "press_key", "combo": "cmd+c", "windowId": "91"}}),
-        ),
-        (
-            COMPUTER_OBSERVE_TOOL_NAME,
-            json!({"mode": "snapshot", "app": "Google Chrome"}),
-        ),
-        (
-            COMPUTER_ACT_TOOL_NAME,
-            json!({"app": "Terminal", "action": {"type": "click", "targetRef": "s00000001:1"}}),
-        ),
-        (COMPUTER_SCREENSHOT_TOOL_NAME, json!({"screen": 0})),
-        (
-            COMPUTER_OBSERVE_TOOL_NAME,
-            json!({"mode": "snapshot", "window_id": "9999"}),
-        ),
+    for request in [
+        ComputerSnapshotRequest {
+            app: Some("1Password".into()),
+            ..Default::default()
+        },
+        ComputerSnapshotRequest {
+            window_id: Some("91".into()),
+            ..Default::default()
+        },
+        ComputerSnapshotRequest {
+            app: Some("Google Chrome".into()),
+            ..Default::default()
+        },
+        ComputerSnapshotRequest {
+            window_id: Some("9999".into()),
+            ..Default::default()
+        },
     ] {
-        let err = execute_computer_agent_tool(&tool(args.0, args.1.clone()), &ctx, &mut cancel)
+        let err = snapshot_authorized_window(&ctx, request, None)
             .await
-            .err()
-            .expect("protected");
-        assert_eq!(err.code(), "CMP-040", "{}: {err}", args.1);
+            .expect_err("protected snapshot");
+        assert_eq!(err.code(), "CMP-040", "{err}");
+    }
+    for request in [
+        ComputerScreenshotRequest {
+            app: Some("Keychain Access".into()),
+            ..Default::default()
+        },
+        ComputerScreenshotRequest {
+            screen: Some(0),
+            ..Default::default()
+        },
+    ] {
+        let err = verify_computer_target_privacy(
+            ctx.driver,
+            request.app.as_deref(),
+            request.window_id.as_deref(),
+            request.window_title.as_deref(),
+            None,
+            request.screen.is_some(),
+        )
+        .await
+        .expect_err("protected screenshot");
+        assert_eq!(err.code(), "CMP-040", "{err}");
+    }
+    for request in [
+        ComputerActionRequest {
+            action: ComputerAction::PressKey {
+                combo: "cmd+c".into(),
+                app: None,
+                window_id: Some("91".into()),
+            },
+            ..press("Calculator")
+        },
+        click("Terminal"),
+    ] {
+        let err = execute_guarded_computer_action(&ctx, request, None)
+            .await
+            .expect_err("protected action");
+        assert_eq!(err.code(), "CMP-040", "{err}");
     }
     assert!(desk.gate.list_pending().is_empty());
     assert_eq!(desk.delivered(), 0);
-}
-
-#[tokio::test]
-async fn model_tools_require_the_conversation_computer_capability() {
-    let desk = Desk::two_apps();
-    let ctx = desk.ctx(PermissionMode::Collaborate, Some("run-cap"));
-    let (_tx, mut cancel) = watch::channel(false);
-    let status = tool(COMPUTER_OBSERVE_TOOL_NAME, json!({"mode": "status"}));
-    assert!(matches!(
-        execute_computer_agent_tool(&status, &ctx, &mut cancel)
-            .await
-            .expect("granted"),
-        ToolExecOutcome::Output(_)
-    ));
-    desk.store
-        .revoke_conversation_capability(&desk.conv, CapabilityKind::Computer)
-        .expect("revoke");
-    let err = execute_computer_agent_tool(&status, &ctx, &mut cancel)
-        .await
-        .err()
-        .expect("revoked");
-    assert_eq!(err.code(), "CMP-043");
 }
 
 async fn approved_ref(desk: &Desk, ctx: &ComputerCallContext<'_>, app: &str) -> String {

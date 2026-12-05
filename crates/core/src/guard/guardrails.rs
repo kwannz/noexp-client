@@ -1,9 +1,17 @@
-pub use crate::guard::ask_gate::{AskDecision, AskGate, AskOutcome, PendingAskGuard};
+//! 浏览器与 SSH 风险规则的导出及行为测试。
+//! 审批入口统一从 `crate::guard` 获取，不再经旧工具循环的门面重复导出。
+//!
+//! PURGE-LEGACY-ENGINE-01-B：旧审批导出必须在编译时拒绝。
+//! ```compile_fail
+//! use core::guard::guardrails::AskGate;
+//! let _gate = AskGate::new();
+//! ```
+
 pub use crate::guard::rules::{
     assess_browser_actions, assess_ssh_command, assess_ssh_command_with_policy,
     evaluate_browser_risk, evaluate_browser_risk_with_policy, format_action_log_safe,
     summarize_actions_for_log, GuardPolicy, RiskAssessment, RiskFinding, RuleException, UserRule,
-    UserRuleAction, DEFAULT_RULE_IDS, FIXED_RULE_IDS,
+    UserRuleAction,
 };
 
 #[cfg(test)]
@@ -15,6 +23,7 @@ mod tests {
 
     use super::*;
     use crate::guard::rules::catalog;
+    use crate::guard::AskGate;
 
     #[test]
     fn rule_catalog_compiles_all_patterns() {
