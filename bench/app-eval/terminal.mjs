@@ -66,14 +66,16 @@ export async function exercisePty(app, chat, rounds = 10) {
     const output = () => app.client.events.filter((event) => event.event === "terminal:stream_chunk" && event.payload.execId === session.execId).map((event) => event.payload.chunk).join("");
     try { await until(() => output().includes(`ECHO:hello-${i}`), "actual keyboard input echoes"); }
     catch (error) {
-      await writeFile(path.join(outputDir, "terminal-input-diagnostic.json"), JSON.stringify({ output: output(), commands, asks: await app.client.command("list_pending_asks"), focus: await app.page.evaluate("({tag:document.activeElement?.tagName,classes:document.activeElement?.className,value:document.activeElement?.value,events:window.terminalInputEvents,debug:document.querySelector('[data-input-debug]')?.dataset.inputDebug})") }, null, 2));
+      await writeFile(path.join(outputDir, "terminal-input-diagnostic.json"), JSON.stringify({ output: output(), commands, asks: await app.client.command("list_pending_asks"), focus: await app.page.evaluate("({tag:document.activeElement?.tagName,classes:document.activeElement?.className,value:document.activeElement?.value,events:window.terminalInputEvents})") }, null, 2));
       throw error;
     }
     assert.equal(output().split(`ECHO:hello-${i}`).length - 1, 1, "single echo only");
+    await until(() => app.page.evaluate(`!!document.querySelector('${pane} select option[value="${session.execId}"]')`), "live session controls are mounted before measuring resize");
     await app.page.call("Emulation.setDeviceMetricsOverride", { width: i % 2 ? 1440 : 1200, height: i % 2 ? 900 : 800, deviceScaleFactor: 1, mobile: false });
     const resized = await until(async () => {
       const current = (await app.client.command("list_terminal_sessions")).find((item) => item.execId === session.execId);
-      return current && (current.size.cols !== session.size.cols || current.size.rows !== session.size.rows) && current;
+      const paintedRows = await app.page.evaluate(`document.querySelector('${pane} .xterm-rows')?.children.length`);
+      return current && current.size.rows === paintedRows && (current.size.cols !== session.size.cols || current.size.rows !== session.size.rows) && current;
     }, "browser resize reaches portable-pty");
     await keyboard(app, "size");
     const actual = await until(async () => {
@@ -97,7 +99,7 @@ export async function exercisePty(app, chat, rounds = 10) {
     await until(async () => (await app.client.command("list_terminal_sessions")).length === 0, "Stop/Kill reaps PTY");
     const pid = Number((await readFile(path.join(session.cwd, `${name}.pid`), "utf8")).trim());
     await until(() => { try { process.kill(pid, 0); return false; } catch (error) { if (error.code === "ESRCH") return true; throw error; } }, "PTY process exited");
-    observations.push({ execId: session.execId, size: resized.size, echoCount: 1, detached: i === 0, action: i % 2 ? "kill" : "stop", pidExited: true });
+    observations.push({ execId: session.execId, size: resized.size, stty: actual, echoCount: 1, detached: i === 0, action: i % 2 ? "kill" : "stop", pidExited: true });
   }
   await screenshot(app.page, "pty-after-ten-clean-stops");
   return observations;

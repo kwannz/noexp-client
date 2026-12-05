@@ -3056,3 +3056,14 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 首轮全量测试。设置草稿比较统一后遗漏既有默认值归一化，旧记录缺少推理强度或提交风格时，显式默认被误认为用户修改。既有 `r14b-routing-ui` 回归真实失败，见 `bench/results/app-eval/first-final-run/gate-test.log`。
 
 在唯一 preferences 投影中恢复 defaultReasoningEffort 和 commitStyle 的既有缺省值语义，草稿比较与恢复共用；不放宽真实改动的脏态判断。扩充提交风格默认/实际编辑断言，连同浏览器重载草稿回归 3 项通过，见 `settings-compat-green.log`。
+
+
+<a id="app-qa-harness-02"></a>
+
+### APP-QA-HARNESS-02：并发浏览器回归与终端尺寸观测同步
+
+来源：APP-QA-BENCH-01 首轮全量运行。PTY 验收在会话控件尚未挂载时抓到中间尺寸，后续真实 stty 已反映最新布局；另有两次 Chromium 五秒关闭失败，原始日志保留于 `first-final-run/gate-test.log`，未把强杀当作成功。
+
+终端尺寸验收先确认实际会话控件挂载，再要求后端尺寸与 xterm 绘制行数一致，随后执行真实 stty 逐项比较。首批键盘测试仍在 READY 后立即投递，不增加任意睡眠。常规测试使用仓库已有的隔离 BrowserContext 池，避免每个新回归额外启动整套 Chrome；`pnpm bench:app` 本身没有池配置时仍使用新独立配置目录。
+
+原五秒 watchdog、强杀失败断言、真实暂停/崩溃测试全部保持。定向并发回归 9/9 通过，见 `harness-load-green.log`；完整测试与 S1 仍须独立再验，不把定向复跑当作原关闭失败根因已经证实。

@@ -1,5 +1,7 @@
 # noexp
 
+Application regressions reuse the existing isolated browser-context pool when the test runner provides it. Standalone benchmarks still open fresh browser profiles; terminal size checks align the rendered grid with the actual PTY before comparing `stty`. [APP-QA-HARNESS-02](docs/fix-ledger.md#app-qa-harness-02)
+
 Settings comparisons treat missing legacy reasoning effort and commit style as their established defaults. Real edits still require saving. [APP-QA-SETTINGS-COMPAT-01](docs/fix-ledger.md#app-qa-settings-compat-01)
 
 Run `pnpm bench:app` for application interactions and the complete non-quick benchmark. Results, screenshots and the capability comparison are written to `bench/results/app-eval/`. Individual groups can be rerun with `--only=A-streaming`. Codex/Cursor references describe capabilities; this suite does not invent competitor performance results. [APP-QA-BENCH-01](docs/app-qa-execution.md)

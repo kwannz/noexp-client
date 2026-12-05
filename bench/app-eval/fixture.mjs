@@ -9,7 +9,7 @@ import { performance } from "node:perf_hooks";
 import { startGroup } from "../lib/group.mjs";
 import { credentialFileState } from "../lib/credential-file.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
-import { chromiumExecutable, clickElement, pressKey, startIsolatedTestChromium, until } from "../../tests/helpers/chromium.mjs";
+import { chromiumExecutable, clickElement, pressKey, startTestChromium, until } from "../../tests/helpers/chromium.mjs";
 import { cleanupResources } from "../../tests/helpers/cleanup.mjs";
 import { waitForDocument } from "../../tests/helpers/navigation.mjs";
 
@@ -35,7 +35,7 @@ export async function withApp(name, run, options = {}) {
   try {
     group = await startGroup({ tmpRoot, binary, distDir: process.env.NOEXP_TEST_DIST_DIR ?? path.join(repo, "dist") }, name, options);
     const serverReadyMs = performance.now() - started;
-    browser = await startIsolatedTestChromium(executable, path.join(tmpRoot, "chromium"));
+    browser = await startTestChromium(executable, path.join(tmpRoot, "chromium"));
     page = await browser.open("about:blank");
     await page.call("Runtime.enable");
     await page.call("Page.enable");
