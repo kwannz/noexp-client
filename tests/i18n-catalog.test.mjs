@@ -104,7 +104,8 @@ test.after(async () => {
 // filesCard*,workflowCard*,slashStudioHint,recipe*}.
 // P9 adds 42 keys for entity pages, notifications, mentions, history, hunks and PTY controls.
 // STO-NO-KEYCHAIN-01 replaces settings.keychainDegraded with localCredentialStorage and adds diagnose.localCredentials.
-// All previous keys and translations remain byte-for-byte unchanged.
+// PURGE-LEGACY-ENGINE-01-C removes eight unused or retired automatic-compaction editing keys.
+// All retained keys and translations remain byte-for-byte unchanged.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

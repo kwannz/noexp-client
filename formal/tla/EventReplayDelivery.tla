@@ -209,4 +209,16 @@ InvZeroStaleReloadAfterDone ==
 InvNoSilentLoss ==
     (clientTerminal /\ ~clientNeedsResync) => (reloadedChunks = streamedChunks)
 
+
+\* Reachability probes: the verifier requires a counterexample to each Never* invariant.
+WitnessNonemptyTerminal == clientTerminal /\ reloadedChunks > 0
+NeverNonemptyTerminal == ~WitnessNonemptyTerminal
+WitnessPartialPersistence == persistedChunks > 0 /\ persistedChunks < streamedChunks
+NeverPartialPersistence == ~WitnessPartialPersistence
+WitnessRingEviction == Len(ring) > 0 /\ ring[1].seq > 1
+NeverRingEviction == ~WitnessRingEviction
+WitnessGapDetected == clientNeedsResync /\ clientSeq < producedSeq
+NeverGapDetected == ~WitnessGapDetected
+WitnessRecoveredAfterEviction == Len(ring) > 0 /\ ring[1].seq > 1 /\ ~clientNeedsResync /\ clientSeq = producedSeq
+NeverRecoveredAfterEviction == ~WitnessRecoveredAfterEviction
 =============================================================================

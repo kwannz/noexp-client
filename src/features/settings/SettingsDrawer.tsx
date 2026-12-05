@@ -444,7 +444,7 @@ export function SettingsDrawer({
             className="w-full p-3 rounded-lg bg-elevated border border-hairline text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 resize-y transition-colors" />
         </div>
 
-        <CompactionSection draft={draft} models={models} onChange={patchDraft} />
+        <CompactionSection settings={draft.compaction} />
         <DesktopUpdateSettings editor={updates} savingSettings={saving} />
         <PermissionsSection draft={draft} onChange={patchDraft} />
 

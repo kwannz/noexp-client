@@ -399,7 +399,7 @@ test("[R3-2A-4] Trilingual merged Phase 2 keys parity, round3P2Keys deleted, zer
 
   const tEn = i18nMod.createTranslator("en");
   const tZhCN = i18nMod.createTranslator("zh-CN");
-  assert.equal(tEn("bg.pillRunning", { count: 2 }), "2 active");
+  assert.equal(tEn("bg.runningGroup", { count: 2 }), "Running (2)");
   assert.equal(
     tZhCN("grounding.chatWarningBadge", { count: 1 }),
     "证据核验提醒：检测到 1 条未核验宣称",

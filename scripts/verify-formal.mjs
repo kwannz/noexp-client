@@ -5,15 +5,20 @@
  * 核心不变量/约束：原生 `cargo-kani` 未安装时如实说明 `#[cfg(kani)]` 包装未编译；原生 `tlc` 未安装时明确标注 BFS/轨迹校验基于 JS 镜像而非 TLC/SANY（`--require-native` 下严格失败）。
  */
 
+import { assertCond, deepEqual, appendBounded } from "../formal/tla/model-helpers.mjs";
+import { OAuthJsMirror } from "../formal/tla/OAuthRefreshAndFile.mjs";
+import { CredentialFileJsMirror } from "../formal/tla/CredentialFileCommit.mjs";
+import { REACHABILITY } from "../formal/tla/reachability.mjs";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TLA_DIR = path.join(ROOT_DIR, "formal", "tla");
-const TLA_SPECS = ["EventReplayDelivery", "OAuthRefreshAndKeychain", "LazyCheckpointVsEdits"];
+const TRACE_SPECS = ["EventReplayDelivery", "OAuthRefreshAndFile", "LazyCheckpointVsEdits"];
+const TLA_SPECS = [...TRACE_SPECS, "CredentialFileCommit"];
 
 const KANI_TARGETS = [
   { crate: "kernel", proof: "kani_proof_redact_prefix_and_json_escape_completeness" },
@@ -28,25 +33,6 @@ const KANI_TARGETS = [
   { crate: "kernel", proof: "kani_proof_run_consumer_adversarial_terminal_irreversibility" },
   { crate: "store", proof: "kani_proof_slot_record_generation_merge_no_resurrection" },
 ];
-
-function canonicalJson(v) {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-  if (v && typeof v === "object") {
-    const keys = Object.keys(v).sort();
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(",")}}`;
-  }
-  return JSON.stringify(v);
-}
-
-const deepEqual = (a, b) => canonicalJson(a) === canonicalJson(b);
-function assertCond(cond, msg) {
-  if (!cond) throw new Error(msg);
-}
-function appendBounded(ring, item, cap) {
-  const next = ring.length >= cap ? ring.slice(1) : ring.slice();
-  next.push(item);
-  return next;
-}
 
 // Hand-written JS mirror of formal/tla/EventReplayDelivery.tla (not TLC/SANY).
 const EventReplayJsMirror = {
@@ -216,233 +202,6 @@ const EventReplayJsMirror = {
   },
 };
 
-const ZERO_SLOT = { tok: 0, gen: 0, ts: 0 };
-
-// Legacy protocol name; this mirror models one authoritative atomic file, not an OS keyring.
-// InstanceLock/AccountService serialize refresh attempts; the file lock covers one storage operation.
-const OAuthJsMirror = {
-  initState: () => ({
-    serverGrantGen: 1,
-    consumedTokens: [],
-    fileSlot: { tok: 1, gen: 1, ts: 1 },
-    tmpPresent: false,
-    memLoaded: true,
-    memSlot: { tok: 1, gen: 1, ts: 1 },
-    rotPhase: "idle",
-    inflightOldTok: 0,
-    inflightNewTok: 0,
-    clock: 1,
-    staleReplayDetected: false,
-  }),
-  checkInit(s, C) {
-    const expected = this.initState();
-    expected.fileSlot.ts = s.fileSlot.ts;
-    expected.memSlot.ts = s.fileSlot.ts;
-    expected.clock = s.fileSlot.ts;
-    assertCond(s.fileSlot.ts >= 1 && deepEqual(s, expected), "OAuthRefreshAndKeychain Init violated");
-    this.checkInvariants(s, C);
-  },
-  checkInvariants(s, C) {
-    const boundedToken = (value) => Number.isInteger(value) && value >= 0 && value <= C.MaxRotations + 1;
-    const slot = (value) => boundedToken(value.tok)
-      && Number.isSafeInteger(value.gen) && value.gen >= 0
-      && Number.isSafeInteger(value.ts) && value.ts >= 0;
-    assertCond(
-      boundedToken(s.serverGrantGen)
-        && s.consumedTokens.every((t) => boundedToken(t) && t > 0)
-        && slot(s.fileSlot) && slot(s.memSlot)
-        && typeof s.tmpPresent === "boolean"
-        && typeof s.memLoaded === "boolean"
-        && typeof s.staleReplayDetected === "boolean"
-        && boundedToken(s.inflightOldTok) && boundedToken(s.inflightNewTok)
-        && Number.isSafeInteger(s.clock) && s.clock >= Math.max(s.fileSlot.ts, s.memSlot.ts)
-        && ["idle", "read_saved", "cleared_before_send", "received_new"].includes(s.rotPhase),
-      "OAuthRefreshAndKeychain TypeOK violated",
-    );
-    assertCond(!s.staleReplayDetected, "OAuthRefreshAndKeychain InvZeroStaleRefreshReplay violated");
-    assertCond(
-      !s.consumedTokens.includes(s.fileSlot.tok)
-        && (!s.memLoaded || !s.consumedTokens.includes(s.memSlot.tok)),
-      "OAuthRefreshAndKeychain InvNoRevokedTokenResurrection violated",
-    );
-    assertCond(
-      s.fileSlot.tok === 0 || s.fileSlot.tok === s.serverGrantGen,
-      "OAuthRefreshAndKeychain InvActiveTokenMatchesServerOrCleared violated",
-    );
-    assertCond(
-      !s.memLoaded || deepEqual(s.memSlot, s.fileSlot),
-      "OAuthRefreshAndKeychain InvCommittedRead violated",
-    );
-    assertCond(
-      !["cleared_before_send", "received_new"].includes(s.rotPhase) || s.fileSlot.tok === 0,
-      "OAuthRefreshAndKeychain InvDurableConsumeBeforeSend violated",
-    );
-  },
-  writeStoreBfs(s, token) {
-    const updated = { tok: token, gen: s.fileSlot.gen + 1, ts: s.clock + 1 };
-    return {
-      ...s, fileSlot: updated, tmpPresent: false,
-      memLoaded: true, memSlot: updated, clock: s.clock + 1,
-    };
-  },
-  successors(s, C) {
-    const maxClock = (C.MaxRotations + 2) * 6;
-    const out = [];
-    if (!s.tmpPresent && s.clock < maxClock) {
-      out.push({ action: "CreateStaleTemp", state: { ...s, tmpPresent: true, clock: s.clock + 1 } });
-    }
-    if (!s.memLoaded) {
-      out.push({
-        action: "ReloadStore",
-        state: { ...s, memLoaded: true, memSlot: s.fileSlot, tmpPresent: false },
-      });
-    }
-    if (
-      s.rotPhase === "idle" && s.clock + 4 <= maxClock && s.memLoaded && s.fileSlot.tok > 0
-        && s.serverGrantGen > 0 && s.serverGrantGen <= C.MaxRotations
-    ) {
-      out.push({
-        action: "BeginRefreshRead",
-        state: {
-          ...s, inflightOldTok: s.fileSlot.tok, memSlot: s.fileSlot,
-          tmpPresent: false, rotPhase: "read_saved",
-        },
-      });
-    }
-    if (s.rotPhase === "read_saved" && s.clock < maxClock) {
-      out.push({
-        action: "ConsumeLocalBeforeSend",
-        state: { ...this.writeStoreBfs(s, 0), rotPhase: "cleared_before_send" },
-      });
-    }
-    if (s.rotPhase === "cleared_before_send" && s.clock < maxClock) {
-      out.push({
-        action: "NetworkFailBeforeSend",
-        state: { ...this.writeStoreBfs(s, s.inflightOldTok), rotPhase: "idle", inflightOldTok: 0 },
-      });
-    }
-    if (s.rotPhase === "cleared_before_send") {
-      if (s.consumedTokens.includes(s.inflightOldTok)) {
-        out.push({
-          action: "SendRefreshToGateway",
-          state: {
-            ...s, staleReplayDetected: true, serverGrantGen: 0,
-            rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0,
-          },
-        });
-      } else {
-        const consumed = [...new Set([...s.consumedTokens, s.inflightOldTok])].sort((a, b) => a - b);
-        out.push({
-          action: "SendRefreshToGateway",
-          state: {
-            ...s, consumedTokens: consumed, serverGrantGen: s.serverGrantGen + 1,
-            inflightNewTok: s.serverGrantGen + 1, rotPhase: "received_new",
-          },
-        });
-      }
-    }
-    if (s.rotPhase === "received_new" && s.clock < maxClock) {
-      out.push({
-        action: "SaveRenewedToken",
-        state: {
-          ...this.writeStoreBfs(s, s.inflightNewTok),
-          rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0,
-        },
-      });
-    }
-    if (s.clock < maxClock) {
-      out.push({
-        action: "CrashAndRestart",
-        state: {
-          ...s, memLoaded: false, memSlot: { ...ZERO_SLOT }, rotPhase: "idle",
-          inflightOldTok: 0, inflightNewTok: 0, clock: s.clock + 1,
-        },
-      });
-    }
-    if (s.rotPhase === "idle") out.push({ action: "IdleStutter", state: { ...s } });
-    return out;
-  },
-  validateWrite(prev, next, expectedToken) {
-    assertCond(
-      next.fileSlot.tok === expectedToken && next.fileSlot.gen === prev.fileSlot.gen + 1
-        && next.fileSlot.ts > prev.fileSlot.ts && !next.tmpPresent && next.memLoaded
-        && deepEqual(next.memSlot, next.fileSlot),
-      "OAuthRefreshAndKeychain atomic file commit mismatch",
-    );
-    return {
-      ...prev, fileSlot: next.fileSlot, memSlot: next.fileSlot, memLoaded: true,
-      tmpPresent: false, clock: Math.max(prev.clock, next.fileSlot.ts),
-    };
-  },
-  validateStep(prev, action, next, C) {
-    let expected;
-    switch (action) {
-      case "CreateStaleTemp":
-        assertCond(!prev.tmpPresent, "CreateStaleTemp guard");
-        expected = { ...prev, tmpPresent: true, clock: prev.clock + 1 };
-        break;
-      case "ReloadStore":
-        assertCond(!prev.memLoaded, "ReloadStore guard");
-        expected = { ...prev, memLoaded: true, memSlot: prev.fileSlot, tmpPresent: false };
-        break;
-      case "BeginRefreshRead":
-        assertCond(
-          prev.rotPhase === "idle" && prev.memLoaded && prev.fileSlot.tok > 0,
-          "BeginRefreshRead guard",
-        );
-        expected = {
-          ...prev, inflightOldTok: prev.fileSlot.tok, memSlot: prev.fileSlot,
-          tmpPresent: false, rotPhase: "read_saved",
-        };
-        break;
-      case "ConsumeLocalBeforeSend":
-        assertCond(prev.rotPhase === "read_saved", "ConsumeLocalBeforeSend guard");
-        expected = { ...this.validateWrite(prev, next, 0), rotPhase: "cleared_before_send" };
-        break;
-      case "NetworkFailBeforeSend":
-        assertCond(prev.rotPhase === "cleared_before_send", "NetworkFailBeforeSend guard");
-        expected = {
-          ...this.validateWrite(prev, next, prev.inflightOldTok), rotPhase: "idle", inflightOldTok: 0,
-        };
-        break;
-      case "SendRefreshToGateway":
-        assertCond(
-          prev.rotPhase === "cleared_before_send" && !prev.consumedTokens.includes(prev.inflightOldTok),
-          "SendRefreshToGateway guard",
-        );
-        expected = {
-          ...prev,
-          consumedTokens: [...new Set([...prev.consumedTokens, prev.inflightOldTok])].sort((a, b) => a - b),
-          serverGrantGen: prev.serverGrantGen + 1,
-          inflightNewTok: prev.serverGrantGen + 1,
-          rotPhase: "received_new",
-        };
-        break;
-      case "SaveRenewedToken":
-        assertCond(prev.rotPhase === "received_new", "SaveRenewedToken guard");
-        expected = {
-          ...this.validateWrite(prev, next, prev.inflightNewTok),
-          rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0,
-        };
-        break;
-      case "CrashAndRestart":
-        expected = {
-          ...prev, memLoaded: false, memSlot: { ...ZERO_SLOT }, rotPhase: "idle",
-          inflightOldTok: 0, inflightNewTok: 0, clock: prev.clock + 1,
-        };
-        break;
-      case "IdleStutter":
-        assertCond(prev.rotPhase === "idle", "IdleStutter guard");
-        expected = prev;
-        break;
-      default:
-        throw new Error(`Unknown OAuthRefreshAndKeychain action '${action}'`);
-    }
-    assertCond(deepEqual(next, expected), `OAuthRefreshAndKeychain invalid transition '${action}'`);
-    this.checkInvariants(next, C);
-  },
-};
-
 // Hand-written JS mirror of formal/tla/LazyCheckpointVsEdits.tla (not TLC/SANY).
 const LazyCheckpointJsMirror = {
   initState: () => ({
@@ -564,31 +323,54 @@ const LazyCheckpointJsMirror = {
 
 const JS_PROTOCOL_MIRRORS = {
   EventReplayDelivery: EventReplayJsMirror,
-  OAuthRefreshAndKeychain: OAuthJsMirror,
+  OAuthRefreshAndFile: OAuthJsMirror,
   LazyCheckpointVsEdits: LazyCheckpointJsMirror,
+  CredentialFileCommit: CredentialFileJsMirror,
 };
 
 function bfsExploreJsMirror(specName, model, constants) {
   const init = model.initState();
   model.checkInvariants(init, constants);
   const visited = new Set([JSON.stringify(init)]);
-  const queue = [init];
+  const queue = [{ state: init, parent: -1, action: "Init" }];
+  const coverage = REACHABILITY[specName];
+  const pending = new Map(Object.entries(coverage.witnesses));
+  const witnesses = [];
+  const actions = {};
+  const pathTo = (index, action) => {
+    const result = [action];
+    while (queue[index].parent !== -1) {
+      result.push(queue[index].action);
+      index = queue[index].parent;
+    }
+    return result.reverse();
+  };
   let transitions = 0;
-  while (queue.length > 0) {
-    const cur = queue.shift();
+  for (let index = 0; index < queue.length; index += 1) {
+    const cur = queue[index].state;
     const nexts = model.successors(cur, constants);
     assertCond(nexts.length > 0, `${specName} JS mirror deadlock at ${JSON.stringify(cur)}`);
-    for (const { state: nxt } of nexts) {
+    for (const { action, state: nxt } of nexts) {
       transitions += 1;
+      actions[action] = (actions[action] ?? 0) + 1;
       model.checkInvariants(nxt, constants);
+      for (const [name, reached] of pending) {
+        if (reached(nxt)) {
+          witnesses.push({ name, path: pathTo(index, action) });
+          pending.delete(name);
+        }
+      }
       const key = JSON.stringify(nxt);
       if (!visited.has(key)) {
         visited.add(key);
-        queue.push(nxt);
+        queue.push({ state: nxt, parent: index, action });
       }
     }
   }
-  return { states: visited.size, transitions };
+  const missingActions = coverage.actions.filter(action => !actions[action]);
+  assertCond(pending.size === 0 && missingActions.length === 0,
+    `${specName} unreachable: witnesses=[${[...pending.keys()]}], actions=[${missingActions}]`);
+  return { states: visited.size, transitions, actions, witnesses };
 }
 
 export function validateTraceDoc(doc) {
@@ -624,10 +406,10 @@ function verifyNegativeDetection(tracesByProtocol) {
   evTrace.steps[evTrace.steps.length - 1].state.reloadedChunks = 0;
   expectRejected(evTrace, "Validator failed to reject stale reload violation in EventReplayDelivery");
 
-  const oaTrace = structuredClone(tracesByProtocol.get("OAuthRefreshAndKeychain")[0]);
+  const oaTrace = structuredClone(tracesByProtocol.get("OAuthRefreshAndFile")[0]);
   const sendIdx = oaTrace.steps.findIndex((s) => s.action === "SendRefreshToGateway");
   oaTrace.steps[sendIdx].state.fileSlot.tok = oaTrace.steps[sendIdx].state.consumedTokens[0];
-  expectRejected(oaTrace, "Validator failed to reject resurrected consumed token in OAuthRefreshAndKeychain");
+  expectRejected(oaTrace, "Validator failed to reject resurrected consumed token in OAuthRefreshAndFile");
 
   const cpTrace = structuredClone(
     tracesByProtocol
@@ -661,10 +443,10 @@ async function cleanJavaCrashLogs() {
 }
 
 // Regex-only header/identifier check (NOT a SANY TLA+ parser).
-async function checkTlaHeadersAndReadCfg(specName) {
+async function checkTlaHeadersAndReadCfg(specName, tlaDir) {
   const [tlaText, cfgText] = await Promise.all([
-    readFile(path.join(TLA_DIR, `${specName}.tla`), "utf8"),
-    readFile(path.join(TLA_DIR, `${specName}.cfg`), "utf8"),
+    readFile(path.join(tlaDir, `${specName}.tla`), "utf8"),
+    readFile(path.join(tlaDir, `${specName}.cfg`), "utf8"),
   ]);
   assertCond(
     new RegExp(`----+\\s*MODULE\\s+${specName}\\s*----+`).test(tlaText),
@@ -672,6 +454,9 @@ async function checkTlaHeadersAndReadCfg(specName) {
   );
   for (const op of ["Init", "Next", "Spec", "TypeOK"]) {
     assertCond(new RegExp(`^${op}\\s*==`, "m").test(tlaText), `${specName}.tla missing '${op}'`);
+  }
+  for (const name of Object.keys(REACHABILITY[specName].witnesses)) {
+    assertCond(new RegExp(`^Never${name}\\s*==`, "m").test(tlaText), `${specName} missing Never${name} reachability probe`);
   }
   const constants = {};
   const invariants = [];
@@ -768,7 +553,7 @@ async function main() {
     const traceFiles = (await readdir(traceDir)).filter((f) => f.endsWith(".json")).sort();
     assertCond(traceFiles.length >= 8, `Expected >= 8 trace files, found ${traceFiles.length}`);
 
-    const tracesByProtocol = new Map(TLA_SPECS.map((s) => [s, []]));
+    const tracesByProtocol = new Map(TRACE_SPECS.map((s) => [s, []]));
     let totalValidatedSteps = 0;
     for (const file of traceFiles) {
       const doc = JSON.parse(await readFile(path.join(traceDir, file), "utf8"));
@@ -776,9 +561,13 @@ async function main() {
       tracesByProtocol.get(doc.protocol).push(doc);
       totalValidatedSteps += doc.steps.length;
     }
-    for (const specName of TLA_SPECS) {
+    for (const specName of TRACE_SPECS) {
       const count = tracesByProtocol.get(specName)?.length ?? 0;
       assertCond(count >= 2, `Protocol ${specName} must have >= 2 traces, got ${count}`);
+      // A collection of Init + stutter traces must not pass on file count alone.
+      const observed = new Set(tracesByProtocol.get(specName).flatMap(doc => doc.steps.slice(1).map(step => step.action)));
+      const required = REACHABILITY[specName].actions.filter(action => !action.includes("Stutter"));
+      assertCond(required.every(action => observed.has(action)), `${specName} runtime traces have unreachable actions: ${required.filter(action => !observed.has(action))}`);
     }
     verifyNegativeDetection(tracesByProtocol);
 
@@ -805,6 +594,7 @@ async function main() {
     }
 
     let nativeTlcRan = 0;
+    let nativeTlcWitnesses = 0;
     if (tlcRunner) {
       for (const specName of TLA_SPECS) {
         const res = spawnSync(
@@ -817,6 +607,20 @@ async function main() {
           throw new Error(`Native TLC failed on ${specName}:\n${res.stdout}\n${res.stderr}`);
         }
         nativeTlcRan += 1;
+        const cfg = await readFile(path.join(TLA_DIR, `${specName}.cfg`), "utf8");
+        for (const name of Object.keys(REACHABILITY[specName].witnesses)) {
+          const probePath = path.join(traceDir, `${specName}-Never${name}.cfg`);
+          await writeFile(probePath, `${cfg}\nINVARIANT Never${name}\n`);
+          const probe = spawnSync(tlcRunner.cmd,
+            [...tlcRunner.argsPrefix, "-cleanup", "-config", probePath, `${specName}.tla`],
+            { cwd: TLA_DIR, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
+          const output = `${probe.stdout}\n${probe.stderr}`;
+          // TLC's safety-violation exit is 12. Parse errors, deadlocks and JVM crashes are not witnesses.
+          assertCond(probe.status === 12 && new RegExp(`Invariant Never${name} is violated`).test(output)
+            && /State 2:/.test(output), `${specName} native witness ${name} unreachable or TLC failed:\n${output}`);
+          nativeTlcWitnesses += 1;
+          await rm(probePath);
+        }
       }
     }
 
@@ -836,6 +640,7 @@ async function main() {
         nativeKaniHarnessesExecuted: nativeKaniRan,
         tlcInstalled: Boolean(tlcRunner),
         nativeTlcSpecsExecuted: nativeTlcRan,
+        nativeTlcReachabilityWitnesses: nativeTlcWitnesses,
       },
     };
 
@@ -854,21 +659,18 @@ async function main() {
       );
       for (const s of jsMirrorStats) {
         console.log(
-          `[PASS] JS mirror of ${s.spec}.tla (not TLC/SANY): ${s.states} reachable states, ${s.transitions} transitions, ${s.invariants} invariants held`,
+          `[PASS] JS mirror of ${s.spec}.tla (not TLC/SANY): ${s.states} reachable states, ${s.transitions} transitions, ${s.invariants} invariants held; ${s.witnesses.length} nonempty witnesses, ${Object.keys(s.actions).length} actions reached`,
         );
       }
       console.log(
         `[PASS] Runtime trace check against JS mirrors of .tla (not TLC): ${traceFiles.length} traces (${totalValidatedSteps} states) satisfied Init / Next & invariants (EventReplay uses model-driven producer over real EventReplayLog/SqliteStore; OAuth & LazyCheckpoint drive real prod functions; 3/3 negative corruption checks caught)`,
       );
-      if (kaniBin && tlcRunner) {
-        console.log(
-          `[PASS] Native formal binaries executed: cargo-kani (${nativeKaniRan}/${KANI_TARGETS.length}), tlc (${nativeTlcRan}/${TLA_SPECS.length})`,
-        );
-      } else {
-        console.log(
-          `[SKIP-NATIVE] native cargo-kani/tlc not installed on host (cargo-kani=${Boolean(kaniBin)}, tlc=${Boolean(tlcRunner)}); #[cfg(kani)] harness wrappers not compiled and .tla specs not parsed by SANY/TLC; verified via Rust bounded-exhaustive #[test] mirrors + JS mirrors of .tla + runtime trace validator`,
-        );
-      }
+      console.log(kaniBin
+        ? `[PASS] Native cargo-kani: ${nativeKaniRan}/${KANI_TARGETS.length} harnesses`
+        : "[SKIP-NATIVE] cargo-kani unavailable; #[cfg(kani)] wrappers were not compiled; Rust bounded-exhaustive mirrors ran");
+      console.log(tlcRunner
+        ? `[PASS] Native TLC: ${nativeTlcRan}/${TLA_SPECS.length} specs, ${nativeTlcWitnesses} nonempty reachability counterexamples`
+        : "[SKIP-NATIVE] TLC or a working JVM unavailable; .tla specs were not parsed by SANY/TLC; JS mirrors and runtime traces ran");
     }
   } finally {
     if (tempTraceDir) {
@@ -877,8 +679,8 @@ async function main() {
   }
 }
 
-export async function verifyJsMirrors() {
-  const parsedSpecs = await Promise.all(TLA_SPECS.map(checkTlaHeadersAndReadCfg));
+export async function verifyJsMirrors(tlaDir = TLA_DIR) {
+  const parsedSpecs = await Promise.all(TLA_SPECS.map(specName => checkTlaHeadersAndReadCfg(specName, tlaDir)));
   return parsedSpecs.map((spec) => ({
     spec: spec.specName,
     ...bfsExploreJsMirror(spec.specName, JS_PROTOCOL_MIRRORS[spec.specName], spec.constants),
