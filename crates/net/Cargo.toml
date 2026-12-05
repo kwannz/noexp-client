@@ -27,6 +27,7 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+proptest.workspace = true
 tokio = { version = "1", features = ["full"] }
 
 [[test]]
