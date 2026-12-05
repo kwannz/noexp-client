@@ -2,8 +2,9 @@
 //! 边界与依赖：位于 `crates/app`，向上暴露给 `desktop` 与 `server`，内部不绑定具体传输协议。
 //! 核心不变量/约束：启动崩溃恢复合并为单事务且保证残留运行归零；孤儿工作树清理异步后台执行，绝不阻塞冷启动或端口绑定。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
@@ -69,6 +70,8 @@ pub struct AppContext {
     pub(crate) account: Arc<AccountService>,
     event_log: Arc<EventReplayLog>,
     pub(crate) startup_cleanup: Arc<StartupCleanupHandle>,
+    pub(crate) terminal_shutdown: tokio::sync::watch::Sender<bool>,
+    pub(crate) terminal_requests: Arc<Mutex<HashSet<String>>>,
     pub(crate) workspace_dirty_cache: Arc<crate::dispatch_files::WorkspaceDirtyCache>,
 }
 
@@ -358,6 +361,8 @@ impl AppContext {
             account,
             event_log,
             startup_cleanup,
+            terminal_shutdown: tokio::sync::watch::channel(false).0,
+            terminal_requests: Arc::new(Mutex::new(HashSet::new())),
             workspace_dirty_cache: Arc::default(),
         };
         ctx.recover_history_on_open()?;

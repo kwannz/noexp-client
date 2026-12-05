@@ -72,7 +72,16 @@ pub fn run() {
             bridge::invoke_command,
         ]);
 
-    if let Err(err) = builder.run(shell) {
-        tracing::error!(code = "IPC-001", error = %err, "noexp Desktop failed to start");
+    match builder.build(shell) {
+        Ok(app) => app.run(|handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(ctx) = handle.try_state::<app::AppContext>() {
+                    ctx.shutdown_terminals();
+                }
+            }
+        }),
+        Err(err) => {
+            tracing::error!(code = "IPC-001", error = %err, "noexp Desktop failed to start")
+        }
     }
 }

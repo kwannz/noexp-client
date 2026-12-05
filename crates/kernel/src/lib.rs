@@ -15,6 +15,7 @@ pub mod ports;
 mod redact;
 mod run_items;
 pub mod secret;
+pub mod terminal;
 pub mod text;
 pub mod trace;
 pub mod types;
@@ -51,6 +52,7 @@ pub use run_items::{
     estimate_response_items_tokens, RunItem, RunItemRecord, RunItemsByMessage, NO_RESULT_PROVIDED,
 };
 pub use secret::Secret;
+pub use terminal::*;
 pub use text::{
     constant_time_eq, estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,
     validate_message_attachments, DEFAULT_STORED_OUTPUT_INLINE_CHARS, IMAGE_ATTACHMENT_TOKENS,

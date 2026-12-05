@@ -321,85 +321,70 @@ pub fn spawn_sandboxed(
     policy: &TerminalSandboxPolicy,
     default_data_dir: Option<&Path>,
 ) -> AppResult<SandboxedSpawn> {
-    match resolve_sandbox_exec_binary() {
-        Ok(sandbox_bin) if !policy.allow_unsandboxed_once => {
-            let temp_guard = if policy.read_only {
-                None
-            } else {
-                Some(RunTempDirGuard::create()?)
-            };
-            let temp_path = temp_guard.as_ref().map(RunTempDirGuard::path);
-            let profile = build_macos_sandbox_profile(policy, temp_path, default_data_dir)?;
-            let mut full_args = Vec::with_capacity(shell_args.len() + 3);
-            full_args.push("-p".to_string());
-            full_args.push(profile);
-            full_args.push(shell_bin.to_string());
-            full_args.extend(shell_args.iter().cloned());
-            let child =
-                spawn_child_process(&sandbox_bin, &full_args, cwd, temp_path, policy.hook_active)?;
-            Ok(SandboxedSpawn {
-                child,
-                sandboxed: true,
-                _temp_dir_guard: temp_guard,
-            })
-        }
-        Ok(_) => {
-            tracing::warn!(
-                module = "TRM",
-                code = "TRM-021",
-                cwd = %cwd.display(),
-                "Executing single user-approved command outside OS sandbox"
-            );
-            let child = spawn_child_process(
-                Path::new(shell_bin),
-                shell_args,
-                cwd,
-                None,
-                policy.hook_active,
-            )?;
-            Ok(SandboxedSpawn {
-                child,
-                sandboxed: false,
-                _temp_dir_guard: None,
-            })
-        }
-        Err(reason) => {
-            if !policy.allow_unsandboxed_once {
-                tracing::warn!(
-                    module = "TRM",
-                    code = "TRM-020",
-                    reason = %reason,
-                    "OS sandbox unavailable; refused unsandboxed terminal spawn without explicit user approval"
-                );
-                return Err(AppError::coded(
-                    "TRM-020",
-                    ErrorClass::UserFixable,
-                    format!(
-                        "OS sandbox unavailable: {reason}. Every command requires explicit confirmation."
-                    ),
-                ));
-            }
-            tracing::warn!(
-                module = "TRM",
-                code = "TRM-020",
-                reason = %reason,
-                cwd = %cwd.display(),
-                "OS sandbox unavailable; executing single user-approved command unsandboxed"
-            );
-            let child = spawn_child_process(
-                Path::new(shell_bin),
-                shell_args,
-                cwd,
-                None,
-                policy.hook_active,
-            )?;
-            Ok(SandboxedSpawn {
-                child,
-                sandboxed: false,
-                _temp_dir_guard: None,
-            })
-        }
+    let prepared = prepare_terminal(shell_bin, shell_args, policy, default_data_dir)?;
+    let child = spawn_child_process(
+        &prepared.program,
+        &prepared.args,
+        cwd,
+        prepared.temp_guard.as_ref().map(RunTempDirGuard::path),
+        policy.hook_active,
+    )?;
+    Ok(SandboxedSpawn {
+        child,
+        sandboxed: prepared.sandboxed,
+        _temp_dir_guard: prepared.temp_guard,
+    })
+}
+
+pub(super) struct PreparedTerminal {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub sandboxed: bool,
+    pub temp_guard: Option<RunTempDirGuard>,
+}
+
+pub(super) fn prepare_terminal(
+    shell_bin: &str,
+    shell_args: &[String],
+    policy: &TerminalSandboxPolicy,
+    default_data_dir: Option<&Path>,
+) -> AppResult<PreparedTerminal> {
+    let sandbox = resolve_sandbox_exec_binary();
+    if !policy.allow_unsandboxed_once {
+        let sandbox_bin = sandbox.map_err(|reason| {
+            tracing::warn!(module = "TRM", code = "TRM-020", %reason, "Refused terminal launch without sandbox or explicit approval");
+            AppError::coded("TRM-020", ErrorClass::UserFixable, format!("OS sandbox unavailable: {reason}. Every command requires explicit confirmation."))
+        })?;
+        let temp_guard = if policy.read_only {
+            None
+        } else {
+            Some(RunTempDirGuard::create()?)
+        };
+        let profile = build_macos_sandbox_profile(
+            policy,
+            temp_guard.as_ref().map(RunTempDirGuard::path),
+            default_data_dir,
+        )?;
+        let mut args = vec!["-p".into(), profile, shell_bin.into()];
+        args.extend_from_slice(shell_args);
+        return Ok(PreparedTerminal {
+            program: sandbox_bin,
+            args,
+            sandboxed: true,
+            temp_guard,
+        });
     }
+    tracing::warn!(
+        module = "TRM",
+        code = "TRM-021",
+        "Executing explicitly user-approved terminal outside OS sandbox"
+    );
+    Ok(PreparedTerminal {
+        program: PathBuf::from(shell_bin),
+        args: shell_args.to_vec(),
+        sandboxed: false,
+        temp_guard: None,
+    })
 }
 
 /// Returns true when stderr indicates the OS sandbox denied an out-of-bounds file/network op.

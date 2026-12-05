@@ -87,6 +87,24 @@ pub(crate) enum CommandSource {
     Http { loopback_peer: bool },
 }
 
+impl CommandSource {
+    pub(crate) fn require_loopback(self, name: &str) -> AppResult<()> {
+        if matches!(
+            self,
+            Self::Http {
+                loopback_peer: false
+            }
+        ) {
+            return Err(AppError::coded(
+                "ACC-040",
+                ErrorClass::UserFixable,
+                format!("'{name}' is only available on the computer running noexp"),
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn command_variant_mismatch(expected: &str, actual: &str) -> AppError {
     AppError::bug(
         "APP-011",
@@ -287,7 +305,10 @@ define_commands! {
         approved: bool,
         note: Option<String>,
         #[serde(default)] #[ts(optional = nullable)] decision: Option<AskDecision>,
-    } => |ctx, sink| ctx.resolve_ask_with_decision(&request_id, approved, note, decision, sink.as_ref())?;
+    } => |ctx, sink, source| {
+        if request_id.starts_with("pty:") { source.require_loopback("Interactive terminal approval")?; }
+        ctx.resolve_ask_with_decision(&request_id, approved, note, decision, sink.as_ref())?
+    };
     direct "list_pending_asks", ListPendingAsks => |ctx| ctx.list_pending_asks();
     direct "list_ssh_config_aliases", ListSshConfigAliases => |ctx| ctx.ssh.list_config_aliases()?;
     direct "list_ssh_profiles", ListSshProfiles => |ctx| ctx.ssh.list_profiles().await?;
@@ -453,7 +474,16 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "revert_checkpoint_file", RevertCheckpointFile { conversation_id: String, checkpoint_id: String, file_path: String } => |ctx| ctx.revert_checkpoint_file(&conversation_id, &checkpoint_id, &file_path).await?;
     #[serde(rename_all = "camelCase")] direct "set_conversation_permission", SetConversationPermission { conversation_id: String, mode: PermissionMode } => |ctx| ctx.set_conversation_permission(&conversation_id, mode).await?;
     #[serde(rename_all = "camelCase")] direct "execute_terminal_command", ExecuteTerminalCommand { req: TerminalExecRequest } => |ctx, sink| ctx.execute_terminal_command(req, sink).await?;
-    #[serde(rename_all = "camelCase")] direct "cancel_terminal_command", CancelTerminalCommand { exec_id: String } => |ctx| ctx.cancel_terminal_command(&exec_id).await?;
+    #[serde(rename_all = "camelCase")] direct "execute_interactive_terminal", ExecuteInteractiveTerminal { req: TerminalExecRequest, size: TerminalSize } => |ctx, sink| ctx.execute_interactive_terminal(req, size, sink).await?, loopback_peer_only;
+    direct "list_terminal_sessions", ListTerminalSessions => |ctx| ctx.require_workspace_host()?.terminal_sessions(), loopback_peer_only;
+    #[serde(rename_all = "camelCase")] direct "write_terminal", WriteTerminal { exec_id: String, input: String } => |ctx| ctx.require_workspace_host()?.write_terminal(&exec_id, &input).await?, loopback_peer_only;
+    #[serde(rename_all = "camelCase")] direct "resize_terminal", ResizeTerminal { exec_id: String, size: TerminalSize } => |ctx| ctx.require_workspace_host()?.resize_terminal(&exec_id, size.validate()?)?, loopback_peer_only;
+    #[serde(rename_all = "camelCase")] direct "detach_terminal", DetachTerminal { exec_id: String } => |ctx, sink| ctx.detach_terminal(&exec_id, sink).await?, loopback_peer_only;
+    #[serde(rename_all = "camelCase")] direct "signal_terminal", SignalTerminal { exec_id: String, signal: TerminalSignal } => |ctx| ctx.require_workspace_host()?.signal_terminal(&exec_id, signal)?, loopback_peer_only;
+    #[serde(rename_all = "camelCase")] direct "cancel_terminal_command", CancelTerminalCommand { exec_id: String } => |ctx, _sink, source| {
+        ctx.guard_terminal_peer(&exec_id, source)?;
+        ctx.cancel_terminal_command(&exec_id).await?
+    };
     #[serde(rename_all = "camelCase")] direct "get_workflow_state", GetWorkflowState { conversation_id: String } => |ctx| ctx.get_workflow_state(&conversation_id)?;
     #[serde(rename_all = "camelCase")] direct "save_workflow_plan", SaveWorkflowPlan { state: WorkflowState } => |ctx| ctx.save_workflow_plan(state)?;
     #[serde(rename_all = "camelCase")] direct "approve_workflow_plan", ApproveWorkflowPlan {
@@ -464,7 +494,10 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "run_approved_workflow", RunApprovedWorkflow { conversation_id: String, expected_updated_at: String } => |ctx, sink| ctx.run_approved_workflow(&conversation_id, &expected_updated_at, sink)?;
     #[serde(rename_all = "camelCase")] direct "advance_workflow_stage", AdvanceWorkflowStage { conversation_id: String, stage: WorkflowStage } => |ctx, sink| ctx.advance_workflow_stage_async(&conversation_id, stage, sink).await?;
     direct "list_background_tasks", ListBackgroundTasks => |ctx| ctx.list_background_tasks()?;
-    #[serde(rename_all = "camelCase")] direct "cancel_background_task", CancelBackgroundTask { task_id: String } => |ctx| ctx.cancel_background_task(&task_id).await?;
+    #[serde(rename_all = "camelCase")] direct "cancel_background_task", CancelBackgroundTask { task_id: String } => |ctx, _sink, source| {
+        if let Some(exec_id) = task_id.strip_prefix("term:") { ctx.guard_terminal_peer(exec_id, source)?; }
+        ctx.cancel_background_task(&task_id).await?
+    };
     #[serde(rename_all = "camelCase")] direct "list_workspace_hooks", ListWorkspaceHooks { conversation_id: String } => |ctx| {
         let dir = AppContext::active_workspace_dir(&ctx.store.get_conversation(&conversation_id)?)?;
         list_workspace_hooks_for_dir(ctx.store.as_ref(), Path::new(&dir), Some(ctx.data_dir.as_path()))?
@@ -743,19 +776,8 @@ fn lookup_command(name: &str, source: CommandSource) -> AppResult<Option<Command
     else {
         return Ok(None);
     };
-    if entry.loopback_peer_only
-        && matches!(
-            source,
-            CommandSource::Http {
-                loopback_peer: false
-            }
-        )
-    {
-        return Err(AppError::coded(
-            "ACC-040",
-            ErrorClass::UserFixable,
-            format!("'{name}' is only available on the computer running noexp; on this device, enter a key manually"),
-        ));
+    if entry.loopback_peer_only {
+        source.require_loopback(name)?;
     }
     Ok(Some(entry.handler))
 }

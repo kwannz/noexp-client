@@ -274,6 +274,12 @@ export function createIpc(call: CommandInvoker) {
     setConversationPermission: (conversationId: string, mode: A<"set_conversation_permission">["mode"]) =>
       call({ cmd: "set_conversation_permission", args: { conversationId, mode } }),
     executeTerminalCommand: (req: A<"execute_terminal_command">["req"]) => call({ cmd: "execute_terminal_command", args: { req } }),
+    executeInteractiveTerminal: (args: A<"execute_interactive_terminal">) => call({ cmd: "execute_interactive_terminal", args }),
+    listTerminalSessions: () => call({ cmd: "list_terminal_sessions" }),
+    writeTerminal: (execId: string, input: string) => call({ cmd: "write_terminal", args: { execId, input } }),
+    resizeTerminal: (execId: string, size: A<"resize_terminal">["size"]) => call({ cmd: "resize_terminal", args: { execId, size } }),
+    detachTerminal: (execId: string) => call({ cmd: "detach_terminal", args: { execId } }),
+    signalTerminal: (execId: string, signal: A<"signal_terminal">["signal"]) => call({ cmd: "signal_terminal", args: { execId, signal } }),
     cancelTerminalCommand: (execId: string) => call({ cmd: "cancel_terminal_command", args: { execId } }),
     getWorkflowState: (conversationId: string) => call({ cmd: "get_workflow_state", args: { conversationId } }),
     saveWorkflowPlan: (state: A<"save_workflow_plan">["state"]) => call({ cmd: "save_workflow_plan", args: { state } }),

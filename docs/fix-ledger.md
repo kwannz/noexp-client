@@ -2653,3 +2653,15 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 审阅沿用现有回合筛选。每块“接受”以真实 `git apply --cached` 暂存，“拒绝”反向应用到工作文件；后端重新查找完整相同的块，陈旧选择或冲突明确失败。拒绝重命名文件的内容块保留重命名路径和用户索引。三语按钮说明接受会暂存该块。生成器只统一去除声明行尾空格，绑定由 Rust 重新生成。
 
 验证载体：`crates/app/tests/p9_undo.rs` 覆盖真实 SQLite/Git 的撤销、重做、空状态、新分支、随机操作序列，以及两种操作各六个持久化边界的无析构进程退出；重复重启后文件和可见消息一致且标记不重复。`crates/app/tests/p9_undo_live_pi.rs` 直接运行锁定 pi 和真实套接字网关，验证暖池上下文恢复。`crates/drivers/tests/review_hunks.rs` 验证单块暂存、拒绝、陈旧选择、无末尾换行的新文件和重命名文件。`tests/review-hunks-ui.test.mjs` 执行真实 React 组件的三语渲染。原始失败日志包括未知 undo 命令、空撤销产生多余检查点和重命名块无法定位，保留于 `bench/results/p9-undo/`。最终整合与人工验收由整合工作树报告记录，不以自动化测试替代。
+
+<a id="p9-pty"></a>
+
+### P9-PTY：真实交互终端、后台保留审批与退出清理
+
+来源：Phase 9 交互终端验收项。原有命令执行只提供管道输出，不能与真实终端程序交互或调整行列；离开调用方后缺少经明确审批的后台保留流程。
+
+实现：`portable-pty` 只经 `drivers/process.rs` 派生，复用现有终端沙箱和统一 AskGate；xterm 显示真实输出、发送键盘输入并同步 rows/cols。后台保留是固定单次确认，所有权限模式都必须确认。活跃会话可重新选择、停止或强制终止；附着请求断开会取消，获批保留的请求断开后继续完成历史与任务记账。重复执行 ID 在审批前拒绝。桌面退出和 HTTP 服务停止先终止终端，再等待请求收尾。Unix 根据真实 session ID 枚举全部进程组，包含交互 shell 的后台 job；Windows 使用 Job Object，无法加入时拒绝启动。局域网浏览器有三语提示，交互控制、相关审批及通用取消入口都校验真实 peer。
+
+失败与回归：`crates/drivers/tests/pty_sessions.rs` 先因缺少 PTY API 失败；真实 `/bin/sh -i` 后台 job 暴露了仅杀前台/root 进程组会留孤儿的问题（`job-group-red.log`），已由会话进程组枚举修复。`crates/app/tests/pty_commands.rs` 先复现获批后台请求断开后任务永久 running（`disconnect-red.log`），现由独立执行任务收尾。两者共 8 个真实测试覆盖输入、resize、UTF-8 分块、Stop 最后输出排空、空命令、失败、取消、detach 拒绝/批准、重复 ID、LAN 拒绝和进程清理。`tests/terminal-pty.test.mjs` 通过真实 HTTP 服务验证前台/后台子进程及待审批请求在正常退出时全部结束，同时用真实 Ask payload 检查三语渲染；既有 terminal/permissions Node 回归保留。
+
+真机：macOS arm64 上的真实 server + ego lite 已走过空状态、键盘输入、`stty size`（38 × 83）、exit 0、exit 7、后台保留审批、离开再选择及 Kill。通过局域网 IP 访问时，输入框禁用且实际 HTTP 调用返回 `ACC-040`。审批标题与原因已在真实中文界面和三语 SSR 中核验。截图与原始日志保存在当前隔离工作树的 `bench/results/p9-pty/`。Linux/Windows 原生 PTY、打包后的桌面窗口以及真实远程 SSH 未在此分支验收；桌面编译与清理接线受 workspace 编译门禁检查。CLI 两条退出路径由 Phase 9 集成调用 `AppContext::shutdown_terminals()`；本分支不宣称 CLI 已接线。

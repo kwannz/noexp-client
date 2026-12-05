@@ -1,3 +1,6 @@
+//! 职责：集中派生所有受管子进程与交互 PTY。
+//! 边界与依赖：驱动层唯一进程边界，统一维护进程组和输出上限。
+//! 核心不变量：取消及资源释放时终止受管进程树。
 //! The single child-process boundary of the application (INFRA-06).
 //!
 //! Every subprocess the drivers start — git, ssh, ego-browser, cua-driver, `pi`, the
@@ -12,6 +15,10 @@
 //!
 //! A child that exits on its own is not followed by a tree kill: background work it started
 //! on purpose (an OpenSSH ControlPersist master, `git gc --auto`) keeps running as before.
+
+pub(crate) mod pty;
+#[cfg(unix)]
+mod pty_groups;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -912,3 +919,41 @@ async fn wait_for_cancel(rx: Option<&mut watch::Receiver<bool>>) {
 mod tests;
 #[cfg(test)]
 mod tests_cwd;
+
+/// Allocates and starts an interactive child at the same process boundary as pipe children.
+pub(crate) fn spawn_pty(
+    command: portable_pty::CommandBuilder,
+    dimensions: kernel::TerminalSize,
+) -> kernel::AppResult<pty::SpawnedPty> {
+    let pair = portable_pty::native_pty_system()
+        .openpty(pty::size(dimensions.validate()?))
+        .map_err(pty::io_error)?;
+    let reader = pair.master.try_clone_reader().map_err(pty::io_error)?;
+    let writer = pair.master.take_writer().map_err(pty::io_error)?;
+    let child = pair.slave.spawn_command(command).map_err(pty::io_error)?;
+    #[cfg(unix)]
+    let tree = ProcessTree::attach(child.process_id(), "interactive terminal");
+    #[cfg(windows)]
+    let tree = ProcessTree::attach(child.as_raw_handle(), "interactive terminal");
+    #[cfg(windows)]
+    if tree.job.is_none() {
+        let mut child = child;
+        child.kill().map_err(pty::io_error)?;
+        child.wait().map_err(pty::io_error)?;
+        return Err(pty::io_error(
+            "Could not attach interactive terminal to a process job",
+        ));
+    }
+    let control = pty::PtyControl {
+        master: pair.master,
+        killer: child.clone_killer(),
+        tree,
+    };
+    drop(pair.slave);
+    Ok(pty::SpawnedPty {
+        control,
+        reader,
+        writer,
+        child,
+    })
+}

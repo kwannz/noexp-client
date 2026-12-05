@@ -1,3 +1,6 @@
+//! 职责：把真实工作区、Git 和终端驱动接入公共端口。
+//! 边界与依赖：仅向 kernel 暴露能力，不跨驱动复制实现。
+//! 核心不变量：终端命令和交互会话共用同一管理器。
 //! Unified `LocalWorkspaceHost` implementing `kernel::WorkspaceHost`
 //! (`crates/drivers/src/workspace_git/host.rs`).
 
@@ -245,5 +248,33 @@ impl WorkspaceHost for LocalWorkspaceHost {
 
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool> {
         Ok(self.terminal.cancel(exec_id))
+    }
+
+    async fn exec_pty(
+        &self,
+        req: &TerminalExecRequest,
+        policy: &TerminalSandboxPolicy,
+        size: kernel::TerminalSize,
+        on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
+    ) -> AppResult<TerminalExecResult> {
+        self.terminal.exec_pty(req, policy, size, on_chunk).await
+    }
+    fn terminal_sessions(&self) -> Vec<kernel::TerminalSessionInfo> {
+        self.terminal.pty_sessions()
+    }
+    async fn write_terminal(&self, id: &str, input: &str) -> AppResult<()> {
+        self.terminal.write_pty(id, input).await
+    }
+    fn resize_terminal(&self, id: &str, size: kernel::TerminalSize) -> AppResult<()> {
+        self.terminal.resize_pty(id, size)
+    }
+    fn detach_terminal(&self, id: &str) -> AppResult<kernel::TerminalSessionInfo> {
+        self.terminal.detach_pty(id)
+    }
+    fn signal_terminal(&self, id: &str, signal: kernel::TerminalSignal) -> AppResult<()> {
+        self.terminal.signal_pty(id, signal)
+    }
+    fn shutdown_terminals(&self) {
+        self.terminal.shutdown_pty();
     }
 }

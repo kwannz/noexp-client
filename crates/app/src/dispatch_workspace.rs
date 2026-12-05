@@ -238,7 +238,16 @@ impl AppContext {
 
     pub async fn execute_terminal_command(
         &self,
+        req: TerminalExecRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<TerminalExecResult> {
+        self.execute_terminal(req, None, sink).await
+    }
+
+    pub(crate) async fn execute_terminal(
+        &self,
         mut req: TerminalExecRequest,
+        size: Option<kernel::TerminalSize>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<TerminalExecResult> {
         let cmd = req.command.trim().to_string();
@@ -376,7 +385,7 @@ impl AppContext {
             if let Some(ref p) = suggested_prefix {
                 actions_preview.push(format!("session_prefix:{p}"));
             }
-            let ask_req = guard_ask_request(
+            let mut ask_req = guard_ask_request(
                 session_key,
                 category,
                 format!("Run terminal command: {cmd}"),
@@ -386,6 +395,9 @@ impl AppContext {
                 suggested_prefix,
                 actions_preview,
             );
+            if size.is_some() {
+                ask_req.request_id = format!("pty:{}", ask_req.request_id);
+            }
             let request_id = ask_req.request_id.clone();
             let failure = match self
                 .approval_gate
@@ -453,7 +465,18 @@ impl AppContext {
             }));
         });
 
-        let execution = host.exec_terminal_with_policy(&req, &sandbox_policy, Some(on_chunk));
+        let execution = async {
+            match size {
+                Some(size) => {
+                    host.exec_pty(&req, &sandbox_policy, size, Some(on_chunk))
+                        .await
+                }
+                None => {
+                    host.exec_terminal_with_policy(&req, &sandbox_policy, Some(on_chunk))
+                        .await
+                }
+            }
+        };
         tokio::pin!(execution);
         let outcome = tokio::select! {
             biased;
