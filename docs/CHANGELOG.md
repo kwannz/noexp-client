@@ -8,6 +8,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 - P9-HISTORY-PERMISSION：Git 提交的工作区锁复查保留专属权限错误，Plan 模式仍返回 PRM-012。
 - P9-FIRST-RUN-MODE：首次建库显式保存内核 YOLO 默认模式；已有用户的权限模式选择保持不变。
 
+- **P9-BINDINGS-VERIFY, 2026-12-05.** Rust export verification now matches the generator's trailing-whitespace normalization while preserving complete declaration and zero-bigint checks. [Ledger](fix-ledger.md#p9-bindings-verify)
+
 - **P9-HISTORY-UI-WAIT, 2026-12-05.** Real Composer acceptance waits for the completed redo acknowledgement before checking Git and history together, retaining both assertions and avoiding an observation during WAL commit. [Ledger](fix-ledger.md#p9-history-ui-wait)
 
 - **P9-HISTORY-ERROR, 2026-12-05.** Shared history exclusion preserves WKS-060 when an active conversation owns the workspace. Existing real-run refusal and file/HEAD assertions pass unchanged. [Ledger](fix-ledger.md#p9-history-error)

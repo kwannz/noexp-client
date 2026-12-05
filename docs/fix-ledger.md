@@ -2778,3 +2778,10 @@ The shared history lease correctly refused Git commits during a live turn, but i
 ### P9-HISTORY-UI-WAIT: observe the complete redo acknowledgement
 
 The combined real browser suite read conversation history as soon as redo restored the file. WAL intentionally restores Git before committing the history leaf, so that observation could occur mid-operation. The test now waits for the real Composer success acknowledgement, which follows history refresh, then asserts both exact file content and restored assistant history. It still verifies no control command enters model history. Full-suite RED: `bench/results/overhaul/final-test-async-red.log`; real browser GREEN: `p9-async-ui-check.log`. That targeted run also repeats the unchanged isolated Chromium shutdown tests, including the five-second watchdog and crash cases; 7/7 pass. The prior full-suite forced Chromium shutdown remains recorded, not relabeled as success.
+
+
+<a id="p9-bindings-verify"></a>
+
+### P9-BINDINGS-VERIFY: match the generator whitespace normalization
+
+The Phase 9 generator removes trailing whitespace from ts-rs declarations. The independent Rust artifact verifier still compared untrimmed declarations, so the complete Rust run failed on AccountSignInPayload even though gen-bindings --check passed. Its existing cleaner now applies trim_end per line, preserving indentation and all declaration tokens; bigint and complete-declaration checks remain. RED: `bench/results/overhaul/final-rust-complete-preflight.log`, export_all_ts_bindings. GREEN: `p9-bindings-verifier-green.log` contains both the real Rust export test and the exact generated-file check. No generated declaration or product type was altered.

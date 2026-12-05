@@ -130,6 +130,7 @@ fn strip_doc_comments(raw: &str) -> String {
 fn clean_declaration(raw: &str) -> String {
     strip_doc_comments(raw)
         .lines()
+        .map(str::trim_end)
         .filter(|line| {
             let t = line.trim();
             !t.is_empty()
