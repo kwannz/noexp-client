@@ -367,14 +367,19 @@ impl SshManager {
 
     pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
         let cfg = self.store.get_ssh_profile(profile_id)?;
+        let forwards = self.runtime.snapshot(&cfg.id).forwards;
         self.runtime.mark_stopped(&cfg.id);
         let result = self.executor.disconnect(&cfg).await;
+        if let Err(error) = &result {
+            // SSH-033 means the local master is gone but remote work could not be confirmed.
+            if error.code() != kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED {
+                self.runtime.mark_failed(&cfg.id, error.to_string());
+                self.runtime.replace_forwards(&cfg.id, forwards);
+            }
+        }
         self.probe_records().remove(&cfg.id);
-        let summary = self.summary_from_runtime(
-            &cfg,
-            Some(SshHostState::Stopped),
-            result.as_ref().err().map(ToString::to_string),
-        );
+        let summary =
+            self.summary_from_runtime(&cfg, None, result.as_ref().err().map(ToString::to_string));
         self.emit_summary(&summary);
         result.map(|()| summary)
     }

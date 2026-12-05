@@ -1,9 +1,14 @@
+//! 职责：定义跨边界错误、稳定错误码和可呈现的错误载荷。
+//! 边界与依赖：供所有 crate 共用，不依赖驱动或界面实现。
+//! 核心不变量：同一错误码只代表一种含义，错误来源和原因不得丢失。
+
 use serde::{Deserialize, Serialize, Serializer};
 use std::panic::Location;
 use thiserror::Error;
 use ts_rs::TS;
 
 pub const DRAFT_REVISION_CONFLICT: &str = "STO-409";
+pub const SSH_DISCONNECT_REMOTE_UNCONFIRMED: &str = "SSH-033";
 pub type AppResult<T> = Result<T, AppError>;
 
 /// Rewrites Windows `\` separators to `/` so a path reads and compares the same on Win/Unix.

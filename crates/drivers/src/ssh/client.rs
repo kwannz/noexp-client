@@ -1,3 +1,7 @@
+//! 职责：执行真实 OpenSSH 命令、共享连接和端口转发。
+//! 边界与依赖：所有子进程经过统一 process 入口，复用远端任务与主连接清理登记。
+//! 核心不变量：断开必须确认本地主连接结束，失败保留可重试的控制能力。
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -138,7 +142,7 @@ impl MasterCleanupGuard {
         if !matches!(stopped, Ok(true)) {
             tracing::warn!(
                 module = "SSH",
-                code = "SSH-033",
+                code = kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
                 alias = %alias,
                 jobs = job_ids.len(),
                 "Could not confirm remote SSH commands stopped on app exit; they may still be running"
@@ -303,7 +307,7 @@ impl SystemSshExecutor {
         };
         tracing::warn!(
             module = "SSH",
-            code = "SSH-033",
+            code = kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
             alias = %alias,
             jobs = job_ids.len(),
             detail = %detail,
@@ -558,7 +562,6 @@ impl SshDriver for SystemSshExecutor {
 
     async fn disconnect(&self, host: &SshHostConfig) -> AppResult<()> {
         validate_ssh_alias(&host.alias)?;
-        self.cleanup.untrack(&host.alias);
         if !platform_supports_control_master() {
             return Ok(());
         }
@@ -569,6 +572,14 @@ impl SshDriver for SystemSshExecutor {
             running.is_empty() || self.stop_remote_jobs(&host.alias, &running).await;
 
         let sock = control_socket_path_for(&self.socket_dir, &host.alias);
+        #[cfg(unix)]
+        let socket_identity = super::master::socket_identity(&sock)?;
+        let master = super::master::running_pid(
+            &self.binary,
+            &self.build_control_args("check", &host.alias),
+            &sock,
+        )
+        .await?;
         let args = self.build_control_args("exit", &host.alias);
         let res = process::output(
             ProcessSpec::new(&self.binary).args(&args),
@@ -599,22 +610,26 @@ impl SshDriver for SystemSshExecutor {
             Ok(_) => {}
         }
 
-        if sock.exists() {
-            if let Err(err) = fs::remove_file(&sock) {
-                tracing::debug!(
-                    module = "SSH",
-                    code = "SSH-015",
-                    socket = %sock.display(),
-                    error = %err,
-                    "Failed to remove stale SSH control socket"
-                );
-            }
+        if let Some(pid) = master {
+            super::master::wait_for_exit(pid).await?;
         }
+        #[cfg(unix)]
+        if let Some(current) = super::master::socket_identity(&sock)? {
+            if Some(current) != socket_identity {
+                return Err(AppError::Ssh(
+                    "SSH control socket changed during disconnect; retry closing the current connection".into(),
+                ));
+            }
+            fs::remove_file(&sock).map_err(|error| {
+                AppError::Ssh(format!("Cannot remove stopped SSH control socket: {error}"))
+            })?;
+        }
+        self.cleanup.untrack(&host.alias);
         if !remote_stopped {
             // The connection is closed either way; the user must still learn that remote work
             // may outlive it (stop_remote_jobs already logged the detail).
             return Err(AppError::coded(
-                "SSH-033",
+                kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
                 ErrorClass::Transient,
                 format!("{SSH_DISCONNECT_REMOTE_WARNING} [host: {}]", host.alias),
             ));

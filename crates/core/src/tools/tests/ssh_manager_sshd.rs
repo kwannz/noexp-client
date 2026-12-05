@@ -1,6 +1,6 @@
-//! R12 / SSH-01 end to end: `SshManager` with the real `SystemSshExecutor` against a temporary
-//! loopback `/usr/sbin/sshd`. The ControlMaster is killed with SIGKILL and sshd is stopped and
-//! restarted; forwards carry real bytes. Only the backoff timing is shortened.
+//! 职责：验证真实 SSH 连接重建、端口转发与关闭失败的运行态报告。
+//! 边界与依赖：SshManager 使用临时本机 sshd、真实驱动和 SQLite，不替换协议或对象。
+//! 核心不变量：转发传输真实字节；未确认本地关闭时不声称已停止，保留可重试状态。
 
 #[path = "../../../../../tests/support/local_sshd.rs"]
 mod local_sshd;
@@ -35,6 +35,61 @@ fn start_echo_service() -> u16 {
         }
     });
     port
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_local_disconnect_preserves_forward_state_and_reports_failure() {
+    struct Resume(u32);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .args(["-CONT", &self.0.to_string()])
+                .status();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let server = LocalSshd::start(dir.path());
+    let store = Arc::new(
+        SqliteStore::open_with_secret_mode(
+            dir.path().join("app.db"),
+            store::SecretBackendMode::File,
+        )
+        .unwrap(),
+    );
+    let emitted = Arc::new(std::sync::Mutex::new(Vec::<SshHostSummary>::new()));
+    let updates = Arc::clone(&emitted);
+    let mgr = SshManager::new(store, Arc::new(server.executor())).with_status_sink(Arc::new(
+        move |event: RunEvent| {
+            if let RunEvent::SshStatusUpdated(summary) = event {
+                updates.lock().unwrap().push(summary);
+            }
+        },
+    ));
+    let host = mgr.save_profile(&server.host()).await.unwrap();
+    mgr.connect_profile(&host.id, true).await.unwrap();
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let active = mgr
+        .add_port_forward(&host.id, 0, service.local_addr().unwrap().port())
+        .await
+        .unwrap();
+    let master = server.master_pid().unwrap();
+    assert!(std::process::Command::new("kill")
+        .args(["-STOP", &master.to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let paused = Resume(master);
+    let result = mgr.disconnect_profile(&host.id).await;
+    let report = emitted.lock().unwrap().last().cloned().unwrap();
+    let still_accepts = TcpStream::connect(("127.0.0.1", active.forwards[0].local_port)).is_ok();
+    drop(paused);
+    mgr.disconnect_profile(&host.id).await.unwrap();
+    assert!(result.is_err());
+    assert!(still_accepts);
+    assert_eq!(report.state, SshHostState::Failed);
+    assert_eq!(report.forwards, active.forwards);
+    assert!(report.last_error.is_some());
+    assert!(TcpStream::connect(("127.0.0.1", active.forwards[0].local_port)).is_err());
 }
 
 fn free_port() -> u16 {
