@@ -79,7 +79,7 @@ impl Drop for RemoteCommand {
             run.abort();
         }
         kill_matching(&self.marker);
-        for suffix in ["", ".tmp", ".cancel", ".closed"] {
+        for suffix in ["", ".tmp", ".cancel", ".closed", ".finished"] {
             let _ = fs::remove_file(format!("{}{suffix}", self.record.display()));
         }
     }
@@ -250,7 +250,7 @@ impl Drop for ReplyGate {
 }
 
 fn assert_records_removed(command: &RemoteCommand) {
-    for suffix in ["", ".tmp", ".cancel", ".closed"] {
+    for suffix in ["", ".tmp", ".cancel", ".closed", ".finished"] {
         let path = format!("{}{suffix}", command.record.display());
         assert!(
             !Path::new(&path).exists(),

@@ -134,20 +134,24 @@ impl SystemSshExecutor {
         &self.socket_dir
     }
 
-    async fn track_master(&self, alias: &str) -> AppResult<()> {
+    fn has_current_master(&self, alias: &str) -> AppResult<bool> {
         let socket = control_socket_path_for(&self.socket_dir, alias);
-        {
-            let aliases = self
-                .cleanup
-                .active_aliases
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            if let Some(Some(owner)) = aliases.get(alias) {
-                if owner.is_current(&socket)? {
-                    return Ok(());
-                }
-            }
+        let aliases = self
+            .cleanup
+            .active_aliases
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        match aliases.get(alias) {
+            Some(Some(owner)) => owner.is_current(&socket),
+            _ => Ok(false),
         }
+    }
+
+    async fn track_master(&self, alias: &str) -> AppResult<()> {
+        if self.has_current_master(alias)? {
+            return Ok(());
+        }
+        let socket = control_socket_path_for(&self.socket_dir, alias);
         self.cleanup.track(alias, None);
         let owner = super::master::OwnedMaster::capture(
             &self.binary,
@@ -159,10 +163,71 @@ impl SystemSshExecutor {
         Ok(())
     }
 
+    async fn track_master_after_command(&self, alias: &str, command_failed: bool) -> AppResult<()> {
+        if platform_supports_control_master() {
+            if let Err(error) = self.track_master(alias).await {
+                if !command_failed {
+                    return Err(error);
+                }
+                tracing::warn!(
+                    module = "SSH", code = %error.code(), alias, error = %error,
+                    "SSH ownership remains unconfirmed after the command failed"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Runs one short local `ssh` invocation (`-O forward|cancel`, `-G`) under the probe timeout.
     async fn probe_output(&self, args: &[String]) -> Result<std::process::Output, ProcessError> {
         let limits = RunLimits::new(Some(Duration::from_secs(SSH_PROBE_TIMEOUT_SECS)));
         process::output(ProcessSpec::new(&self.binary).args(args), limits).await
+    }
+
+    fn cancelled_before_launch(alias: &str) -> AppError {
+        AppError::Cancelled(format!(
+            "Cancelled SSH command before launch; the remote command was stopped without executing (启动前已取消，未执行远端命令) [host: {alias}]"
+        ))
+    }
+
+    /// Authenticate without admitting user work. A rejected first connection has no job
+    /// to cancel, while an actual remote command exiting 255 still needs full verification.
+    async fn authentication_output(
+        &self,
+        alias: &str,
+        timeout: Duration,
+        cancel_rx: Option<watch::Receiver<bool>>,
+    ) -> AppResult<std::process::Output> {
+        let args = self.build_command_args(
+            alias,
+            "echo noexp_ssh_ok",
+            platform_supports_control_master(),
+        );
+        let limits = RunLimits::new(Some(
+            timeout.min(Duration::from_secs(SSH_PROBE_TIMEOUT_SECS)),
+        ))
+        .cancel_on(cancel_rx);
+        let output = process::output(ProcessSpec::new(&self.binary).args(args), limits).await;
+        self.track_master_after_command(
+            alias,
+            !output.as_ref().is_ok_and(|output| output.status.success()),
+        )
+        .await?;
+        output.map_err(|error| match error {
+            ProcessError::Cancelled { .. } => Self::cancelled_before_launch(alias),
+            error => AppError::Ssh(format!(
+                "SSH connection test failed for {alias}; user command was not executed: {error}"
+            )),
+        })
+    }
+
+    fn raw_output(output: std::process::Output, started: Instant) -> SshRawOutput {
+        SshRawOutput {
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            duration_ms: started.elapsed().as_millis() as u64,
+        }
     }
 
     /// Stops remote groups, then clears only files whose stop receipt was observed locally.
@@ -430,25 +495,25 @@ impl SshDriver for SystemSshExecutor {
         self.ensure_socket_dir()?;
 
         let out = self
-            .run_command(
-                host,
-                "echo noexp_ssh_ok",
+            .authentication_output(
+                &host.alias,
                 Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
                 None,
             )
             .await?;
 
-        if out.exit_code == 0 {
+        if out.status.success() {
             if platform_supports_control_master() {
                 Ok(SshHostState::Connected)
             } else {
                 Ok(SshHostState::DirectAvailable)
             }
         } else {
-            let detail = if !out.stderr.trim().is_empty() {
-                out.stderr.trim().to_string()
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let detail = if !stderr.trim().is_empty() {
+                stderr.trim().to_string()
             } else {
-                format!("exit code {}", out.exit_code)
+                format!("exit code {}", out.status.code().unwrap_or(-1))
             };
             Err(AppError::Ssh(format!(
                 "SSH connection test failed for {}: {detail}",
@@ -537,21 +602,56 @@ impl SshDriver for SystemSshExecutor {
         cancel_rx: Option<watch::Receiver<bool>>,
     ) -> AppResult<SshRawOutput> {
         validate_ssh_alias(&host.alias)?;
+        if cancel_rx
+            .as_ref()
+            .is_some_and(|receiver| *receiver.borrow())
+        {
+            return Err(Self::cancelled_before_launch(&host.alias));
+        }
+        let started = Instant::now();
         self.ensure_socket_dir()?;
 
         let use_mux = platform_supports_control_master();
+        if !use_mux || !self.has_current_master(&host.alias)? {
+            let output = self
+                .authentication_output(&host.alias, timeout, cancel_rx.clone())
+                .await?;
+            if !output.status.success() {
+                return Ok(Self::raw_output(output, started));
+            }
+        }
+        if cancel_rx
+            .as_ref()
+            .is_some_and(|receiver| *receiver.borrow())
+        {
+            return Err(Self::cancelled_before_launch(&host.alias));
+        }
+        let remaining = timeout.checked_sub(started.elapsed()).ok_or_else(|| {
+            AppError::Ssh(format!(
+                "SSH command timed out after {}ms on {}; user command was not executed",
+                timeout.as_millis(),
+                host.alias
+            ))
+        })?;
         let job_id = uuid::Uuid::new_v4().simple().to_string();
         let args =
             self.build_command_args(&host.alias, &wrap_remote_command(&job_id, command), use_mux);
         let mut job = RunningJob::start(&self.cleanup, &host.alias, &job_id);
-        let started = Instant::now();
 
         // The whole local ssh tree is killed on timeout or cancel inside `process::run`.
-        let limits = RunLimits::new(Some(timeout)).cancel_on(cancel_rx);
+        let limits = RunLimits::new(Some(remaining)).cancel_on(cancel_rx);
         let output = match process::output(ProcessSpec::new(&self.binary).args(&args), limits).await
         {
             Ok(output) => {
-                job.complete();
+                // OpenSSH reserves 255 for an SSH error as well as a remote exit of 255.
+                // Only an unambiguous received exit can skip Stop and clear metadata directly.
+                let remote_finished = output.status.code().is_some_and(|code| code != 255);
+                if job.returned(remote_finished) {
+                    let cleanup = self
+                        .stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id))
+                        .await;
+                    job.stopped(cleanup);
+                }
                 Ok(output)
             }
             Err(err @ ProcessError::Spawn { .. }) => {
@@ -591,33 +691,11 @@ impl SshDriver for SystemSshExecutor {
             }
         };
 
-        if use_mux {
-            if let Err(error) = self.track_master(&host.alias).await {
-                if output.is_ok() {
-                    return Err(error);
-                }
-                tracing::warn!(
-                    module = "SSH",
-                    code = %error.code(),
-                    alias = %host.alias,
-                    error = %error,
-                    "SSH ownership remains unconfirmed after the command failed"
-                );
-            }
-        }
+        self.track_master_after_command(&host.alias, output.is_err())
+            .await?;
         let output = output?;
 
-        let duration_ms = started.elapsed().as_millis() as u64;
-        let exit_code = output.status.code().unwrap_or(-1);
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-
-        Ok(SshRawOutput {
-            exit_code,
-            stdout,
-            stderr,
-            duration_ms,
-        })
+        Ok(Self::raw_output(output, started))
     }
 
     async fn forward_port(

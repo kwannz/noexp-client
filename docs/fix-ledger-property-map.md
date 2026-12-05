@@ -1,27 +1,27 @@
 # 修复台账全量处置与属性测试映射表（Phase 8A + 后续整合）
 
-> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`363 / 363`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
+> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`364 / 364`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
 
 ## 1. 提取口径与双向对账说明
 
 - **基线演进对账（`269 -> 325`）：** 阶段 0 规划基线（`main @ 39cab433`）统计为 `269` 个编号（历史主表 `86` 条 + 历史集成块未拆分行 `20` 条 + 详细 H3 条目 `163` 条）。经阶段 2–7 落地新增 `45` 条台账（`STO-SQUASH-01` 至 `GIT-DIFF-01`），并将集成块复合单元格（`UI-Audit-1 / UI-Audit-7`、`B-Files-1/2`）、尾随集成项（`SEC-F4b-1`、`DESK-URL`）及具备独立锚点/四级标题的子编号（`CREAO-UI-01a..d`、`INFRA-01c`、`XC-07b`、`XC-07c`）全部逐一展开后，Phase 8A 交接时 `docs/fix-ledger.md` 唯一台账编号总数为 **`325` 条**（历史主表 `86` + 历史集成块 `22` + 详细 H3/H4/子条目 `217` = `325`）。文首 `GW-01..GATE-01` 共 `16` 个顶层需求分组索引号属于需求目录而非台账条目；同一编号的多轮修复小节（如 `#alias-del-01-desktop-model`、`#*-fix`、`#plat-update-01-regression`）均合并归入对应主编号并在说明列显式标注锚点。
 - **四桶诚实处置定义（`bucket`）：**
   - `property`（**`81` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
-  - `contract`（**`211` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
+  - `contract`（**`212` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
   - `static`（**`36` 条**）：由 `node scripts/check.mjs --strict`（22 项阻断级静态门禁）、`scripts/metrics.mjs`、`rustfmt` 或编译期特性门禁在构建/提交前静态阻断的架构与治理约束。
   - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；表中指向当前磁盘上真实存在的相关契约或静态门禁，并逐项说明其覆盖范围。编号与载体映射完整不代表历史功能全部通过；当前未承接的自动压缩与超窗恢复能力见 `CTX-TRIG-01`、`CTX-OVF-01`。
 
-Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`、`P9-PTY-STREAM`、`P9-CLI-HARDEN`、`P9-GATE-MIGRATION`、`P9-CLI-INPUT`、`P9-HISTORY-ERROR`、`P9-HISTORY-UI-WAIT`、`P9-BINDINGS-VERIFY`、`P9-MEMORY-BENCH`、`P9-ASK-SNAPSHOT`、`P9-MEMORY-ISOLATION`、`P9-CONTEXT-ROLE`、`P9-UI-NAVIGATION`、`P9-WORKFLOW-SNAPSHOT`，整合另新增 `SSH-CLOSE-01`、`SSH-OWNED-01`、`SSH-SHUTDOWN-01`，本地密钥存储新增 `STO-NO-KEYCHAIN-01`，另新增测试故障注入修复 `TEST-SQLITE-LOCK-01`，另新增工作流等待修复 `P9-WORKFLOW-RUN-WAIT`，另新增 SSH 取消与清理修复 `SSH-CANCEL-START-01`，另新增浏览器测试收尾修复 `TEST-CDP-FETCH-LIFETIME-01`，当前合计 363 条。
+Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`、`P9-PTY-STREAM`、`P9-CLI-HARDEN`、`P9-GATE-MIGRATION`、`P9-CLI-INPUT`、`P9-HISTORY-ERROR`、`P9-HISTORY-UI-WAIT`、`P9-BINDINGS-VERIFY`、`P9-MEMORY-BENCH`、`P9-ASK-SNAPSHOT`、`P9-MEMORY-ISOLATION`、`P9-CONTEXT-ROLE`、`P9-UI-NAVIGATION`、`P9-WORKFLOW-SNAPSHOT`，整合另新增 `SSH-CLOSE-01`、`SSH-OWNED-01`、`SSH-SHUTDOWN-01`，本地密钥存储新增 `STO-NO-KEYCHAIN-01`，另新增测试故障注入修复 `TEST-SQLITE-LOCK-01`，另新增工作流等待修复 `P9-WORKFLOW-RUN-WAIT`，另新增 SSH 取消与清理修复 `SSH-CANCEL-START-01`，另新增浏览器测试收尾修复 `TEST-CDP-FETCH-LIFETIME-01`，另新增取消收尾修复 `SSH-CANCEL-SETTLE-01`，当前合计 364 条。
 
 ## 2. 分类汇总统计
 
 | 统计维度 | 桶 / 类别名称 | 条目数 |
 |---|---|---:|
 | 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 81 |
-| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 211 |
+| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 212 |
 | 处置桶 `static` | `pnpm check` 22 项阻断规则与代码预算门禁 | 36 |
 | 处置桶 `retired` | 随旧内核/旧迁移删除退役（保留现存相关验证载体） | 35 |
-| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **363** |
+| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **364** |
 
 | 类别编号 | 十大 Bug 类别 | 条目数 | Phase 8 核心属性测试套件 |
 |---|---|---:|---|
@@ -32,11 +32,11 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 5 | 类别 5：并发、顺序与前端竞态 | 18 | `tests/props/run-store.prop.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 6 | 类别 6：安全、沙箱隔离、SSRF 与脱敏 | 38 | `crates/kernel/tests/ledger_redact_props.rs`、`crates/core/tests/ledger_security_props.rs` |
 | 7 | 类别 7：密钥文件与 OAuth 生命周期 | 15 | `crates/store/tests/ledger_secrets_props.rs` |
-| 8 | 类别 8：SSH、浏览器（Ego）、cua-driver、终端与 Git 驱动 | 44 | `crates/drivers/tests/ledger_drivers_props.rs`、`crates/net/tests/ledger_net_props.rs` |
+| 8 | 类别 8：SSH、浏览器（Ego）、cua-driver、终端与 Git 驱动 | 45 | `crates/drivers/tests/ledger_drivers_props.rs`、`crates/net/tests/ledger_net_props.rs` |
 | 9 | 类别 9：UI 状态、GTM 恢复、斜杠命令、草稿、LAN 与三语 i18n | 98 | `tests/props/ledger-ui-props.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 10 | 类别 10：架构边界与治理规则 | 60 | `scripts/check.mjs`（22/22 阻断门禁）、`scripts/metrics.mjs` |
 
-## 3. 全量 363 条台账逐项处置映射表
+## 3. 全量 364 条台账逐项处置映射表
 
 | 台账编号 | 类别 | 处置桶 | 验证载体（磁盘实存文件 `::` 测试或门禁标识） | 处置与不变量说明 |
 |---|---:|---|---|---|
@@ -403,3 +403,4 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `P9-WORKFLOW-RUN-WAIT` | 5 | `contract` | `tests/creao-workflow-run-real.test.mjs::[P9-WORKFLOW-RUN-WAIT]`、`tests/workflow-snapshots-real.test.mjs::[P9-WORKFLOW-RUN-WAIT]` | 真实延迟审批期间保留运行命令；按会话等待并保留命令原修订，错误仍可见，其他会话独立，改版和重复执行由后端拒绝 |
 | `SSH-CANCEL-START-01` | 8 | `contract` | `crates/drivers/tests/ssh_cancel_admission.rs::cancelling_before_remote_registration_cannot_launch_the_command_later`、`crates/drivers/tests/ssh_cancel_records.rs::partial_batch_cleanup_forgets_only_confirmed_jobs_and_later_retry_finishes`、`crates/drivers/tests/ssh_cancel_records.rs::lost_stop_receipts_replay_without_forgetting_jobs_when_their_local_channels_exit` | 真实延迟远端登记时取消不迟发；完整PID、组退出确认、逐任务清理与失败重试保留归属 |
 | `TEST-CDP-FETCH-LIFETIME-01` | 10 | `contract` | `tests/chromium-fetch-lifetime.test.mjs::[TEST-CDP-FETCH-LIFETIME-01]`、`tests/p9-chrome-real.test.mjs::[P9-CHROME]` | 真实 CDP 回调先结算再停用；迟到请求释放、错误继续可见，通知失败与三语验收不放宽 |
+| `SSH-CANCEL-SETTLE-01` | 8 | `contract` | `crates/drivers/tests/ssh_cancel_settle.rs::already_cancelled_input_never_dispatches_or_leaves_a_remote_cleanup_job`、`crates/drivers/tests/ssh_cancel_settle.rs::cancellation_after_remote_natural_exit_still_reclaims_the_completed_job`、`crates/drivers/tests/ssh_cancel_settle.rs::first_user_command_can_be_trusted_and_retried_without_an_unstarted_job` | 启动前不派发；自然完成保存正面证据并等待整组退出；首次认证不留下幽灵任务，输出、原预算与失败重试保留 |

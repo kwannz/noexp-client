@@ -159,7 +159,7 @@ impl Drop for AdmissionGate {
         kill_matching(&self.marker);
         if self.dir.join("original").exists() {
             let record = self.record();
-            for suffix in ["", ".tmp", ".cancel", ".closed"] {
+            for suffix in ["", ".tmp", ".cancel", ".closed", ".finished"] {
                 let _ = fs::remove_file(format!("{}{suffix}", record.display()));
             }
         }
@@ -275,7 +275,7 @@ async fn unconfirmed_cancel_keeps_late_admission_blocked_and_cleanup_retryable()
     exec.disconnect(&host)
         .await
         .expect("the next connection has no old jobs");
-    for suffix in ["", ".tmp", ".cancel", ".closed"] {
+    for suffix in ["", ".tmp", ".cancel", ".closed", ".finished"] {
         let path = format!("{}{suffix}", gate.record().display());
         assert!(
             !Path::new(&path).exists(),

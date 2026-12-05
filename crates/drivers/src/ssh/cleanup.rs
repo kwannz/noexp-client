@@ -234,6 +234,13 @@ impl RunningJob {
         }
     }
 
+    pub(super) fn returned(&mut self, remote_finished: bool) -> bool {
+        self.completion = JobCompletion::Retained;
+        self.cleanup
+            .jobs
+            .claim_returned(&self.alias, &self.job_id, remote_finished)
+    }
+
     pub(super) fn complete(&mut self) {
         self.completion = JobCompletion::Confirmed;
     }

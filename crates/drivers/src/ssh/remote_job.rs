@@ -87,7 +87,14 @@ fi
 umask "$u"
 /bin/sh -c "$2"
 s=$?
-rm -f "$p"
+if [ -f "$p" ] && [ ! -L "$p" ] && [ -O "$p" ] &&
+   [ ! -e "$p.finished" ] && [ ! -L "$p.finished" ]; then
+    ln "$p" "$p.finished" 2>/dev/null
+fi
+if [ ! -f "$p.finished" ] || [ -L "$p.finished" ] || ! [ "$p" -ef "$p.finished" ]; then
+    rm -f "$p"
+    echo 'Cannot publish remote SSH completion record; remote completion remains unconfirmed' >&2
+fi
 exit "$s""#;
     format!(
         "exec /bin/sh -c {} noexp {} {}",
@@ -110,10 +117,17 @@ for p do
     if [ -f "$p.closed" ] && [ ! -L "$p.closed" ] && [ "$c" -ef "$p.closed" ]; then
         printf '%s\n' "$p"; continue
     fi
-    g=; before_start=0; i=0
+    g=; wait_only=0; i=0
     while [ "$i" -lt 50 ]; do
+        if [ -e "$p.finished" ] || [ -L "$p.finished" ]; then
+            if [ -f "$p" ] && [ ! -L "$p" ] && [ -O "$p" ] &&
+               [ -f "$p.finished" ] && [ ! -L "$p.finished" ] && [ "$p" -ef "$p.finished" ]; then
+                IFS= read -r g < "$p"; wait_only=1
+            fi
+            break
+        fi
         if IFS= read -r ack < "$c"; then
-            case "$ack" in stopped:*) g=${ack#stopped:}; before_start=1; break;; esac
+            case "$ack" in stopped:*) g=${ack#stopped:}; wait_only=1; break;; esac
         fi
         if [ -f "$p" ] && [ ! -L "$p" ] && [ -O "$p" ]; then
             IFS= read -r g < "$p"; break
@@ -122,12 +136,12 @@ for p do
     done
     case "$g" in ''|*[!0-9]*) r=3; continue;; esac
     if ! [ "$g" -gt 1 ] 2>/dev/null; then r=3; continue; fi
-    if [ "$before_start" -eq 0 ]; then kill -s TERM -- "-$g" 2>/dev/null; fi
+    if [ "$wait_only" -eq 0 ]; then kill -s TERM -- "-$g" 2>/dev/null; fi
     i=0
     while kill -0 -- "-$g" 2>/dev/null && [ "$i" -lt 20 ]; do
         sleep 0.1; i=$((i+1))
     done
-    if [ "$before_start" -eq 0 ]; then kill -s KILL -- "-$g" 2>/dev/null; fi
+    if [ "$wait_only" -eq 0 ]; then kill -s KILL -- "-$g" 2>/dev/null; fi
     sleep 0.05
     if kill -0 -- "-$g" 2>/dev/null; then
         r=1
@@ -149,7 +163,7 @@ pub(super) fn clear_remote_jobs_script(job_ids: &[String]) -> String {
     remote_script(
         r#"r=0
 for p do
-    if rm -f "$p.cancel" && rm -f "$p" "$p.tmp" "$p.closed"; then
+    if rm -f "$p.cancel" && rm -f "$p" "$p.tmp" "$p.closed" "$p.finished"; then
         printf '%s\n' "$p"
     else
         r=1
@@ -215,6 +229,24 @@ impl RemoteJobs {
                 jobs.remove(alias);
             }
         }
+    }
+
+    /// A received remote exit permits normal metadata cleanup only while no Stop owns the
+    /// job. SSH's ambiguous transport exit keeps the full group-verification requirement.
+    pub(super) fn claim_returned(&self, alias: &str, job_id: &str, remote_finished: bool) -> bool {
+        let mut all = self.lock();
+        let Some(state) = all.get_mut(alias).and_then(|jobs| jobs.get_mut(job_id)) else {
+            return false;
+        };
+        if *state != JobState::Running {
+            return false;
+        }
+        *state = if remote_finished {
+            JobState::Stopped
+        } else {
+            JobState::Stopping
+        };
+        true
     }
 
     pub(super) fn begin_stage(
