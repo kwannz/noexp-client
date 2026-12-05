@@ -620,3 +620,6 @@ async fn reports_fallback_before_http_even_if_http_fails() {
     assert!(error.retryable);
     shutdown.send(()).expect("stop");
 }
+
+#[path = "pe10_utf8_tests.rs"]
+mod pe10_utf8;

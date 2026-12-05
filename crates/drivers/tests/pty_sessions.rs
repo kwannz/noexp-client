@@ -312,3 +312,61 @@ async fn stop_delivers_term_and_drains_the_shells_final_output() {
     assert!(output.lock().unwrap().contains("stopped"));
     assert!(terminal.pty_sessions().is_empty());
 }
+
+#[test]
+fn pe10_arbitrary_utf8_chunks_survive_real_pty_reads() {
+    use proptest::prelude::*;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let strategy = (
+        prop::collection::vec(
+            prop::sample::select(vec!['中', '文', '😀', 'e', '\u{301}', '\u{200d}']),
+            1..10,
+        ),
+        1usize..7,
+    );
+    proptest::test_runner::TestRunner::new(ProptestConfig {
+        cases: 64,
+        failure_persistence: None,
+        ..Default::default()
+    })
+    .run(&strategy, |(chars, size)| {
+        runtime.block_on(async {
+            let text: String = chars.into_iter().collect();
+            let command = text
+                .as_bytes()
+                .chunks(size)
+                .map(|chunk| {
+                    let escaped = chunk
+                        .iter()
+                        .map(|byte| format!("\\{byte:03o}"))
+                        .collect::<String>();
+                    format!("printf '{escaped}'; sleep 0.002")
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            let dir = tempfile::tempdir().unwrap();
+            let terminal = ManagedTerminal::new();
+            let policy = TerminalSandboxPolicy::for_workspace(Some(dir.path().into()), None, false);
+            let shown = Arc::new(Mutex::new(String::new()));
+            let captured = shown.clone();
+            let output = terminal
+                .exec_pty(
+                    &request(dir.path().to_str().unwrap(), "pe10-utf8", &command),
+                    &policy,
+                    TerminalSize { rows: 24, cols: 80 },
+                    Some(Arc::new(move |_, text| {
+                        captured.lock().unwrap().push_str(text)
+                    })),
+                )
+                .await
+                .unwrap();
+            assert_eq!(output.stdout, text);
+            assert_eq!(*shown.lock().unwrap(), text);
+        });
+        Ok(())
+    })
+    .unwrap();
+}

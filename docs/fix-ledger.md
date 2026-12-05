@@ -3321,3 +3321,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-COUNTERS-01：续传用量以宽整数参考值验证饱和累加与超窗聚合
 
 来源：PE10-INTEGRATION-01。真实 HTTP/SSE 协议对端运行生产 stream_turn，固定四轮极值与 512 组随机用量覆盖 u32 饱和、逐请求用量保留、早期 context_overflow 不被末轮覆盖；原实现通过，没有为测试修改计算逻辑。
+
+
+<a id="pe10-utf8-01"></a>
+
+### PE10-UTF8-01：流式 Unicode 分片与真实 PTY 跨缓冲边界保持原字节
+
+来源：PE10-INTEGRATION-01。SSE 任意 Unicode/分片 512 例及固定分片测试、64 字符缓存键边界，真实 PTY 分次写入 64 例中文、emoji、组合与 ZWJ 字符；与已合入的 256B WS 诊断截断属性测试共同覆盖字符边界。
