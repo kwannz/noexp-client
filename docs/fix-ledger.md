@@ -3023,3 +3023,14 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 十轮 PTY 缩放验收。捕获真正 window error 后发现每次 Composer 宽度变化都在 ResizeObserver 回调内修改被观察元素高度，引发 undelivered notifications。真实多行草稿与六次窗口缩放回归先失败，见 `bench/results/app-eval/baseline/resize-observer-red.log`。
 
 将宽度变化后的高度适配推迟到下一帧，卸载/下一次调整时取消旧帧；不屏蔽 ResizeObserver 错误、不降低断言。共享验收同时监听 window error、unhandledrejection、CDP 异常、控制台 error 与静态资源失败。三项真实回归通过，见 `bench/results/app-eval/resize-and-pty-green.log`；十轮 PTY 完整通过，见 `bench/results/app-eval/terminal-ten-green.log`。
+
+
+<a id="app-qa-review-index-01"></a>
+
+### APP-QA-REVIEW-INDEX-01：只读审阅刷新改写 Git 索引缓存
+
+来源：APP-QA-BENCH-01 多文件修改、逐块 Accept/Reject 后执行 undo/redo 的真实浏览器测试。工作区文件按检查点替换后，Review 的 `git diff` 刷新会更新用户索引中的 inode/时间缓存，虽不改变暂存内容，仍违反只读索引逐字节不变的约束。
+
+新增独立驱动回归先失败：以相同内容替换真实文件 inode，再读取实际审阅 diff 并比较索引原始字节，见 `bench/results/app-eval/baseline/review-index-red.log`。Git 的 `--no-optional-locks` 单独不足以阻止 diff 自动刷新，已用四组真实命令比对确认。统一 Git 调用禁用 `diff.autoRefreshIndex`，只读 review_patch 同时保留无可选锁；不影响显式 Accept Hunk 的正常暂存、权限检查或历史 WAL。该配置仅控制 diff 的自动缓存更新，参见 [Git 官方说明](https://git-scm.com/docs/diff-config.html)。
+
+驱动完整文件回归与真实浏览器多文件流程通过，见 `review-index-green.log` 和 `multifile-review-green.log`。浏览器分别验证 Accept/Reject 结果、另一文件不被误改、实际索引内容，以及审阅后 undo/redo 两次操作的索引字节不变。

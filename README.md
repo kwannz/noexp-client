@@ -1,5 +1,7 @@
 # noexp
 
+Read-only review refreshes preserve Git index bytes, including after undo/redo replaces files. Explicit hunk acceptance still stages only that hunk. [APP-QA-REVIEW-INDEX-01](docs/fix-ledger.md#app-qa-review-index-01)
+
 Workflow and background task refreshes retain live changes when older responses arrive late. Plan mutations return the current stored plan, and failed refreshes preserve known state with a visible error. Approvals use the same snapshot reader. [P9-WORKFLOW-SNAPSHOT](docs/fix-ledger.md#p9-workflow-snapshot)
 
 Dynamic workspace rules stay attached to the user attachment or successful file result that loaded them. Project content keeps its original message role and cannot be promoted into system instructions. [P9-CONTEXT-ROLE](docs/fix-ledger.md#p9-context-role)

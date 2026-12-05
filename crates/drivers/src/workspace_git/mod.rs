@@ -1,9 +1,6 @@
-//! T3 Git Worktree, Diff, and Non-Destructive Turn Checkpoint driver
-//! (`crates/drivers/src/workspace_git/mod.rs`).
-//!
-//! All `git` invocations use pure argument arrays (zero shell interpolation), explicit `--`
-//! option terminators, strict branch-name validation, `GIT_TERMINAL_PROMPT=0`, and Windows
-//! `\\?\` verbatim path prefix stripping.
+//! 职责：提供 Git 工作树、差异审阅与非破坏性回合存档的本地驱动。
+//! 边界与依赖：统一进程层执行纯参数数组，严格校验路径和分支，不使用 shell 插值。
+//! 核心不变量：只读查询不改用户索引；写入与存档保持各自所有权及 HEAD/index 约束。
 
 pub mod checkpoint;
 pub mod commit;
@@ -195,6 +192,7 @@ async fn run_git_capped(
     let git_bin = resolve_git_binary();
     let mut spec = ProcessSpec::new(&git_bin)
         .current_dir_handle(directory, cwd)
+        .args(["-c", "diff.autoRefreshIndex=false"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
@@ -394,6 +392,7 @@ pub async fn create_worktree(root_path: &str, branch_name: &str) -> AppResult<(S
 /// patch format must not depend on user diff configuration.
 async fn review_patch(dir: &Path, base: Option<&str>) -> AppResult<String> {
     let mut args = vec![
+        "--no-optional-locks",
         "diff",
         "--no-color",
         "--no-ext-diff",

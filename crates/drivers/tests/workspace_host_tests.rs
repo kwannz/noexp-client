@@ -1,9 +1,6 @@
-//! Integration tests for `drivers::LocalWorkspaceHost` (`kernel::WorkspaceHost`):
-//! 1. Managed local terminal: cwd binding, streaming stdout/stderr chunks, `< 1s` forced kill
-//!    of silent `sleep 30` by `exec_id`, timeout enforcement, and large-output/truncation bounds.
-//! 2. Real temporary `git init` repository: `inspect_workspace` (branch, dirty count, `CLAUDE.md`/
-//!    `AGENTS.md`), `create_worktree` isolation & injection rejection, `git_diff` (tracked +
-//!    untracked), non-destructive `create_checkpoint` + exact `rollback_checkpoint`.
+//! 职责：通过真实终端与 Git 仓库验证本地工作区驱动。
+//! 边界与依赖：使用临时目录、真实命令与 LocalWorkspaceHost，不替换被测驱动。
+//! 核心不变量：取消和超时回收进程，存档与只读审阅不改 HEAD 或用户索引。
 
 use std::fs;
 use std::path::Path;
@@ -445,4 +442,21 @@ async fn commit_selection_and_single_file_revert_accept_windows_separators() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn app_qa_review_read_keeps_index_bytes_after_same_content_replacement() {
+    let repo = init_temp_git_repo();
+    let file = repo.path().join("app.txt");
+    let replacement = repo.path().join("replacement.txt");
+    fs::write(&replacement, fs::read(&file).expect("original bytes")).expect("replacement");
+    fs::rename(&replacement, &file).expect("replace inode without changing content");
+    let index = repo.path().join(".git/index");
+    let before = fs::read(&index).expect("index before review");
+    let diff = LocalWorkspaceHost::new()
+        .git_diff(&repo.path().to_string_lossy())
+        .await
+        .expect("read review diff");
+    assert!(diff.is_empty());
+    assert_eq!(fs::read(index).expect("index after review"), before);
 }
