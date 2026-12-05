@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-OUTBOUND-CONTRACT-01, 2026-12-06.** 出站安全基准逐字验证带修复指引的未知命令正文。[台账](fix-ledger.md#pe10-outbound-contract-01)
+
 - **PE10-DEPENDENCY-01, 2026-12-06.** 主机名复用现有系统库，移除 drivers 的 gethostname 直接依赖。[台账](fix-ledger.md#pe10-dependency-01)
 
 - **PE10-WS-NOTICE-CONTRACT-01, 2026-12-06.** WS 降级代理契约逐字验证合入后的统一通知。[台账](fix-ledger.md#pe10-ws-notice-contract-01)

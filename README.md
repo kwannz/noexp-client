@@ -1,5 +1,7 @@
 # noexp
 
+出站安全基准逐字验证带修复指引的未知命令正文。[PE10-OUTBOUND-CONTRACT-01](docs/fix-ledger.md#pe10-outbound-contract-01)
+
 主机名复用现有系统库，移除 drivers 的 gethostname 直接依赖。[PE10-DEPENDENCY-01](docs/fix-ledger.md#pe10-dependency-01)
 
 WS 降级代理契约逐字验证合入后的统一通知。[PE10-WS-NOTICE-CONTRACT-01](docs/fix-ledger.md#pe10-ws-notice-contract-01)

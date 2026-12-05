@@ -3496,3 +3496,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-DEPENDENCY-01：主机名复用现有系统库，移除 drivers 的 gethostname 直接依赖
 
 来源：PE10-INTEGRATION-01。保持原有主机名清理与设备建议行为，Unix 复用 rustix uname，Windows 复用 windows-sys GetComputerNameExW；失败记录 ACC-041 与修复动作，不新增系统库依赖。真实 uname 对照、五目标 drivers 测试编译的 -D warnings，以及包含 official 和 gray 的完整 pnpm test 均通过后才提交。仅删除一条直接依赖边：gethostname 仍由 x11rb 间接使用；dunce 和 glob 因既有 Windows 路径安全与匹配语义保留，不声称包总数减少。
+
+
+<a id="pe10-outbound-contract-01"></a>
+
+### PE10-OUTBOUND-CONTRACT-01：出站安全基准逐字验证带修复指引的未知命令正文
+
+来源：PE10-INTEGRATION-01。非 quick 全量基准先复现 D8a 必过项失败：已删除的 telemetry 命令仍被拒绝，真实 canary 零命中且正向网关控制成功，但旧完整错误预期未包含 PE10-INPUT-01 的修复指引。只扩充该逐字相等预期，保留 HTTP 404、STO-404、地址策略、零 canary 与正向一请求断言。原 D 组真实服务/套接字复跑全部通过。生产代码和正式测试入口均未修改；8 个旧评分项失败与 4ecdfc6f 非 quick 基线相同，继续如实保留。

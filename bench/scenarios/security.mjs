@@ -165,7 +165,7 @@ export async function runSecurity(ctx) {
           flushStatus: flushRes.status,
           code: flushRes.json?.code ?? null,
           policyBlocked: isPolicyCode(flushRes) || (flushRes.status === 404 && flushRes.json?.code === "STO-404" &&
-            flushRes.json?.detail === `Unknown command: ${saveRes.status === 200 ? "flush_telemetry_now" : "save_telemetry_config"}`),
+            flushRes.json?.detail === `Unknown command: ${saveRes.status === 200 ? "flush_telemetry_now" : "save_telemetry_config"}; send a supported command name, for example get_config, list_conversations or get_conversation_tree`),
           body: flushRes.text.slice(0, 180),
         };
       }
