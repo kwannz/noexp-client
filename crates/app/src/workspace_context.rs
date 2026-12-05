@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use core::guard::workspace_files::{protected, WorkspaceDirectory, WorkspaceFileContent};
 use glob::{MatchOptions, Pattern};
-use kernel::{AppError, AppResult, MentionTarget, WorkspaceMentionIndex};
+use kernel::{AppError, AppResult, MentionTarget, StructuredDiff, WorkspaceMentionIndex};
 
 use crate::AppContext;
 
@@ -28,6 +28,10 @@ fn relative(root: &Path, raw: &str) -> AppResult<Option<PathBuf>> {
     } else {
         path
     };
+    let path: PathBuf = path
+        .components()
+        .filter(|c| *c != Component::CurDir)
+        .collect();
     if path.as_os_str().is_empty()
         || path
             .components()
@@ -37,25 +41,23 @@ fn relative(root: &Path, raw: &str) -> AppResult<Option<PathBuf>> {
             "Context paths must stay inside the workspace".into(),
         ));
     }
-    if let Some(reason) = protected(path) {
+    if let Some(reason) = protected(&path) {
         return Err(AppError::InvalidInput(reason));
     }
-    Ok(Some(path.to_owned()))
+    Ok(Some(path))
 }
 
 fn index(root: &Path, managed: bool, start: Option<&str>) -> AppResult<WorkspaceMentionIndex> {
     let mut pending = VecDeque::from([start.unwrap_or("").to_owned()]);
     let mut targets = Vec::new();
+    let mut visited = 0;
     while let Some(path) = pending.pop_front() {
-        for entry in directory(root, managed)?.entries(Some(&path), &[])? {
+        let scanned =
+            directory(root, managed)?.entries_limited(Some(&path), &[], MAX_INDEX - visited)?;
+        visited += scanned.visited;
+        for entry in scanned.entries {
             if entry.is_dir && EXCLUDED_DIRS.contains(&entry.name.as_str()) {
                 continue;
-            }
-            if targets.len() == MAX_INDEX {
-                return Ok(WorkspaceMentionIndex {
-                    targets,
-                    truncated: true,
-                });
             }
             if entry.is_dir {
                 pending.push_back(entry.rel_path.clone());
@@ -67,6 +69,12 @@ fn index(root: &Path, managed: bool, start: Option<&str>) -> AppResult<Workspace
                     path: entry.rel_path,
                 });
             }
+        }
+        if scanned.truncated {
+            return Ok(WorkspaceMentionIndex {
+                targets,
+                truncated: true,
+            });
         }
     }
     Ok(WorkspaceMentionIndex {
@@ -148,8 +156,13 @@ pub(crate) fn rules_for_paths(root: &Path, managed: bool, paths: &[String]) -> A
     let mut files = Vec::new();
     let mut ancestors = BTreeSet::new();
     for raw in paths {
-        let Some(path) = relative(root, raw)? else {
-            continue;
+        let path = match relative(root, raw) {
+            Ok(Some(path)) => path,
+            Ok(None) => continue,
+            Err(err) => {
+                tracing::debug!(module = "WKS", error = %err, "Ignoring an ineligible context-file candidate");
+                continue;
+            }
         };
         for parent in path.parent().into_iter().flat_map(Path::ancestors) {
             ancestors.insert(parent.join("AGENTS.md"));
@@ -159,23 +172,30 @@ pub(crate) fn rules_for_paths(root: &Path, managed: bool, paths: &[String]) -> A
     if files.is_empty() {
         return Ok(String::new());
     }
-    let mut blocks = Vec::new();
+    let mut text = String::new();
     for rule in ancestors {
-        if let Some(text) = read_optional(root, managed, &rule)? {
-            blocks.push(format!("{}:\n{text}", rule.display()));
+        if let Some(body) = read_optional(root, managed, &rule)? {
+            append_rule(&mut text, &rule, &body)?;
         }
     }
     let rules_dir = root.join(".noexp/rules");
     match std::fs::symlink_metadata(&rules_dir) {
         Ok(_) => {
-            for entry in directory(root, managed)?.entries(Some(".noexp/rules"), &[])? {
+            let scanned =
+                directory(root, managed)?.entries_limited(Some(".noexp/rules"), &[], MAX_INDEX)?;
+            if scanned.truncated {
+                return Err(AppError::InvalidInput(
+                    "Workspace rule scan reached the 10000-entry limit".into(),
+                ));
+            }
+            for entry in scanned.entries {
                 if entry.is_dir || !entry.name.ends_with(".md") {
                     continue;
                 }
-                let Some(text) = read_optional(root, managed, Path::new(&entry.rel_path))? else {
+                let Some(rule) = read_optional(root, managed, Path::new(&entry.rel_path))? else {
                     continue;
                 };
-                let (patterns, body) = rule_body(&text)?;
+                let (patterns, body) = rule_body(&rule)?;
                 let options = MatchOptions {
                     case_sensitive: true,
                     require_literal_separator: true,
@@ -186,20 +206,33 @@ pub(crate) fn rules_for_paths(root: &Path, managed: bool, paths: &[String]) -> A
                         .iter()
                         .any(|path| patterns.iter().any(|p| p.matches_path_with(path, options)))
                 {
-                    blocks.push(format!("{}:\n{body}", entry.rel_path));
+                    append_rule(&mut text, Path::new(&entry.rel_path), body)?;
                 }
             }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err(err.into()),
     }
-    let text = blocks.join("\n\n");
-    if text.len() > MAX_CONTEXT {
+    Ok(text)
+}
+
+fn append_rule(text: &mut String, path: &Path, body: &str) -> AppResult<()> {
+    let block = format!("{}:\n{body}", path.display());
+    let separator = if text.is_empty() { "" } else { "\n\n" };
+    if text.len() + separator.len() + block.len() > MAX_CONTEXT {
         return Err(AppError::InvalidInput(
             "Matching workspace instructions exceed 32 KiB".into(),
         ));
     }
-    Ok(text)
+    text.push_str(separator);
+    text.push_str(&block);
+    Ok(())
+}
+
+enum MentionSource {
+    File(String),
+    Folder(String),
+    Diff(StructuredDiff),
 }
 
 impl AppContext {
@@ -228,86 +261,101 @@ impl AppContext {
         let conv = self.store.get_conversation(id)?;
         let root = Self::active_workspace_dir(&conv)?;
         let managed = conv.worktree_path.is_some();
-        let (name, mut text, paths) = match target {
-            MentionTarget::File { path } => {
-                let file = directory(Path::new(&root), managed)?.file(&path)?.read()?;
-                if file.is_binary || file.truncated {
-                    return Err(AppError::InvalidInput(format!(
-                        "Cannot attach binary or truncated file: {path}"
-                    )));
-                }
-                (path.clone(), file.content, vec![path])
-            }
-            MentionTarget::Folder { path } => {
-                let listed = index(Path::new(&root), managed, Some(&path))?;
-                if listed.truncated {
-                    return Err(AppError::InvalidInput(
-                        "Folder has more than 10000 entries; choose a smaller folder".into(),
-                    ));
-                }
-                let mut names = Vec::new();
-                let mut paths = Vec::new();
-                for target in listed.targets {
-                    match target {
-                        MentionTarget::File { path } => {
-                            names.push(path.clone());
-                            paths.push(path);
-                        }
-                        MentionTarget::Folder { path } => names.push(format!("{path}/")),
-                        _ => unreachable!("workspace index has files and folders only"),
-                    }
-                }
-                (format!("{path}/"), names.join("\n"), paths)
-            }
-            MentionTarget::Diff => {
-                let diff = self
-                    .require_workspace_host()?
+        let source = match target {
+            MentionTarget::File { path } => MentionSource::File(path),
+            MentionTarget::Folder { path } => MentionSource::Folder(path),
+            MentionTarget::Diff => MentionSource::Diff(
+                self.require_workspace_host()?
                     .structured_diff(&root, None, None, "workspace")
-                    .await?;
-                if !diff.is_git_repo {
-                    return Err(AppError::InvalidInput(
-                        "The workspace is not a Git repository".into(),
-                    ));
-                }
-                let mut text = String::new();
-                let mut paths = Vec::new();
-                for file in diff.files {
-                    relative(Path::new(&root), &file.path)?;
-                    text.push_str(&format!("diff: {} ({})\n", file.path, file.status));
-                    for hunk in file.hunks {
-                        text.push_str(&format!("{}\n", hunk.header));
-                        for line in hunk.lines {
-                            text.push_str(&format!("{} {}\n", line.kind, line.text));
-                        }
-                    }
-                    paths.push(file.path);
-                }
-                ("workspace.diff".to_owned(), text, paths)
-            }
+                    .await?,
+            ),
             MentionTarget::Role { .. }
             | MentionTarget::Skill { .. }
             | MentionTarget::McpTool { .. } => {
                 return Err(AppError::InvalidInput(
                     "This mention is not workspace content".into(),
-                ))
+                ));
             }
         };
-        let rules = rules_for_paths(Path::new(&root), managed, &paths)?;
-        if !rules.is_empty() {
-            text.push_str(&format!("\n\n[Workspace instructions]\n{rules}"));
-        }
-        if text.len() > MAX_CONTEXT {
-            return Err(AppError::InvalidInput(
-                "Selected context exceeds 32 KiB; choose a smaller file or folder".into(),
-            ));
-        }
-        Ok(WorkspaceFileContent {
-            rel_path: name,
-            size_bytes: text.len() as u64,
-            content: text,
-            is_binary: false,
-            truncated: false,
-            revision: None,
-        })
+        tokio::task::spawn_blocking(move || read_mention(&root, managed, source))
+            .await
+            .map_err(|err| AppError::Internal(format!("Workspace context reading failed: {err}")))?
     }
+}
+
+fn read_mention(
+    root: &str,
+    managed: bool,
+    source: MentionSource,
+) -> AppResult<WorkspaceFileContent> {
+    let (name, mut text, paths) = match source {
+        MentionSource::File(path) => {
+            let file = directory(Path::new(&root), managed)?.file(&path)?.read()?;
+            if file.is_binary || file.truncated {
+                return Err(AppError::InvalidInput(format!(
+                    "Cannot attach binary or truncated file: {path}"
+                )));
+            }
+            (path.clone(), file.content, vec![path])
+        }
+        MentionSource::Folder(path) => {
+            let listed = index(Path::new(&root), managed, Some(&path))?;
+            if listed.truncated {
+                return Err(AppError::InvalidInput(
+                    "Folder scan reached the 10000-entry limit; choose a smaller folder".into(),
+                ));
+            }
+            let mut names = Vec::new();
+            let mut paths = Vec::new();
+            for target in listed.targets {
+                match target {
+                    MentionTarget::File { path } => {
+                        names.push(path.clone());
+                        paths.push(path);
+                    }
+                    MentionTarget::Folder { path } => names.push(format!("{path}/")),
+                    _ => unreachable!("workspace index has files and folders only"),
+                }
+            }
+            (format!("{path}/"), names.join("\n"), paths)
+        }
+        MentionSource::Diff(diff) => {
+            if !diff.is_git_repo {
+                return Err(AppError::InvalidInput(
+                    "The workspace is not a Git repository".into(),
+                ));
+            }
+            let mut text = String::new();
+            let mut paths = Vec::new();
+            for file in diff.files {
+                relative(Path::new(&root), &file.path)?;
+                text.push_str(&format!("diff: {} ({})\n", file.path, file.status));
+                for hunk in file.hunks {
+                    text.push_str(&format!("{}\n", hunk.header));
+                    for line in hunk.lines {
+                        text.push_str(&format!("{} {}\n", line.kind, line.text));
+                    }
+                }
+                paths.push(file.path);
+            }
+            ("workspace.diff".to_owned(), text, paths)
+        }
+    };
+    let rules = rules_for_paths(Path::new(&root), managed, &paths)?;
+    if !rules.is_empty() {
+        text.push_str(&format!("\n\n[Workspace instructions]\n{rules}"));
+    }
+    if text.len() > MAX_CONTEXT {
+        return Err(AppError::InvalidInput(
+            "Selected context exceeds 32 KiB; choose a smaller file or folder".into(),
+        ));
+    }
+    Ok(WorkspaceFileContent {
+        rel_path: name,
+        size_bytes: text.len() as u64,
+        content: text,
+        is_binary: false,
+        truncated: false,
+        revision: None,
+    })
 }

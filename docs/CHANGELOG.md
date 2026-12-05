@@ -8,6 +8,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 - **P9-CHROME, 2026-12-05.** Added the 50px collapsed rail, centered Settings, real notifications, and shared entity pages. Browser navigation preserves open Settings drafts. Real Chromium checks cover all three locales, routes, measured usage, pending requests, errors and discard confirmation. [Ledger](fix-ledger.md#p9-chrome)
 
+- P9-MENTIONS-HARDEN：文件上下文仅采纳成功工具结果，拒绝路径不再导致合法动态规则丢失；同会话换目录丢弃旧索引和附件；目录预算计入被过滤条目，阻塞读取移到后台。
 - P9-MENTIONS：增加真实工作区文件/目录/差异模糊提及与祖先、glob 指令动态加载，保留路径隔离和明确容量限制。
 - **P9-CLI, 2026-12-05.** Added the `noexp` binary inside the existing server crate. Login, status, diagnose, prompts and JSONL RPC share the application runtime, account, approvals, message queue and native drivers. RPC supports steering, follow-ups, approval resolution and cancellation, keeps stdout parseable, waits for run cleanup and preserves the selected checkout across prompts. [Ledger](fix-ledger.md#p9-cli)
 - **P9-UNDO, 2026-12-05.** Added per-hunk staging/rejection and crash-recoverable undo/redo across Git, pi JSONL and SQLite. Exact prior-schema upgrades preserve data; warm pi sessions reload restored context. Real abrupt-exit tests cover both directions at six durable boundaries. Generated bindings now trim trailing whitespace deterministically. [Ledger](fix-ledger.md#p9-undo)

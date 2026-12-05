@@ -156,12 +156,16 @@ export function Composer({
     [onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow],
   );
   const mcp = useMcpMentionTools(trigger?.marker === "@");
-  const workspace = useWorkspaceMentions(conversationId, Boolean(workspaceFolder), trigger?.marker === "@");
-  const mentionOwner = useRef(conversationId);
-  mentionOwner.current = conversationId;
+  const workspace = useWorkspaceMentions(conversationId, workspaceFolder, trigger?.marker === "@");
+  const mentionOwner = useRef({ conversationId, workspaceFolder });
+  mentionOwner.current = { conversationId, workspaceFolder };
   const [readingMention, setReadingMention] = useState(false);
   const mentionRequest = useRef(0);
-  useEffect(() => { mentionRequest.current += 1; setReadingMention(false); }, [conversationId]);
+  useEffect(() => {
+    mentionRequest.current += 1;
+    setReadingMention(false);
+    return () => { mentionRequest.current += 1; };
+  }, [conversationId, workspaceFolder]);
 
   const mentionItems = useMemo<MentionItem[]>(() => {
     if (!trigger) return [];
@@ -239,19 +243,21 @@ export function Composer({
       if (readingMention) return;
       const owner = conversationId;
       const request = ++mentionRequest.current;
+      const isCurrent = () => mentionOwner.current.conversationId === owner
+        && mentionOwner.current.workspaceFolder === workspaceFolder && mentionRequest.current === request;
       onChange(`${strippedBefore}${after}`);
       focusAt(strippedBefore.length);
       setReadingMention(true);
       setAttachmentError(null);
       void ipc.readWorkspaceMention(owner, item.target).then(async (file) => {
-        if (mentionOwner.current !== owner || mentionRequest.current !== request) return;
+        if (!isCurrent()) return;
         const attachment = workspaceFileAttachment(file, t);
         const result = await processAttachmentFiles([{ name: file.relPath, type: "text/plain", size: attachment.sizeBytes }], attachments, async () => attachment);
-        if (mentionOwner.current !== owner || mentionRequest.current !== request) return;
+        if (!isCurrent()) return;
         if (result.errors.length) { setAttachmentError(result.errors.join(" ")); return; }
         onAddAttachments(result.accepted);
-      }).catch((err: unknown) => { if (mentionOwner.current === owner && mentionRequest.current === request) setAttachmentError(describeErrorSummary(err, t)); })
-        .finally(() => { if (mentionOwner.current === owner && mentionRequest.current === request) setReadingMention(false); });
+      }).catch((err: unknown) => { if (isCurrent()) setAttachmentError(describeErrorSummary(err, t)); })
+        .finally(() => { if (isCurrent()) setReadingMention(false); });
       return;
     }
     const insertText = item.insertText ?? (item.kind === "role" || item.kind === "member" ? item.roleToken : undefined);

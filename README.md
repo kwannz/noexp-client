@@ -407,7 +407,7 @@ Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/en
 绑定文件夹后，在输入框键入 `@` 可模糊选择文件、目录或 `@diff` / `@git`。
 `@file:` 与 `@folder:` 可限定候选类型。文件附加当前内容；目录附加递归路径清单；
 差异附加真实 Git 工作区改动。选择时重新读取，敏感路径、符号链接和超过 32 KiB
-的上下文会明确拒绝；取消读取不会追加附件。索引最多 10,000 项并显示截断提示。
+的上下文会明确拒绝；取消读取不会追加附件。每次索引最多遍历 10,000 项（含被过滤项），达到预算时显示提示。
 
 文件进入 pi 上下文时，每次重新加载绑定工作区内从根目录到文件所在目录的
 `AGENTS.md`，以及 `.noexp/rules/*.md` 中匹配的规则。规则可用 frontmatter
@@ -415,6 +415,11 @@ Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/en
 字符串或 YAML 的逐行 `-` 列表；`paths` 是 `globs` 的同义键。无 glob 的规则
 应用于所有文件，匹配区分大小写，`*` 不跨目录，`**` 匹配任意层目录。
 这些文本保持不可信内容边界，不授予工具权限。模式语法复用 [glob](https://docs.rs/glob/latest/glob/struct.Pattern.html)。
+
+P9-MENTIONS-HARDEN：文件工具只有收到同调用 ID、同工具名的成功结果后才参与
+动态规则加载。越界或敏感候选不会影响其他合法文件的规则；真实规则读取和格式
+错误仍明确返回。切换会话或绑定目录后，旧索引和未完成的附件结果立即失效。
+文件、目录及规则读取在后台执行，不占用异步调度线程。
 
 
 ### 应用导航（P9-CHROME）

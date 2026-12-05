@@ -1,4 +1,6 @@
-//! Handle-relative access for the editor and the three model text-file tools.
+//! 职责：通过目录句柄为编辑器和文件工具提供受保护读写与有界目录枚举。
+//! 边界与依赖：复用 cap-std 文件能力与共享敏感路径策略，不派生进程。
+//! 核心不变量：不跟随工作区内符号链接；枚举预算在过滤前计数，所有操作受绑定根目录约束。
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -614,6 +616,14 @@ pub struct WorkspaceDirectory {
     directory: Dir,
 }
 
+/// A bounded scan counts every visited entry, including filtered and symbolic-link entries.
+/// `truncated` means the budget was exhausted; further entries may remain unread.
+pub struct WorkspaceDirectoryEntries {
+    pub entries: Vec<WorkspaceFileEntry>,
+    pub visited: usize,
+    pub truncated: bool,
+}
+
 impl WorkspaceDirectory {
     pub fn open(path: &Path, managed_worktree: bool) -> AppResult<Self> {
         if let Some(reason) = protected_location(path, managed_worktree) {
@@ -657,10 +667,21 @@ impl WorkspaceDirectory {
         raw: Option<&str>,
         changed: &[String],
     ) -> AppResult<Vec<WorkspaceFileEntry>> {
+        Ok(self.entries_limited(raw, changed, usize::MAX)?.entries)
+    }
+
+    pub fn entries_limited(
+        self,
+        raw: Option<&str>,
+        changed: &[String],
+        budget: usize,
+    ) -> AppResult<WorkspaceDirectoryEntries> {
         let path = relative(raw.map_or("", |s| s), true)?;
         let dir = descend(self.directory, &path, false)?;
         let mut files = Vec::new();
-        for result in dir.entries()? {
+        let mut visited = 0;
+        for result in dir.entries()?.take(budget) {
+            visited += 1;
             let entry = result?;
             let name = entry.file_name();
             let rel = path.join(&name);
@@ -682,7 +703,11 @@ impl WorkspaceDirectory {
             });
         }
         files.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
-        Ok(files)
+        Ok(WorkspaceDirectoryEntries {
+            entries: files,
+            visited,
+            truncated: visited == budget,
+        })
     }
     pub fn mutate(
         self,

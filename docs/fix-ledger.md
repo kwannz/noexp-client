@@ -2665,3 +2665,11 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 失败与回归：`crates/drivers/tests/pty_sessions.rs` 先因缺少 PTY API 失败；真实 `/bin/sh -i` 后台 job 暴露了仅杀前台/root 进程组会留孤儿的问题（`job-group-red.log`），已由会话进程组枚举修复。`crates/app/tests/pty_commands.rs` 先复现获批后台请求断开后任务永久 running（`disconnect-red.log`），现由独立执行任务收尾。两者共 8 个真实测试覆盖输入、resize、UTF-8 分块、Stop 最后输出排空、空命令、失败、取消、detach 拒绝/批准、重复 ID、LAN 拒绝和进程清理。`tests/terminal-pty.test.mjs` 通过真实 HTTP 服务验证前台/后台子进程及待审批请求在正常退出时全部结束，同时用真实 Ask payload 检查三语渲染；既有 terminal/permissions Node 回归保留。
 
 真机：macOS arm64 上的真实 server + ego lite 已走过空状态、键盘输入、`stty size`（38 × 83）、exit 0、exit 7、后台保留审批、离开再选择及 Kill。通过局域网 IP 访问时，输入框禁用且实际 HTTP 调用返回 `ACC-040`。审批标题与原因已在真实中文界面和三语 SSR 中核验。截图与原始日志保存在当前隔离工作树的 `bench/results/p9-pty/`。Linux/Windows 原生 PTY、打包后的桌面窗口以及真实远程 SSH 未在此分支验收；桌面编译与清理接线受 workspace 编译门禁检查。CLI 两条退出路径由 Phase 9 集成调用 `AppContext::shutdown_terminals()`；本分支不宣称 CLI 已接线。
+### P9-MENTIONS-HARDEN — 上下文候选、工作区归属与实际扫描预算
+
+- 出处：Phase 9 交付项 3 的配对审查与真实回归。
+- 问题：失败文件工具或伪附件标签导致整批动态指令丢失；同会话重新绑定目录后旧附件仍进入草稿；目录先完整枚举再截断，被过滤项不计预算。
+- 修复：按调用 ID 与工具名关联成功结果；候选路径单独过滤，真实规则错误继续返回；索引与读取结果归属同时绑定会话、实际目录和请求序号；共享目录枚举在迭代时限额计数，所有文件/目录/规则阻塞读取由 spawn_blocking 承载。
+- 边界：达到扫描预算即标记截断，包含敏感条目与链接；不额外探测超预算条目；规则输出在追加时检查 32 KiB 总量。
+- 回归：`tests/p9-workspace-mentions-real.test.mjs` 真实 pi 验证被拒绝读取、伪附件混入后合法规则仍在，真实 Chromium 延迟响应验证同会话 A→B 重绑定；`crates/app/tests/p9_workspace_mentions.rs::mention_scan_budget_counts_filtered_directory_entries` 在旧实现返回 false、新实现返回 true；`crates/core/tests/workspace_entry_budget.rs` 与 `tests/p9-workspace-mentions.test.mjs` 各运行 512 次实际属性输入。
+- 证据纠正：旧 pi 会捕获上下文钩子错误并继续回答，真实失败为动态规则缺失，不能表述为整轮持续阻断。原始失败与通过日志位于独立 worker 的 `bench/results/mentions/`。

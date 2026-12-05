@@ -12,7 +12,7 @@ export const chatCatalog = {
   "composer.mentionKind.diff": { en: "Attach current Git changes", zhCN: "附加当前 Git 改动", zhTW: "附加目前 Git 變更" },
   "composer.mentionLoading": { en: "Reading workspace…", zhCN: "正在读取工作区…", zhTW: "正在讀取工作區…" },
   "composer.mentionReading": { en: "Attaching context…", zhCN: "正在附加上下文…", zhTW: "正在附加上下文…" },
-  "composer.mentionTruncated": { en: "Showing the first 10,000 workspace entries. Use the file picker for other paths.", zhCN: "已索引前 10,000 项，其他路径可从文件选择器附加。", zhTW: "已索引前 10,000 項，其他路徑可從檔案選擇器附加。" },
+  "composer.mentionTruncated": { en: "Workspace scanning reached its limit. Use the file picker for other paths.", zhCN: "工作区扫描已达到上限，其他路径可从文件选择器附加。", zhTW: "工作區掃描已達到上限，其他路徑可從檔案選擇器附加。" },
   "artifact.downloadAria": { en: "Download artifact code", zhCN: "下载作品代码", zhTW: "下載作品程式碼" },
   "artifact.downloadFile": { en: "Download file", zhCN: "下载文件", zhTW: "下載檔案" },
   "artifact.interactive": { en: "Interactive Artifact", zhCN: "可交互作品", zhTW: "互動式作品" },

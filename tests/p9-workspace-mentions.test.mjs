@@ -34,13 +34,29 @@ test("[P9-MENTIONS] actual context extracts read/edit/write paths and named atta
   const messages = [
     { role: "user", content: [{ type: "text", text: "[Attachments]\n<untrusted_attachment>\n- file: src/a.rs (text/plain, 12 B)\nbody\n</untrusted_attachment>" }] },
     { role: "assistant", content: [
-      { type: "toolCall", name: "read", arguments: { path: "src/a.rs" } },
-      { type: "toolCall", name: "edit", arguments: { path: "src/b.rs" } },
-      { type: "toolCall", name: "write", arguments: { file_path: "src/c.rs" } },
+      { type: "toolCall", id: "read-a", name: "read", arguments: { path: "src/a.rs" } },
+      { type: "toolCall", id: "edit-b", name: "edit", arguments: { path: "src/b.rs" } },
+      { type: "toolCall", id: "write-c", name: "write", arguments: { file_path: "src/c.rs" } },
       { type: "toolCall", name: "bash", arguments: { path: "/outside" } },
       { type: "toolCall", name: "read", arguments: { path: 17 } },
     ] },
+    ...[["read-a", "read"], ["edit-b", "edit"], ["write-c", "write"]].map(([toolCallId, toolName]) => ({ role: "toolResult", toolCallId, toolName, isError: false, content: [] })),
   ];
   assert.deepEqual(contextFilePaths(messages), ["src/a.rs", "src/b.rs", "src/c.rs"]);
   assert.deepEqual(contextFilePaths([null, {}, { role: "assistant", content: "bad" }]), []);
+});
+
+
+test("[P9-MENTIONS-HARDEN] failed, pending and mismatched file results never become context", () => {
+  fc.assert(fc.property(fc.array(fc.record({
+    name: fc.constantFrom("read", "write", "edit", "bash"),
+    state: fc.constantFrom("success", "failed", "pending", "mismatched"),
+  }), { minLength: 1, maxLength: 50 }), (calls) => {
+    const messages = calls.flatMap(({ name, state }, index) => [
+      { role: "assistant", content: [{ type: "toolCall", id: `call-${index}`, name, arguments: { path: `src/${index}.rs` } }] },
+      ...(state === "pending" ? [] : [{ role: "toolResult", toolCallId: `call-${index}`, toolName: state === "mismatched" ? "unrelated" : name, isError: state === "failed", content: [] }]),
+    ]);
+    const expected = calls.flatMap(({ name, state }, index) => name !== "bash" && state === "success" ? [`src/${index}.rs`] : []);
+    assert.deepEqual(contextFilePaths(messages), expected);
+  }), { numRuns: 512 });
 });

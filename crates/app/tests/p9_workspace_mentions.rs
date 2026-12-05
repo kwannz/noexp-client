@@ -109,6 +109,72 @@ fn workspace_mentions_load_files_folders_and_matching_rules() {
                     .await
                     .is_err());
             }
+            std::fs::write(
+                root.join(".noexp/rules/rust.md"),
+                "---\nglobs: [invalid\n---\nRULE",
+            )
+            .unwrap();
+            let malformed = ctx
+                .dispatch(
+                    read(json!({"kind":"file","path":"src/nested/test.rs"})),
+                    sink.clone(),
+                )
+                .await
+                .unwrap_err();
+            assert!(malformed.to_string().contains("Invalid rule glob list"));
+            std::fs::write(root.join(".noexp/rules/rust.md"), "Valid rule").unwrap();
+            std::fs::remove_file(root.join("src/AGENTS.md")).unwrap();
+            std::fs::create_dir(root.join("src/AGENTS.md")).unwrap();
+            assert!(
+                ctx.dispatch(
+                    read(json!({"kind":"file","path":"src/nested/test.rs"})),
+                    sink.clone()
+                )
+                .await
+                .is_err(),
+                "an unreadable real instruction must remain an error"
+            );
+            ctx.pi.shutdown().await;
+        });
+}
+
+#[test]
+fn mention_scan_budget_counts_filtered_directory_entries() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("repo");
+            std::fs::create_dir(&root).unwrap();
+            for index in 0..10_001 {
+                std::fs::write(root.join(format!(".env.{index}")), "secret").unwrap();
+            }
+            let ctx = support::open(&dir.path().join("data"), "127.0.0.1:1".parse().unwrap());
+            let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+            let conv = ctx
+                .create_conversation(Some("Budget".into()), None, None)
+                .unwrap();
+            ctx.dispatch(
+                serde_json::from_value(json!({"cmd":"bind_workspace","args":{"conversationId":conv.id,"workspaceRoot":root}})).unwrap(),
+                sink.clone(),
+            ).await.unwrap();
+            let listed = ctx
+                .dispatch(
+                    serde_json::from_value(
+                        json!({"cmd":"list_workspace_mentions","args":{"conversationId":conv.id}}),
+                    )
+                    .unwrap(),
+                    sink,
+                )
+                .await
+                .unwrap();
+            assert_eq!(listed["targets"], json!([]));
+            assert_eq!(
+                listed["truncated"], true,
+                "filtered entries must still exhaust the scan budget"
+            );
             ctx.pi.shutdown().await;
         });
 }
