@@ -96,3 +96,41 @@ async fn sub2api_legacy_directory_remains_compatible_and_unknown_models_stay_unk
     assert_eq!(models[1].supported_efforts, [ReasoningEffort::Default]);
     assert!(discover(json!([])).await.is_err());
 }
+
+#[tokio::test]
+async fn sub2api_reasoning_metadata_preserves_supported_modes_and_excludes_unknown_workflows() {
+    let models = discover(json!([
+        {"id":"alias", "supported_reasoning_efforts":["low","medium","high","xhigh","max","ultra","high"], "default_reasoning_effort":"high"},
+        {"id":"gpt-6.2-sol", "supported_reasoning_levels":[{"effort":"low"},{"effort":"ultra"}], "default_reasoning_level":"ultra"},
+        {"id":"gpt-6.1-terra", "supported_reasoning_efforts":null, "default_reasoning_effort":null}
+    ])).await.unwrap();
+    assert_eq!(models[0].supported_efforts, ReasoningEffort::ALL);
+    assert_eq!(
+        serde_json::to_value(&models[0]).unwrap()["defaultEffort"],
+        "high"
+    );
+    assert_eq!(
+        models[1].supported_efforts,
+        [ReasoningEffort::Default, ReasoningEffort::Low]
+    );
+    assert_eq!(
+        serde_json::to_value(&models[1]).unwrap()["unsupportedEfforts"],
+        json!(["ultra"])
+    );
+    assert_eq!(
+        serde_json::to_value(&models[1]).unwrap()["defaultEffort"],
+        Value::Null
+    );
+    assert_eq!(models[2].supported_efforts, [ReasoningEffort::Default]);
+}
+
+#[tokio::test]
+async fn sub2api_inconsistent_or_malformed_reasoning_metadata_is_rejected() {
+    for entry in [
+        json!({"id":"alias", "supported_reasoning_efforts":["low"], "default_reasoning_effort":"high"}),
+        json!({"id":"alias", "supported_reasoning_efforts":[42]}),
+        json!({"id":"alias", "supported_reasoning_efforts":"high"}),
+    ] {
+        assert!(discover(json!([entry])).await.is_err());
+    }
+}

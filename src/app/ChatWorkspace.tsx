@@ -6,7 +6,7 @@
 import { useMemo, type ReactNode, type RefObject } from "react";
 import type { NoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { AskRequest, BrowserSpaceState, GlobalConfig, PermissionMode, RunUsagePayload, Skill } from "@/core/bindings";
+import type { AskRequest, BrowserSpaceState, GlobalConfig, ModelSpec, PermissionMode, RunUsagePayload, Skill } from "@/core/bindings";
 import { selectConversationRunView, useRunStore } from "@/core/runStore";
 import { useI18n } from "@/core/i18n";
 import { ChatStream } from "@/features/chat/ChatStream";
@@ -30,6 +30,7 @@ type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
   "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleAppendToDraft" | "handleCancelCompaction">;
 
 interface ChatWorkspaceProps {
+  models: ModelSpec[];
   welcomeActions?: () => ReactNode;
   conversationId: string | null;
   actions: Actions;
@@ -60,6 +61,7 @@ interface ChatWorkspaceProps {
 }
 
 export function ChatWorkspace({
+  models,
   welcomeActions,
   conversationId, actions, account, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
@@ -190,6 +192,7 @@ export function ChatWorkspace({
       permissionMode={tree?.conversation.permissionMode ?? config?.defaultPermissionMode ?? "collaborate"}
       onChangePermissionMode={onChangePermissionMode}
       reasoningEffort={draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default"}
+      model={models.find((model) => model.id === (tree?.conversation.activeModel ?? config?.defaultModel))}
       onChangeReasoningEffort={(reasoningEffort) => updateDraft(conversationId, { reasoningEffort })} />
     {welcomeActions && <div className="workspace-home-shortcuts">
       {welcomeActions()}

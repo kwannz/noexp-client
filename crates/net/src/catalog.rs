@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use kernel::{
     published_context_window, published_reasoning_efforts, sha256_hex, AppError, AppResult,
-    ErrorClass, GlobalConfig, ModelSpec,
+    ErrorClass, GlobalConfig, ModelSpec, ReasoningEffort,
 };
 use serde::Deserialize;
 
@@ -37,6 +37,21 @@ struct Entry {
     context_window: Option<Option<u32>>,
     #[serde(default, deserialize_with = "present_field")]
     max_context_window: Option<Option<u32>>,
+    #[serde(
+        default,
+        alias = "supported_reasoning_levels",
+        deserialize_with = "present_field"
+    )]
+    supported_reasoning_efforts: Option<Option<Vec<DirectoryEffort>>>,
+    #[serde(default, alias = "default_reasoning_level")]
+    default_reasoning_effort: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DirectoryEffort {
+    Name(String),
+    Descriptor { effort: String },
 }
 
 fn present_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -67,6 +82,40 @@ fn chat_model(entry: Entry) -> AppResult<ModelSpec> {
             "Invalid model directory context window".into(),
         ));
     }
+    let mut supported_efforts = match &entry.supported_reasoning_efforts {
+        None => published_reasoning_efforts(&entry.id),
+        Some(_) => vec![ReasoningEffort::Default],
+    };
+    let mut unsupported_efforts = Vec::new();
+    let mut parse_effort = |raw: &str| {
+        let parsed = ReasoningEffort::ALL.into_iter().find(|e| e.as_str() == raw);
+        if parsed.is_none() && !unsupported_efforts.iter().any(|e| e == raw) {
+            unsupported_efforts.push(raw.to_string());
+            tracing::warn!(model = %entry.id, effort = raw, "Gateway reasoning mode is not supported by this client");
+        }
+        parsed
+    };
+    if let Some(Some(efforts)) = &entry.supported_reasoning_efforts {
+        for raw in efforts {
+            let (DirectoryEffort::Name(raw) | DirectoryEffort::Descriptor { effort: raw }) = raw;
+            if let Some(effort) = parse_effort(raw) {
+                if !supported_efforts.contains(&effort) {
+                    supported_efforts.push(effort);
+                }
+            }
+        }
+    }
+    let default_effort = entry
+        .default_reasoning_effort
+        .as_deref()
+        .and_then(&mut parse_effort);
+    if entry.supported_reasoning_efforts.is_some()
+        && default_effort.is_some_and(|effort| !supported_efforts.contains(&effort))
+    {
+        return Err(AppError::Gateway(
+            "Model directory default reasoning effort is not supported".into(),
+        ));
+    }
     Ok(ModelSpec {
         name: match entry.display_name {
             Some(name) if !name.trim().is_empty() => name,
@@ -78,7 +127,9 @@ fn chat_model(entry: Entry) -> AppResult<ModelSpec> {
         },
         context_window,
         is_estimated: context_window.is_none(),
-        supported_efforts: published_reasoning_efforts(&entry.id),
+        supported_efforts,
+        default_effort,
+        unsupported_efforts,
         id: entry.id,
     })
 }

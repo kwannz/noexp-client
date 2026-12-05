@@ -432,7 +432,7 @@ export function SettingsDrawer({
           ) : null)}
         </div>
 
-        <ModelRoutingSection draft={draft} onChange={patchDraft} />
+        <ModelRoutingSection draft={draft} model={models.find((model) => model.id === draft.defaultModel)} onChange={patchDraft} />
 
         <div className="space-y-1.5">
           <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">

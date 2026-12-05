@@ -113,6 +113,8 @@ fn model_catalog_cache_tail_jsonl_window_and_read_pool_parallelism_work_end_to_e
             context_window: Some(400_000),
             is_estimated: false,
             supported_efforts: vec![ReasoningEffort::Default, ReasoningEffort::High],
+            default_effort: None,
+            unsupported_efforts: Vec::new(),
         },
         ModelSpec {
             id: "claude-sonnet-4-6".into(),
@@ -121,6 +123,8 @@ fn model_catalog_cache_tail_jsonl_window_and_read_pool_parallelism_work_end_to_e
             context_window: Some(200_000),
             is_estimated: false,
             supported_efforts: vec![ReasoningEffort::Default],
+            default_effort: None,
+            unsupported_efforts: Vec::new(),
         },
     ];
     store.save_model_catalog_cache(&specs).unwrap();

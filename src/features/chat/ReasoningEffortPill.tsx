@@ -1,17 +1,20 @@
 import { useState } from "react";
 import { Brain } from "lucide-react";
-import type { ReasoningEffort } from "@/core/bindings";
+import type { ModelSpec, ReasoningEffort } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { REASONING_EFFORTS } from "@/core/models";
+import { availableReasoningEfforts } from "@/core/models";
+import { ReasoningMetadataNotice } from "@/ui/ReasoningMetadataNotice";
 import { Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 
 export interface ReasoningEffortPillProps {
+  model?: ModelSpec;
   effort: ReasoningEffort;
   onChange?: (effort: ReasoningEffort) => void;
 }
 
 export function ReasoningEffortPill({
+  model,
   effort,
   onChange,
 }: ReasoningEffortPillProps) {
@@ -49,7 +52,8 @@ export function ReasoningEffortPill({
           <div className="px-2 py-1 text-[10.5px] font-semibold text-ink-muted">
             {t("effort.selectorTitle")}
           </div>
-          {REASONING_EFFORTS.map((opt) => (
+          <ReasoningMetadataNotice model={model} effort={effort} />
+          {availableReasoningEfforts(model).map((opt) => (
             <button
               key={opt}
               type="button"

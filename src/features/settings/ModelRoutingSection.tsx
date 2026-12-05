@@ -1,12 +1,14 @@
-import type { GlobalConfig } from "@/core/bindings";
+import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { REASONING_EFFORTS } from "@/core/models";
+import { availableReasoningEfforts } from "@/core/models";
+import { ReasoningMetadataNotice } from "@/ui/ReasoningMetadataNotice";
 import { SegmentedControl } from "@/ui/primitives";
 
 type ModelSettings = Pick<GlobalConfig, "gatewayTransport" | "defaultReasoningEffort">;
 
-export function ModelRoutingSection({ draft, onChange }: {
+export function ModelRoutingSection({ draft, model, onChange }: {
   draft: ModelSettings;
+  model?: ModelSpec;
   onChange: (patch: Partial<ModelSettings>) => void;
 }) {
   const { t } = useI18n();
@@ -21,7 +23,8 @@ export function ModelRoutingSection({ draft, onChange }: {
         <h3 className="text-[12px] font-medium text-ink-primary">{t("settings.defaultEffortLabel")}</h3>
         <SegmentedControl size="xs" value={draft.defaultReasoningEffort ?? "default"}
           onChange={(defaultReasoningEffort) => onChange({ defaultReasoningEffort })}
-          options={REASONING_EFFORTS.map((value) => ({ value, label: t(`effort.${value}`) }))} />
+          options={availableReasoningEfforts(model).map((value) => ({ value, label: t(`effort.${value}`) }))} />
+        <ReasoningMetadataNotice model={model} effort={draft.defaultReasoningEffort ?? "default"} />
       </div>
     </section>
   );

@@ -325,6 +325,8 @@ fn swr_model_catalog_serves_sub_millisecond_warm_lookups_and_revalidates_without
                 context_window: Some(272_000),
                 is_estimated: false,
                 supported_efforts: Vec::new(),
+                default_effort: None,
+                unsupported_efforts: Vec::new(),
             }];
             let hook = Arc::new(MemoryCatalogHook {
                 stored: Mutex::new(Some(seeded)),

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor } from "@/core/atMentions";
 import type {
-  Attachment, BrowserSpaceState, GroupBot, PermissionMode, ReasoningEffort, RunPhase, Skill,
+  Attachment, BrowserSpaceState, GroupBot, ModelSpec, PermissionMode, ReasoningEffort, RunPhase, Skill,
 } from "@/core/bindings";
 import { describeAppError, describeErrorSummary } from "@/core/errors";
 import { ipc } from "@/core/transport";
@@ -35,6 +35,7 @@ import { selectChatDraft, useChatStore } from "@/features/chat/store";
 export const nextPermissionMode = cyclePermissionMode;
 
 interface ComposerProps {
+  model?: ModelSpec;
   conversationId?: string | null;
   workspaceFolder?: string | null;
   value: string;
@@ -80,6 +81,7 @@ interface ComposerProps {
 }
 
 export function Composer({
+  model,
   conversationId = null, workspaceFolder = null, value, onChange, inputRef, autoFocus,
   attachments, onAddAttachments, onRemoveAttachment, enableBrowser, onToggleBrowser,
   presets, spaces, activePreset, onSelectPreset, onClearPreset, onOpenSkillsDrawer,
@@ -554,7 +556,7 @@ export function Composer({
               </Tooltip>
 
               <PermissionModePill mode={permissionMode} onChange={onChangePermissionMode} dismissSignal={dismissPopovers} />
-              <ReasoningEffortPill effort={reasoningEffort} onChange={onChangeReasoningEffort} />
+              <ReasoningEffortPill model={model} effort={reasoningEffort} onChange={onChangeReasoningEffort} />
               <QuickSkillPicker presets={presets} onApplySkill={handleQuickInjectSkill} onOpenSkillsDrawer={onOpenSkillsDrawer} dismissSignal={dismissPopovers} />
 
               {activePreset && (

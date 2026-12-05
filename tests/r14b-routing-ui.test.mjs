@@ -31,7 +31,8 @@ test("routing selections preserve the configured transport and all five explicit
     ["http", "max", "HTTP", "Max"],
   ];
   for (const [gatewayTransport, defaultReasoningEffort, transportLabel, effortLabel] of states) {
-    const markup = render(ui.ModelRoutingSection, { draft: { gatewayTransport, defaultReasoningEffort } });
+    const model = { supportedEfforts: ["default", "low", "medium", "high", "xhigh", "max"], defaultEffort: null, unsupportedEfforts: [] };
+    const markup = render(ui.ModelRoutingSection, { model, draft: { gatewayTransport, defaultReasoningEffort } });
     const buttons = [...markup.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
     const label = (match) => match[2].replace(/<[^>]+>/g, "");
     assert.deepEqual(buttons.map(label), ["WebSocket preferred", "HTTP", "Default", "Low", "Medium", "High", "Extra high", "Max"]);
@@ -50,4 +51,15 @@ test("changing the transport or reasoning effort enables settings save, includin
   assert.equal(ui.isSettingsDraftDirty({ ...saved }, saved), false);
   assert.equal(ui.isSettingsDraftDirty({ ...saved, commitStyle: "repo_conventions" }, saved), false);
   assert.equal(ui.isSettingsDraftDirty({ ...saved, commitStyle: "custom style" }, saved), true);
+});
+
+test("SUB2API-ADAPT-SYNC-02 routing choices follow model metadata and disclose excluded workflows", () => {
+  const model = { id: "alias", name: "alias", supportedEfforts: ["default", "low", "xhigh", "max"], defaultEffort: "xhigh", unsupportedEfforts: ["ultra"] };
+  const markup = render(ui.ModelRoutingSection, { model, draft: { gatewayTransport: "http", defaultReasoningEffort: "default" } });
+  const labels = [...markup.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(m => m[1].replace(/<[^>]+>/g, ""));
+  assert.deepEqual(labels, ["WebSocket preferred", "HTTP", "Default", "Low", "Extra high", "Max"]);
+  assert.match(markup, /Model default: Extra high/);
+  assert.match(markup, /Unavailable reasoning modes: ultra/);
+  const unknown = render(ui.ModelRoutingSection, { draft: { gatewayTransport: "http" } });
+  assert.doesNotMatch(unknown, />Low</);
 });

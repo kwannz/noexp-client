@@ -282,8 +282,8 @@ pub struct Conversation {
     pub updated_at: String,
 }
 
-/// One chat model from the live NOEXP directory. The directory sends only `id`, `owned_by` and
-/// `display_name` for it; the window and efforts come from NOEXP's published documentation.
+/// One chat model from the live NOEXP directory. Advertised capabilities take precedence;
+/// only absent capability fields may use the legacy published metadata.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
@@ -295,6 +295,10 @@ pub struct ModelSpec {
     pub is_estimated: bool,
     #[serde(default)]
     pub supported_efforts: Vec<ReasoningEffort>,
+    #[serde(default)]
+    pub default_effort: Option<ReasoningEffort>,
+    #[serde(default)]
+    pub unsupported_efforts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

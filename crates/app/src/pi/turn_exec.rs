@@ -363,7 +363,11 @@ impl PiRuntime {
                 &conv,
                 bound_ws.clone(),
                 &turn.model_id,
-                turn.reasoning_effort,
+                if turn.reasoning_effort == ReasoningEffort::Default {
+                    model_spec.default_effort.unwrap_or(turn.reasoning_effort)
+                } else {
+                    turn.reasoning_effort
+                },
                 turn.enable_thinking,
                 &turn.session_prep.jsonl_path,
                 proxy,

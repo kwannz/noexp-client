@@ -3167,3 +3167,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### FINAL-PACKAGE-TARGET-01：异构 Mac 只生成 CLI/server 暂存包，原生安装包要求当前架构
 
 来源：FINAL-INTEGRATION-01。按本轮五目标交付范围收紧 native 判断，ARM Mac 不再将 x64 视为本架构安装器。既有目标选择测试先失败后通过，归档、敏感文件、符号链接和清单篡改检查均通过。README 记录全部入口、依赖与 dist-release 边界。
+
+
+<a id="sub2api-adapt-sync-02"></a>
+
+### SUB2API-ADAPT-SYNC-02：推理选择器按网关元数据过滤，主聊天采用可执行的默认强度
+
+来源：FINAL-INTEGRATION-01。协议和真实组件渲染先失败，修复后 efforts/levels 两种字段、低中高特高极高、空元数据、错误输入通过；真实 Chromium 三语聊天与设置只显示声明档位，真实 pi 请求实际发送 xhigh 默认强度。未知 ultra 记录警告并展示不支持，不承诺自动委派。共享契约只更新 sub2api/docs/noexp-client/contract.md。绑定经生成脚本更新，bigint 为 0。

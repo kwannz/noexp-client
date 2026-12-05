@@ -390,7 +390,7 @@ export function App() {
 
   const allowSwap = canSwapPanels(viewportTier) && dockOpen;
   const commonChat = {
-    actions, account, config, presets, spaces, showToast,
+    actions, account, config, presets, spaces, showToast, models,
     gatewayConnected: actions.gatewayConnected,
     gatewayHostLabel: actions.gatewayHostLabel,
     groundingWarningsByMessage: actions.groundingWarningsByMessage,

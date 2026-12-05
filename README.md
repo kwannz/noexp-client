@@ -1,5 +1,7 @@
 # noexp
 
+推理选择器按网关元数据过滤，主聊天采用可执行的默认强度。[SUB2API-ADAPT-SYNC-02](docs/fix-ledger.md#sub2api-adapt-sync-02)
+
 异构 Mac 只生成 CLI/server 暂存包，原生安装包要求当前架构。[FINAL-PACKAGE-TARGET-01](docs/fix-ledger.md#final-package-target-01)
 
 安装后的 Linux 与 AppImage 从资源目录定位 pi 及扩展。[FINAL-LINUX-RESOURCES-01](docs/fix-ledger.md#final-linux-resources-01)
