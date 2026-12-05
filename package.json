@@ -12,6 +12,7 @@
     "test:rust": "node scripts/test-rust.mjs",
     "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
     "check": "node scripts/check.mjs",
+    "verify:formal": "node scripts/verify-formal.mjs",
     "metrics": "node scripts/metrics.mjs",
     "gen:bindings": "node scripts/gen-bindings.mjs",
     "tauri": "node clients/desktop.mjs",

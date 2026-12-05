@@ -2,6 +2,8 @@
 //! 边界与依赖：位于 `crates/core/src/guard`，仅依赖 `kernel` 与同层 `workspace_sandbox`。
 //! 核心不变量/约束：`Plan` 对一切写文件、提交、变异命令与桌面控制默认拒绝；固定高危基线在任何模式下永不自动静默放行；`Yolo` 严格拒绝工作区外写删。
 
+#![allow(unexpected_cfgs)]
+
 use std::path::{Path, PathBuf};
 
 use kernel::{
@@ -141,16 +143,12 @@ fn is_path_outside_workspace(raw_candidate: &str, workspace_root: &Path) -> bool
     {
         return false;
     }
-    if clean == "~"
-        || clean.starts_with("~/")
-        || clean.starts_with("~\\")
-        || clean == ".."
-        || clean.starts_with("../")
-        || clean.starts_with("..\\")
-        || clean.contains("/../")
-        || clean.contains("\\..\\")
-        || clean.ends_with("/..")
-        || clean.ends_with("\\..")
+    if matches!(clean, "~" | "..")
+        || ["~/", "~\\", "../", "..\\"]
+            .iter()
+            .any(|p| clean.starts_with(p))
+        || ["/../", "\\..\\"].iter().any(|p| clean.contains(p))
+        || ["/..", "\\.."].iter().any(|s| clean.ends_with(s))
     {
         return true;
     }
@@ -292,28 +290,152 @@ pub fn require_ssh_command_mode(mode: PermissionMode, command: &str) -> AppResul
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PureWritePathState {
+    InWorkspace,
+    OutsideWorkspace,
+    SensitiveBaseline,
+    OtherDenied(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PureExecClass {
+    Empty,
+    DeniedPrefix,
+    FixedBaseline { outside_delete: bool },
+    ReadOnlyInspection,
+    OutsideWorkspace,
+    InlineArbitraryCode,
+    GeneralMutating { prefix_allowed: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PureM5Input {
+    ReadWorkspace {
+        allowed: bool,
+        err_code: &'static str,
+    },
+    WriteWorkspace(PureWritePathState),
+    ExecCommand(PureExecClass),
+    Subsystem(SubsystemAction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PureVerdictKind {
+    Allow,
+    Ask(RiskCategory, RuleLayer, &'static str),
+    Deny(&'static str, RuleLayer, &'static str),
+}
+
+/// Pure finite-domain M5 decision core (`Plan`, `Collaborate`, `Yolo`) free of filesystem I/O and heap allocations.
+pub(crate) const fn classify_mode_policy_core(
+    mode: PermissionMode,
+    granted: bool,
+    input: PureM5Input,
+) -> PureVerdictKind {
+    use PermissionMode::{Collaborate, Plan, Yolo};
+    use PureVerdictKind::{Allow, Ask, Deny};
+    use RiskCategory::{DeleteData, ExternalSubmit, HighRiskSsh};
+    use RuleLayer::{Custom, Default as Def, Fixed};
+    match input {
+        PureM5Input::ReadWorkspace { allowed, err_code } => {
+            if allowed {
+                Allow
+            } else {
+                Deny(err_code, Fixed, "fixed.path_sandbox")
+            }
+        }
+        PureM5Input::WriteWorkspace(state) => match (state, mode) {
+            (PureWritePathState::InWorkspace, Plan) => Deny("PRM-010", Def, RULE_PLAN_READONLY),
+            (PureWritePathState::InWorkspace, Collaborate) if !granted => {
+                Ask(DeleteData, Def, RULE_COLLABORATE_WRITE)
+            }
+            (PureWritePathState::InWorkspace, _) => Allow,
+            (PureWritePathState::OutsideWorkspace, Plan) => {
+                Deny("GRD-030", Fixed, RULE_OUTSIDE_WORKSPACE_WRITE)
+            }
+            (PureWritePathState::OutsideWorkspace, Yolo) => {
+                Deny("GRD-030", Fixed, RULE_YOLO_OUTSIDE_WORKSPACE_DENY)
+            }
+            (PureWritePathState::OutsideWorkspace, Collaborate) => {
+                Ask(DeleteData, Fixed, RULE_OUTSIDE_WORKSPACE_WRITE)
+            }
+            (PureWritePathState::SensitiveBaseline, Collaborate | Yolo) => {
+                Ask(ExternalSubmit, Fixed, "fixed.path_sandbox")
+            }
+            (PureWritePathState::SensitiveBaseline, Plan) => {
+                Deny("GRD-031", Fixed, "fixed.path_sandbox")
+            }
+            (PureWritePathState::OtherDenied(code), _) => Deny(code, Fixed, "fixed.path_sandbox"),
+        },
+        PureM5Input::ExecCommand(exec) => match exec {
+            PureExecClass::Empty => Deny("PRM-011", Def, "perm.empty_command"),
+            PureExecClass::DeniedPrefix => Deny("GRD-032", Custom, "custom.command_deny_prefix"),
+            PureExecClass::FixedBaseline { outside_delete } => match mode {
+                Plan => Deny("GRD-033", Fixed, "fixed.command_baseline"),
+                Yolo if outside_delete => Deny("GRD-030", Fixed, RULE_YOLO_OUTSIDE_WORKSPACE_DENY),
+                Collaborate | Yolo => Ask(HighRiskSsh, Fixed, "fixed.command_baseline"),
+            },
+            PureExecClass::ReadOnlyInspection => Allow,
+            PureExecClass::OutsideWorkspace => match mode {
+                Plan => Deny("PRM-012", Fixed, RULE_OUTSIDE_WORKSPACE_WRITE),
+                Collaborate => Ask(DeleteData, Fixed, RULE_OUTSIDE_WORKSPACE_WRITE),
+                Yolo => Deny("GRD-030", Fixed, RULE_YOLO_OUTSIDE_WORKSPACE_DENY),
+            },
+            PureExecClass::InlineArbitraryCode => match mode {
+                Plan => Deny("PRM-012", Def, RULE_PLAN_READONLY_CMD),
+                Collaborate => Ask(HighRiskSsh, Def, RULE_ARBITRARY_CODE),
+                Yolo => Allow,
+            },
+            PureExecClass::GeneralMutating { prefix_allowed } => match mode {
+                Plan => Deny("PRM-012", Def, RULE_PLAN_READONLY_CMD),
+                Collaborate if prefix_allowed => Allow,
+                Collaborate => Ask(HighRiskSsh, Def, RULE_COMMAND_CONFIRM),
+                Yolo => Allow,
+            },
+        },
+        PureM5Input::Subsystem(sub) => match (sub, mode) {
+            (SubsystemAction::BrowserMutating | SubsystemAction::SshMutating, Plan) => {
+                Deny("PRM-013", Def, RULE_PLAN_READONLY_SUBSYSTEM)
+            }
+            _ => Allow,
+        },
+    }
+}
+
+fn materialize_verdict(
+    kind: PureVerdictKind,
+    detail: String,
+    suggested_prefix: Option<String>,
+) -> PermissionVerdict {
+    match kind {
+        PureVerdictKind::Allow => PermissionVerdict::Allow,
+        PureVerdictKind::Ask(category, layer, rule_id) => {
+            ask(detail, suggested_prefix, category, layer, rule_id)
+        }
+        PureVerdictKind::Deny(code, layer, rule_id) => deny(code, detail, layer, rule_id),
+    }
+}
+
 pub(crate) fn file_write_permission(
     mode: PermissionMode,
     granted: bool,
     path: &Path,
 ) -> PermissionVerdict {
-    if !mode_allows(mode, ModeCapability::FileWrite) {
-        let (code, message, rule_id) = ModeCapability::FileWrite.plan_denial();
-        return deny(code, message, RuleLayer::Default, rule_id);
-    }
-    if mode == PermissionMode::Collaborate && !granted {
-        return ask(
-            format!(
-                "Collaborate mode requires confirmation before writing '{}'",
-                path.display()
-            ),
-            None,
-            RiskCategory::DeleteData,
-            RuleLayer::Default,
-            RULE_COLLABORATE_WRITE,
-        );
-    }
-    PermissionVerdict::Allow
+    let kind = classify_mode_policy_core(
+        mode,
+        granted,
+        PureM5Input::WriteWorkspace(PureWritePathState::InWorkspace),
+    );
+    let msg = if matches!(kind, PureVerdictKind::Deny(..)) {
+        ModeCapability::FileWrite.plan_denial().1.to_owned()
+    } else {
+        format!(
+            "Collaborate mode requires confirmation before writing '{}'",
+            path.display()
+        )
+    };
+    materialize_verdict(kind, msg, None)
 }
 
 pub fn evaluate_mode_policy(
@@ -322,175 +444,160 @@ pub fn evaluate_mode_policy(
 ) -> PermissionVerdict {
     match action {
         M5Action::ReadWorkspace { path } => {
-            match resolve_sandboxed_path(ctx.workspace_root, path, false) {
-                Ok(_) => PermissionVerdict::Allow,
-                Err(err) => deny(
-                    static_code(err.code()),
-                    err.to_string(),
-                    RuleLayer::Fixed,
-                    "fixed.path_sandbox",
-                ),
-            }
+            let (allowed, err_code, detail) =
+                match resolve_sandboxed_path(ctx.workspace_root, path, false) {
+                    Ok(_) => (true, "GRD-030", String::new()),
+                    Err(e) => (false, static_code(e.code()), e.to_string()),
+                };
+            let kind = classify_mode_policy_core(
+                ctx.mode,
+                false,
+                PureM5Input::ReadWorkspace { allowed, err_code },
+            );
+            materialize_verdict(kind, detail, None)
         }
         M5Action::WriteWorkspace { path } => {
-            if let Err(err) = resolve_sandboxed_path(ctx.workspace_root, path, true) {
-                let code = static_code(err.code());
-                return match (code, ctx.mode) {
-                    ("GRD-030", PermissionMode::Plan) => deny(
-                        "GRD-030",
-                        format!("Plan mode denies write outside workspace: {}", path.display()),
-                        RuleLayer::Fixed,
-                        RULE_OUTSIDE_WORKSPACE_WRITE,
-                    ),
-                    ("GRD-030", PermissionMode::Collaborate) => ask(
-                        format!("Write target '{}' is outside the bound workspace and requires explicit confirmation.", path.display()),
-                        None,
-                        RiskCategory::DeleteData,
-                        RuleLayer::Fixed,
-                        RULE_OUTSIDE_WORKSPACE_WRITE,
-                    ),
-                    ("GRD-030", PermissionMode::Yolo) => deny(
-                        "GRD-030",
-                        format!("YOLO mode strictly denies writes outside the bound workspace: {}", path.display()),
-                        RuleLayer::Fixed,
-                        RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
-                    ),
-                    ("GRD-031", PermissionMode::Collaborate | PermissionMode::Yolo) => ask(
-                        err.to_string(),
-                        None,
-                        RiskCategory::ExternalSubmit,
-                        RuleLayer::Fixed,
-                        "fixed.path_sandbox",
-                    ),
-                    _ => deny(code, err.to_string(), RuleLayer::Fixed, "fixed.path_sandbox"),
-                };
-            }
-            file_write_permission(ctx.mode, ctx.conversation_file_edits_granted, path)
+            let Err(err) = resolve_sandboxed_path(ctx.workspace_root, path, true) else {
+                return file_write_permission(ctx.mode, ctx.conversation_file_edits_granted, path);
+            };
+            let code = static_code(err.code());
+            let state = match code {
+                "GRD-030" => PureWritePathState::OutsideWorkspace,
+                "GRD-031" => PureWritePathState::SensitiveBaseline,
+                other => PureWritePathState::OtherDenied(other),
+            };
+            let kind = classify_mode_policy_core(
+                ctx.mode,
+                ctx.conversation_file_edits_granted,
+                PureM5Input::WriteWorkspace(state),
+            );
+            let msg = match (state, ctx.mode) {
+                (PureWritePathState::OutsideWorkspace, PermissionMode::Plan) => {
+                    format!("Plan mode denies write outside workspace: {}", path.display())
+                }
+                (PureWritePathState::OutsideWorkspace, PermissionMode::Yolo) => format!(
+                    "YOLO mode strictly denies writes outside the bound workspace: {}",
+                    path.display()
+                ),
+                (PureWritePathState::OutsideWorkspace, PermissionMode::Collaborate) => format!(
+                    "Write target '{}' is outside the bound workspace and requires explicit confirmation.",
+                    path.display()
+                ),
+                _ => err.to_string(),
+            };
+            materialize_verdict(kind, msg, None)
         }
         M5Action::ExecCommand { command } => {
             let trimmed = command.trim();
             if trimmed.is_empty() {
-                return deny(
-                    "PRM-011",
-                    "Terminal command cannot be empty",
-                    RuleLayer::Default,
-                    "perm.empty_command",
+                let kind = classify_mode_policy_core(
+                    ctx.mode,
+                    false,
+                    PureM5Input::ExecCommand(PureExecClass::Empty),
                 );
+                return materialize_verdict(kind, "Terminal command cannot be empty".into(), None);
             }
             if matches_any_command_prefix(trimmed, &ctx.config.command_deny_prefixes, false) {
-                return deny(
-                    "GRD-032",
+                let kind = classify_mode_policy_core(
+                    ctx.mode,
+                    false,
+                    PureM5Input::ExecCommand(PureExecClass::DeniedPrefix),
+                );
+                return materialize_verdict(
+                    kind,
                     format!("Command blocked by configured deny prefix rule: {trimmed}"),
-                    RuleLayer::Custom,
-                    "custom.command_deny_prefix",
+                    None,
                 );
             }
             let targets_outside = command_targets_outside_workspace(trimmed, ctx.workspace_root);
-            if let Some(violation) = check_fixed_command_baseline(trimmed) {
-                return match ctx.mode {
-                    PermissionMode::Plan => deny("GRD-033", violation.reason, RuleLayer::Fixed, violation.rule_id),
-                    PermissionMode::Yolo if targets_outside && violation.category == RiskCategory::DeleteData => deny(
+            if let Some(v) = check_fixed_command_baseline(trimmed) {
+                let outside_delete = targets_outside && v.category == RiskCategory::DeleteData;
+                return match classify_mode_policy_core(
+                    ctx.mode,
+                    false,
+                    PureM5Input::ExecCommand(PureExecClass::FixedBaseline { outside_delete }),
+                ) {
+                    PureVerdictKind::Deny("GRD-030", layer, rule_id) => deny(
                         "GRD-030",
                         format!("YOLO mode strictly denies destructive operations targeting paths outside the bound workspace: {trimmed}"),
-                        RuleLayer::Fixed,
-                        RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
+                        layer,
+                        rule_id,
                     ),
-                    PermissionMode::Collaborate | PermissionMode::Yolo => ask(
-                        violation.reason,
-                        None,
-                        violation.category,
-                        RuleLayer::Fixed,
-                        violation.rule_id,
-                    ),
+                    PureVerdictKind::Deny(code, layer, _) => deny(code, v.reason, layer, v.rule_id),
+                    _ => ask(v.reason, None, v.category, RuleLayer::Fixed, v.rule_id),
                 };
             }
-            if is_read_only_inspection_command(trimmed) {
-                return PermissionVerdict::Allow;
-            }
-            if targets_outside {
-                return match ctx.mode {
-                    PermissionMode::Plan => deny(
-                        "PRM-012",
-                        format!("Plan mode is read-only and blocks commands targeting outside workspace: {trimmed}"),
-                        RuleLayer::Fixed,
-                        RULE_OUTSIDE_WORKSPACE_WRITE,
-                    ),
-                    PermissionMode::Collaborate => ask(
-                        format!("Command targets a path outside the bound workspace and requires confirmation: {trimmed}"),
-                        None,
-                        RiskCategory::DeleteData,
-                        RuleLayer::Fixed,
-                        RULE_OUTSIDE_WORKSPACE_WRITE,
-                    ),
-                    PermissionMode::Yolo => deny(
-                        "GRD-030",
-                        format!("YOLO mode strictly denies commands targeting paths outside the bound workspace: {trimmed}"),
-                        RuleLayer::Fixed,
-                        RULE_YOLO_OUTSIDE_WORKSPACE_DENY,
-                    ),
-                };
-            }
-            if is_inline_arbitrary_code_command(trimmed) {
-                return match ctx.mode {
-                    PermissionMode::Plan => deny(
-                        "PRM-012",
-                        format!("Plan mode is read-only and blocks inline code execution: {trimmed}"),
-                        RuleLayer::Default,
-                        RULE_PLAN_READONLY_CMD,
-                    ),
-                    PermissionMode::Collaborate => ask(
-                        format!("Collaborate mode requires confirmation before executing inline code: {trimmed}"),
-                        None,
-                        RiskCategory::HighRiskSsh,
-                        RuleLayer::Default,
-                        RULE_ARBITRARY_CODE,
-                    ),
-                    PermissionMode::Yolo => PermissionVerdict::Allow,
-                };
-            }
-            match ctx.mode {
-                PermissionMode::Plan => deny(
-                    "PRM-012",
-                    format!("Plan mode is read-only and blocks mutating or arbitrary shell command: {trimmed}"),
-                    RuleLayer::Default,
-                    RULE_PLAN_READONLY_CMD,
+            let prefix_allowed =
+                matches_any_command_prefix(trimmed, ctx.session_allowed_prefixes, true)
+                    || matches_any_command_prefix(
+                        trimmed,
+                        &ctx.config.command_allow_prefixes,
+                        true,
+                    );
+            let exec_class = if is_read_only_inspection_command(trimmed) {
+                PureExecClass::ReadOnlyInspection
+            } else if targets_outside {
+                PureExecClass::OutsideWorkspace
+            } else if is_inline_arbitrary_code_command(trimmed) {
+                PureExecClass::InlineArbitraryCode
+            } else {
+                PureExecClass::GeneralMutating { prefix_allowed }
+            };
+            let kind =
+                classify_mode_policy_core(ctx.mode, false, PureM5Input::ExecCommand(exec_class));
+            let (msg, prefix) = match (exec_class, ctx.mode) {
+                (PureExecClass::ReadOnlyInspection, _) => (String::new(), None),
+                (PureExecClass::OutsideWorkspace, PermissionMode::Plan) => (
+                    format!("Plan mode is read-only and blocks commands targeting outside workspace: {trimmed}"),
+                    None,
                 ),
-                PermissionMode::Collaborate => {
-                    if matches_any_command_prefix(trimmed, ctx.session_allowed_prefixes, true)
-                        || matches_any_command_prefix(trimmed, &ctx.config.command_allow_prefixes, true)
-                    {
-                        PermissionVerdict::Allow
-                    } else {
-                        ask(
-                            format!("Collaborate mode requires confirmation before executing: {trimmed}"),
-                            suggest_command_prefix(trimmed),
-                            RiskCategory::HighRiskSsh,
-                            RuleLayer::Default,
-                            RULE_COMMAND_CONFIRM,
-                        )
-                    }
-                }
-                PermissionMode::Yolo => PermissionVerdict::Allow,
-            }
+                (PureExecClass::OutsideWorkspace, PermissionMode::Yolo) => (
+                    format!("YOLO mode strictly denies commands targeting paths outside the bound workspace: {trimmed}"),
+                    None,
+                ),
+                (PureExecClass::OutsideWorkspace, PermissionMode::Collaborate) => (
+                    format!("Command targets a path outside the bound workspace and requires confirmation: {trimmed}"),
+                    None,
+                ),
+                (PureExecClass::InlineArbitraryCode, PermissionMode::Plan) => (
+                    format!("Plan mode is read-only and blocks inline code execution: {trimmed}"),
+                    None,
+                ),
+                (PureExecClass::InlineArbitraryCode, _) => (
+                    format!("Collaborate mode requires confirmation before executing inline code: {trimmed}"),
+                    None,
+                ),
+                (_, PermissionMode::Plan) => (
+                    format!("Plan mode is read-only and blocks mutating or arbitrary shell command: {trimmed}"),
+                    None,
+                ),
+                _ => (
+                    format!("Collaborate mode requires confirmation before executing: {trimmed}"),
+                    suggest_command_prefix(trimmed),
+                ),
+            };
+            materialize_verdict(kind, msg, prefix)
         }
-        M5Action::Subsystem(sub) => match (sub, ctx.mode) {
-            (SubsystemAction::BrowserMutating, PermissionMode::Plan) => deny(
-                "PRM-013",
-                "Plan mode is read-only and blocks mutating browser actions (click/fill).",
-                RuleLayer::Default,
-                RULE_PLAN_READONLY_SUBSYSTEM,
-            ),
-            (SubsystemAction::SshMutating, PermissionMode::Plan) => deny(
-                "PRM-013",
-                "Plan mode is read-only and blocks mutating SSH commands.",
-                RuleLayer::Default,
-                RULE_PLAN_READONLY_SUBSYSTEM,
-            ),
-            _ => PermissionVerdict::Allow,
-        },
+        M5Action::Subsystem(sub) => {
+            let kind = classify_mode_policy_core(ctx.mode, false, PureM5Input::Subsystem(sub));
+            let msg = if sub == SubsystemAction::BrowserMutating {
+                "Plan mode is read-only and blocks mutating browser actions (click/fill)."
+            } else {
+                "Plan mode is read-only and blocks mutating SSH commands."
+            };
+            materialize_verdict(kind, msg.into(), None)
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "mode_policy_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mode_policy_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "mode_policy_formal_tests.rs"]
+mod formal_kani;

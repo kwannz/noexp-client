@@ -1,10 +1,14 @@
-//! Run events, payloads and the model-stream contract shared by every crate.
+//! 职责：定义跨全工作区共享的运行事件（`RunEvent`）、阶段/计量载荷与模型流契约。
+//! 边界与依赖：归属 `crates/kernel`，仅依赖同 crate 基础类型与 `serde`/`ts-rs`。
+//! 核心不变量/约束：事件标签单源宏展开（`GOV-028`）；`MAX_HONORED_RETRY_AFTER == 120s`；`RunEvent::seq` 与 `RunPhase::is_terminal` 语义见 `run_phase_formal_tests.rs`。
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (`GatewayReportedUsage::context_tokens` follows `calculateContextTokens` in
 //! `packages/coding-agent/src/core/compaction/compaction.ts`; the compaction start and end
 //! events follow `compaction_start` / `compaction_end` in
 //! `packages/coding-agent/src/core/agent-session.ts`.)
+
+#![allow(unexpected_cfgs)]
 
 use crate::error::{AppError, AppResult, ErrorClass};
 use crate::group::GroupRoundPayload;
@@ -300,55 +304,22 @@ run_events! {
 }
 
 impl RunEvent {
-    pub fn run_id(&self) -> Option<&str> {
+    fn run_meta(&self) -> Option<(&str, Option<u64>)> {
         match self {
-            Self::Phase(p) => Some(p.run_id.as_str()),
-            Self::Reasoning(p) | Self::Delta(p) => Some(p.run_id.as_str()),
-            Self::AttemptReset(p) => Some(p.run_id.as_str()),
-            Self::Done(p) => Some(p.run_id.as_str()),
-            Self::Error(p) => Some(p.run_id.as_str()),
-            Self::UsageUpdate(p) => Some(p.run_id.as_str()),
-            Self::AskRequired(_)
-            | Self::AskResolved(_)
-            | Self::BrowserSpaceUpdated(_)
-            | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_)
-            | Self::BackgroundTaskUpdated(_)
-            | Self::TerminalStreamChunk(_)
-            | Self::QueueUpdated(_)
-            | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_)
-            | Self::ComputerControl(_)
-            | Self::GroupRound(_)
-            | Self::CompactionStart(_)
-            | Self::CompactionEnd(_)
-            | Self::AccountSignIn(_) => None,
+            Self::Phase(p) => Some((p.run_id.as_str(), p.seq)),
+            Self::Reasoning(p) | Self::Delta(p) => Some((p.run_id.as_str(), p.seq)),
+            Self::AttemptReset(p) => Some((p.run_id.as_str(), p.seq)),
+            Self::Done(p) => Some((p.run_id.as_str(), p.seq)),
+            Self::Error(p) => Some((p.run_id.as_str(), p.seq)),
+            Self::UsageUpdate(p) => Some((p.run_id.as_str(), p.seq)),
+            _ => None,
         }
     }
+    pub fn run_id(&self) -> Option<&str> {
+        self.run_meta().map(|(id, _)| id)
+    }
     pub fn seq(&self) -> Option<u64> {
-        match self {
-            Self::Phase(p) => p.seq,
-            Self::Reasoning(p) | Self::Delta(p) => p.seq,
-            Self::AttemptReset(p) => p.seq,
-            Self::Done(p) => p.seq,
-            Self::Error(p) => p.seq,
-            Self::UsageUpdate(p) => p.seq,
-            Self::AskRequired(_)
-            | Self::AskResolved(_)
-            | Self::BrowserSpaceUpdated(_)
-            | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_)
-            | Self::BackgroundTaskUpdated(_)
-            | Self::TerminalStreamChunk(_)
-            | Self::QueueUpdated(_)
-            | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_)
-            | Self::ComputerControl(_)
-            | Self::GroupRound(_)
-            | Self::CompactionStart(_)
-            | Self::CompactionEnd(_)
-            | Self::AccountSignIn(_) => None,
-        }
+        self.run_meta().and_then(|(_, s)| s)
     }
 }
 
@@ -515,3 +486,11 @@ impl<'a> ModelStreamRequest<'a> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "run_phase_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "run_phase_formal_tests.rs"]
+mod formal_kani;

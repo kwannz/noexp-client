@@ -1,26 +1,16 @@
-//! The one secret redactor (XC-07). Every place that writes or shows diagnostic text that may
-//! carry a credential (the host log writer, feedback reports, hook command summaries) calls
-//! [`redact`]; there is no second word list anywhere else.
+//! 职责：全局唯一敏感凭据脱敏器（`XC-07`）及其零堆分配字节级有界判定核心（`redact_core`）。
+//! 边界与依赖：归属 `crates/kernel`，仅依赖标准库与 `serde_json`，供宿主日志、反馈报告与命令摘要统一调用。
+//! 核心不变量/约束：前缀令牌（含 `\n`/`\t`/`\uXXXX` JSON 转义边界）、PEM 私钥块（含未闭合块）、AWS 密钥与敏感键值赋值零明文泄漏。
 
-/// Replacement written in place of every secret value.
+#![allow(unexpected_cfgs)]
+
 const REDACTED: &str = "[REDACTED]";
-
-/// Token prefixes that are secrets by shape: OpenAI/Anthropic/NOEXP style `sk-` keys and GitHub
-/// personal, OAuth and fine-grained tokens. Matched case-sensitively at a word start.
 const TOKEN_PREFIXES: &[&str] = &["sk-", "ghp_", "gho_", "github_pat_"];
-/// Shortest token body (after the prefix) treated as a secret, so prose like `sk-1` survives.
 const MIN_TOKEN_BODY: usize = 6;
-/// Authorization scheme prefixes whose following word is a credential (case-insensitive).
 const BEARER_PREFIXES: &[&str] = &["bearer ", "bearer_"];
-/// AWS access key id prefixes; followed by exactly 16 upper-case letters or digits.
 const AWS_KEY_PREFIXES: &[&str] = &["AKIA", "ASIA"];
 const AWS_KEY_BODY: usize = 16;
-/// A `name=value` / `name: value` / `"name":"value"` pair is a secret when one of the name's
-/// segments (split on `_`, `-`, `.`, spaces and camelCase humps, lower-cased) is one of these
-/// words: `api_key`, `API_KEY_ID`, `x-api-key`, `apiKey`, `GITHUB_TOKEN`, `accessToken`,
-/// `client.secret.id`, `PASSPHRASE`, `DB_PASSWORD`, `OPENAI_CREDENTIALS`, `Authorization`, ...
-/// Whole segments, not substrings, so `author`, `keyboard`, `bypass`, `passed` and `passive`
-/// are ordinary names. `token` and `tokens` follow [`is_usage_token`].
+/// Whole segments (split on `_`, `-`, `.`, spaces and camelCase humps) that mark a key as secret.
 const SECRET_NAME_SEGMENTS: &[&str] = &[
     "key",
     "keys",
@@ -38,8 +28,7 @@ const SECRET_NAME_SEGMENTS: &[&str] = &[
     "auth",
     "authorization",
 ];
-/// Words that make a segment secret wherever they occur inside it, for run-together names such
-/// as `DBPASSWORD`, `MYSECRET` or `OPENAIAPIKEY`. None of them is part of an ordinary word.
+/// Substrings that make a run-together segment (`DBPASSWORD`, `OPENAIAPIKEY`) secret.
 const SECRET_NAME_INFIXES: &[&str] = &[
     "password",
     "passwd",
@@ -55,9 +44,7 @@ const SECRET_NAME_INFIXES: &[&str] = &[
     "apitoken",
     "bearertoken",
 ];
-/// A `token`/`tokens` segment right after one of these counts model tokens (`input_tokens`,
-/// `max_tokens`); so does a run-together segment that is one of these plus `token(s)`
-/// (`MAXTOKENS`).
+/// Usage prefixes (`input_tokens`, `MAXTOKENS`) that count model tokens rather than credentials.
 const TOKEN_USAGE_WORDS: &[&str] = &[
     "input",
     "output",
@@ -73,13 +60,10 @@ const TOKEN_USAGE_WORDS: &[&str] = &[
     "limit",
     "budget",
 ];
-/// A name whose LAST segment is one of these measures something (`token_count`, `key_size`)
-/// and is not a secret even when an earlier segment is a secret word; a `token(s)` segment
-/// right before one of these (`tokens_len`) is a measure too.
+/// Trailing measure segments (`token_count`, `key_size`, `tokens_len`) exempt from secret matching.
 const MEASURE_NAME_SEGMENTS: &[&str] =
     &["count", "counts", "len", "length", "size", "limit", "total"];
-/// `Authorization` schemes whose word stays visible while the credential after it is redacted
-/// (case-insensitive). Any other scheme is redacted together with its credential.
+/// `Authorization` schemes whose scheme word stays visible while the credential is redacted.
 const AUTH_SCHEMES: &[&str] = &[
     "basic",
     "bearer",
@@ -96,10 +80,7 @@ const PRIVATE_KEY_BEGIN: &str = "-----BEGIN ";
 const PRIVATE_KEY_LABEL_END: &str = "PRIVATE KEY-----";
 const PRIVATE_KEY_END: &str = "-----END ";
 
-/// Returns `raw` with every known secret shape replaced by `[REDACTED]`: `sk-`, `ghp_`, `gho_`
-/// and `github_pat_` tokens, `Bearer` credentials, AWS access key ids, PEM private key blocks,
-/// and the value of any assignment whose name has a secret word as a whole segment (see
-/// [`SECRET_NAME_SEGMENTS`]). Surrounding text is kept byte for byte.
+/// Replaces every recognised secret token, PEM private key block, AWS key id, and secret assignment with `[REDACTED]`.
 pub fn redact(raw: &str) -> String {
     let s = redact_private_key_blocks(raw);
     let s = redact_prefixed_tokens(&s);
@@ -107,12 +88,7 @@ pub fn redact(raw: &str) -> String {
     redact_secret_assignments(&s)
 }
 
-/// Redacts a log record of one or more JSON lines field by field. The whole value of a key
-/// that is a secret name — string, number, boolean, array or object — is replaced by the
-/// string `"[REDACTED]"` (`null` and `""` carry nothing and stay). Every other JSON string is
-/// decoded, redacted with [`redact`] and re-encoded, so JSON escaping (`\n`, `\t`, `\"`) can
-/// never hide a secret from the matcher. Key order and every other byte are kept. A line that
-/// is not JSON is redacted as text.
+/// Redacts JSONL log records field-by-field (decoding string escapes before matching) and plain lines as text.
 pub fn redact_log_record(record: &str) -> String {
     let mut out = String::with_capacity(record.len());
     for line in record.split_inclusive('\n') {
@@ -257,102 +233,126 @@ fn at_word_start(bytes: &[u8], pos: usize) -> bool {
     short_escape || unicode_escape
 }
 
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Pure zero-allocation PEM block classifier starting at `begin` (where `PRIVATE_KEY_BEGIN`
+/// matched): returns `Ok(end)` of the secret span (to `bytes.len()` when unterminated) or `Err(next)`
+/// when the header label is not a valid PEM private key banner.
+pub(crate) fn classify_private_key_block_end(bytes: &[u8], begin: usize) -> Result<usize, usize> {
+    let after_idx = begin + PRIVATE_KEY_BEGIN.len();
+    let after_begin = &bytes[after_idx..];
+    let label_end = PRIVATE_KEY_LABEL_END.as_bytes();
+    let header_ok = find_subslice(after_begin, label_end)
+        .is_some_and(|i| !after_begin[..i].contains(&b'-') && i <= 32);
+    if !header_ok {
+        return Err(after_idx);
+    }
+    let end_idx = find_subslice(after_begin, PRIVATE_KEY_END.as_bytes())
+        .and_then(|end| {
+            let tail = &after_begin[end..];
+            find_subslice(tail, label_end).map(|i| after_idx + end + i + label_end.len())
+        })
+        .unwrap_or(bytes.len());
+    Ok(end_idx)
+}
+
+/// Pure zero-allocation prefixed-token / Bearer classifier at byte index `pos`: returns
+/// `(replace_start, replace_end)` when a secret starts at `pos`.
+pub(crate) fn classify_prefixed_token_span(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
+    if pos >= bytes.len() || !at_word_start(bytes, pos) {
+        return None;
+    }
+    let tail = &bytes[pos..];
+    let matched = if let Some(p) = TOKEN_PREFIXES
+        .iter()
+        .find(|p| tail.starts_with(p.as_bytes()))
+    {
+        Some((p.len(), MIN_TOKEN_BODY, false))
+    } else {
+        BEARER_PREFIXES.iter().find_map(|p| {
+            let pb = p.as_bytes();
+            (tail.len() >= pb.len() && tail[..pb.len()].eq_ignore_ascii_case(pb)).then_some((
+                pb.len(),
+                1,
+                p.ends_with(' '),
+            ))
+        })
+    }?;
+    let (prefix_len, min_body, keep_prefix) = matched;
+    let body_start = pos + prefix_len;
+    let body_len = bytes[body_start..]
+        .iter()
+        .take_while(|b| is_token_byte(**b))
+        .count();
+    (body_len >= min_body).then_some((
+        if keep_prefix { body_start } else { pos },
+        body_start + body_len,
+    ))
+}
+
+/// Pure zero-allocation AWS access-key classifier at byte index `pos`.
+pub(crate) fn classify_aws_key_span(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
+    let end = pos.checked_add(4 + AWS_KEY_BODY)?;
+    (end <= bytes.len()
+        && at_word_start(bytes, pos)
+        && AWS_KEY_PREFIXES
+            .iter()
+            .any(|p| bytes[pos..].starts_with(p.as_bytes()))
+        && bytes[pos + 4..end]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && (end == bytes.len() || !is_word_byte(bytes[end])))
+    .then_some((pos, end))
+}
+
 fn redact_private_key_blocks(input: &str) -> String {
+    let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(begin) = rest.find(PRIVATE_KEY_BEGIN) {
-        let after_begin = &rest[begin + PRIVATE_KEY_BEGIN.len()..];
-        let header_ok = after_begin
-            .find(PRIVATE_KEY_LABEL_END)
-            .is_some_and(|i| !after_begin[..i].contains('-') && i <= 32);
-        if !header_ok {
-            out.push_str(&rest[..begin + PRIVATE_KEY_BEGIN.len()]);
-            rest = after_begin;
+    let (mut cursor, mut copied) = (0usize, 0usize);
+    while let Some(rel) = find_subslice(&bytes[cursor..], PRIVATE_KEY_BEGIN.as_bytes()) {
+        let begin = cursor + rel;
+        match classify_private_key_block_end(bytes, begin) {
+            Err(next) => cursor = next,
+            Ok(end) => {
+                out.push_str(&input[copied..begin]);
+                out.push_str(REDACTED);
+                cursor = end;
+                copied = end;
+            }
+        }
+    }
+    out.push_str(&input[copied..]);
+    out
+}
+
+fn redact_spans(input: &str, matcher: fn(&[u8], usize) -> Option<(usize, usize)>) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let (mut i, mut copied) = (0usize, 0usize);
+    while i < bytes.len() {
+        if let Some((keep_to, end)) = matcher(bytes, i) {
+            out.push_str(&input[copied..keep_to]);
+            out.push_str(REDACTED);
+            (i, copied) = (end, end);
             continue;
         }
-        out.push_str(&rest[..begin]);
-        out.push_str(REDACTED);
-        rest = match after_begin.find(PRIVATE_KEY_END).and_then(|end| {
-            let tail = &after_begin[end..];
-            tail.find(PRIVATE_KEY_LABEL_END)
-                .map(|i| &tail[i + PRIVATE_KEY_LABEL_END.len()..])
-        }) {
-            Some(tail) => tail,
-            // An unterminated block is redacted to the end: everything after BEGIN is key material.
-            None => "",
-        };
+        i += 1;
     }
-    out.push_str(rest);
+    out.push_str(&input[copied..]);
     out
 }
 
 fn redact_prefixed_tokens(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let lower = input.to_ascii_lowercase().into_bytes();
-    let mut out = String::with_capacity(input.len());
-    let (mut i, mut copied) = (0usize, 0usize);
-    while i < bytes.len() {
-        // (prefix length, shortest body, keep the prefix word visible)
-        let matched = if !at_word_start(bytes, i) {
-            None
-        } else if let Some(p) = TOKEN_PREFIXES
-            .iter()
-            .find(|p| bytes[i..].starts_with(p.as_bytes()))
-        {
-            Some((p.len(), MIN_TOKEN_BODY, false))
-        } else {
-            BEARER_PREFIXES
-                .iter()
-                .find(|p| lower[i..].starts_with(p.as_bytes()))
-                .map(|p| (p.len(), 1, p.ends_with(' ')))
-        };
-        if let Some((prefix_len, min_body, keep_prefix)) = matched {
-            let body_start = i + prefix_len;
-            let body_len = bytes[body_start..]
-                .iter()
-                .take_while(|b| is_token_byte(**b))
-                .count();
-            if body_len >= min_body {
-                // `Bearer [REDACTED]` keeps the scheme word; bare tokens are replaced whole.
-                let keep_to = if keep_prefix { body_start } else { i };
-                out.push_str(&input[copied..keep_to]);
-                out.push_str(REDACTED);
-                i = body_start + body_len;
-                copied = i;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out.push_str(&input[copied..]);
-    out
+    redact_spans(input, classify_prefixed_token_span)
 }
 
 fn redact_aws_key_ids(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let (mut i, mut copied) = (0usize, 0usize);
-    while i + 4 + AWS_KEY_BODY <= bytes.len() {
-        let end = i + 4 + AWS_KEY_BODY;
-        if at_word_start(bytes, i)
-            && AWS_KEY_PREFIXES
-                .iter()
-                .any(|p| bytes[i..].starts_with(p.as_bytes()))
-            && bytes[i + 4..end]
-                .iter()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            && (end == bytes.len() || !is_word_byte(bytes[end]))
-        {
-            out.push_str(&input[copied..i]);
-            out.push_str(REDACTED);
-            i = end;
-            copied = i;
-            continue;
-        }
-        i += 1;
-    }
-    out.push_str(&input[copied..]);
-    out
+    redact_spans(input, classify_aws_key_span)
 }
 
 /// Lower-cased segments of `name`, split on `_`, `-`, `.`, spaces and camelCase humps
@@ -554,3 +554,11 @@ fn redact_secret_assignments(input: &str) -> String {
     out.push_str(&input[copied.min(bytes.len())..]);
     out
 }
+
+#[cfg(test)]
+#[path = "redact_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "redact_formal_tests.rs"]
+mod formal_kani;

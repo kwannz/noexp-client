@@ -1,12 +1,14 @@
-//! The refusals the NOEXP gateway (sub2api) sends for `/v1/responses` before it answers, each
-//! under its own noexp error code so the user is told what to do (GWA-ERR-01). Only codes the
-//! gateway source really emits are listed; any other refusal keeps the generic `NET-001`.
+//! 职责：识别 `sub2api` 网关 `/v1/responses` 前置拒绝响应并映射为精确 `NET-050..062` 错误码与重试分类（`GWA-ERR-01`）。
+//! 边界与依赖：归属 `crates/net`，仅依赖 `kernel`、`serde_json` 与标准库 `Duration`，由 HTTP（`sse.rs`）与 WS（`websocket.rs`）共用。
+//! 核心不变量/约束：HTTP 与 WS 拒绝分类严格等价；仅当 `Retry-After <= 120s`（`MAX_HONORED_RETRY_AFTER`）时限流判为 `Transient`（`NET-060`），其余一律 `UserFixable` 不重试。
+
+#![allow(unexpected_cfgs)]
 
 use kernel::{ErrorClass, MAX_HONORED_RETRY_AFTER};
 use serde_json::Value;
 use std::time::Duration;
 
-/// One recognised refusal: its noexp code and class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Refusal {
     pub(crate) code: &'static str,
     pub(crate) class: ErrorClass,
@@ -16,58 +18,59 @@ const fn refusal(code: &'static str, class: ErrorClass) -> Option<Refusal> {
     Some(Refusal { code, class })
 }
 
-/// The refusal an unsuccessful reply's JSON body names: the flat `{"code": ...}` of the gateway's
-/// API key middleware, or the OpenAI-style `{"error": {"type"|"code": ...}}` of its Responses
-/// handler. `retry_after` is the reply's own `Retry-After`. File references are to sub2api
-/// `backend/internal`.
-pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<Refusal> {
+/// Pure `Value`-free synchronous classifier shared by HTTP, WebSocket upgrade, and formal proofs.
+pub(crate) fn classify_refusal_core(
+    top_code: Option<&str>,
+    error_code: Option<&str>,
+    error_type: Option<&str>,
+    retry_after: Option<Duration>,
+) -> Option<Refusal> {
     use ErrorClass::{Transient, UserFixable};
-    if let Some(code) = body.get("code").and_then(Value::as_str) {
+    if let Some(code) = top_code {
         return match code {
-            // server/middleware/api_key_auth.go:99
             "API_KEY_REQUIRED" => refusal("NET-050", UserFixable),
-            // server/middleware/api_key_auth.go:50, 82, 110
             "INVALID_API_KEY" => refusal("NET-051", UserFixable),
-            // server/middleware/api_key_auth.go:136
             "API_KEY_DISABLED" => refusal("NET-052", UserFixable),
-            // server/middleware/api_key_auth.go:233, 239
             "API_KEY_EXPIRED" => refusal("NET-053", UserFixable),
-            // server/middleware/api_key_auth.go:165
             "USER_INACTIVE" => refusal("NET-054", UserFixable),
-            // server/middleware/api_key_auth.go:274
             "INSUFFICIENT_BALANCE" => refusal("NET-055", UserFixable),
-            // server/middleware/api_key_auth.go:432
             "GROUP_NOT_ALLOWED" => refusal("NET-056", UserFixable),
-            // server/middleware/api_key_auth.go:151 (the key's IP allow/deny list)
             "ACCESS_DENIED" => refusal("NET-057", UserFixable),
             _ => None,
         };
     }
-    let error = body.get("error")?;
-    let labels = [error.get("code"), error.get("type")];
-    labels
+    [error_code, error_type]
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
         .find_map(|label| match label {
-            // handler/gateway_handler.go:2579 via handler/openai_gateway_handler.go:626-631, 638-643
             "billing_error" => refusal("NET-058", UserFixable),
-            // server/middleware/middleware.go:84-91 via server/middleware/api_key_auth.go:318-322:
-            // the key's own quota is used up; trying again cannot succeed.
             "insufficient_quota" => refusal("NET-059", UserFixable),
-            // handler/gateway_handler.go:2544-2569 sends this one type for three limits. The
-            // group/user RPM limit sends a Retry-After under a minute: retried after it. The
-            // key's 5h/1d/7d windows send none, and the user's daily/weekly/monthly platform
-            // quotas send the time to their reset, hours or days: used up until then, so not
-            // retried; a reset within the run engine's ceiling is waited for like the RPM.
             "rate_limit_exceeded" => match retry_after {
                 Some(wait) if wait <= MAX_HONORED_RETRY_AFTER => refusal("NET-060", Transient),
                 _ => refusal("NET-062", UserFixable),
             },
-            // handler/no_account_error.go:132 via handler/openai_gateway_handler.go:733-738, 749-753
-            // (no upstream in the key's group serves it), and the group's model allowlist
-            // server/middleware/group_model_allowlist.go:86 via middleware.go:131-137 (`code`).
             "model_not_found" => refusal("NET-061", UserFixable),
             _ => None,
         })
 }
+
+pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<Refusal> {
+    if let Some(code) = body.get("code").and_then(Value::as_str) {
+        return classify_refusal_core(Some(code), None, None, retry_after);
+    }
+    let error = body.get("error")?;
+    classify_refusal_core(
+        None,
+        error.get("code").and_then(Value::as_str),
+        error.get("type").and_then(Value::as_str),
+        retry_after,
+    )
+}
+
+#[cfg(test)]
+#[path = "gateway_refusal_formal_tests.rs"]
+mod formal_tests;
+
+#[cfg(kani)]
+#[path = "gateway_refusal_formal_tests.rs"]
+mod formal_kani;
