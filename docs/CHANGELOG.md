@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-HISTORY-UI, 2026-12-05.** The composer now executes `/undo` and `/redo` locally, refreshes the conversation and workspace, and preserves a failed command or newly edited draft. Control commands cannot enter the message queue.
+
 - **P9-REVIEW-WIRING, 2026-12-05.** Fixed working-tree hunk commands and kept safety snapshots from changing the automatic review base. Actual application-command and browser tests accept one hunk and reject the other.
 
 - **P9-MENTIONS-MATCH, 2026-12-05.** Workspace fuzzy completion preserves existing role, skill and MCP text matching; selecting a named skill no longer matches unrelated role descriptions first.

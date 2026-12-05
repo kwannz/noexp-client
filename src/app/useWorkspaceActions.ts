@@ -13,6 +13,7 @@ import type {
 } from "@/core/bindings";
 import { isCompactingByHand, parseCompactCommand, queuesForCompaction, useCompactionStore } from "@/core/compaction";
 import { parseAppError, type ShowToast } from "@/core/errors";
+import { parseHistoryCommand } from "@/core/historyCommands";
 import { useI18n } from "@/core/i18n";
 import { shouldAutoCollapsePeerPane, type SplitPaneTab } from "@/core/layoutModel";
 import { logError, logWarn } from "@/core/log";
@@ -35,6 +36,7 @@ import {
   mainConversations, selectChatDraft, settleDraftSend,
   shouldReuseEmptyConversation, useChatStore, type SentDraft,
 } from "@/features/chat/store";
+import { useReviewStore } from "@/features/review/store";
 import { resolvePostDeleteAction, useSidebarStore } from "@/features/sidebar/store";
 import { useWorkflowStore } from "@/features/workflows/store";
 import { useWorkspaceSnapshot, useWorkspaceStore } from "@/features/workspace/store";
@@ -364,6 +366,29 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     const content = (overrideText ?? draft.text).trim();
     const sentAttachments = options?.overrideAttachments ?? (isOverrideSend ? [] : draft.attachments);
     if (!content && sentAttachments.length === 0) return;
+
+    const historyCommand = isOverrideSend ? null : parseHistoryCommand(content);
+    if (historyCommand) {
+      if (!owner) { showToast(t("toast.historyNoConversation"), "error"); return; }
+      if (sending.current.has(owner)) { showToast(t("toast.historyPending")); return; }
+      sending.current.add(owner);
+      let applied = false;
+      try {
+        await (historyCommand === "undo" ? ipc.undoTurn(owner) : ipc.redoTurn(owner));
+        applied = true;
+        await Promise.all([
+          refreshOpenChatTree(owner),
+          useWorkspaceStore.getState().refreshStatus(owner),
+          useReviewStore.getState().owner === owner ? useReviewStore.getState().refresh(owner) : Promise.resolve(),
+        ]);
+        showToast(t(historyCommand === "undo" ? "toast.historyUndone" : "toast.historyRedone"));
+      } catch (err) { showToast(err, "error"); }
+      finally {
+        if (applied) updateDraft(owner, (cur) => ({ text: cur.text === draft.text ? "" : cur.text }));
+        sending.current.delete(owner);
+      }
+      return;
+    }
 
     const compactCommand = isOverrideSend ? null : parseCompactCommand(content);
     if (compactCommand) {

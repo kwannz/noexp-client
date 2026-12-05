@@ -1,10 +1,14 @@
-// CREAO-03: the composer's local commands. A command opens a surface of this app; a command at the
-// start of the caret's line is not sent to the model (a `/word` on another line is sent as text). Its `run` is present only when the parent supplied that surface for this chat.
+/**
+ * 职责：统一输入框菜单与实际发送路径的本地命令定义。
+ * 边界与依赖：仅依赖公共解析器和翻译类型；界面入口由应用层注入。
+ * 核心不变量：菜单只提供实际可执行的命令；控制命令保留到发送并交给内核。
+ */
 import { parseCompactCommand } from "@/core/compaction";
+import { parseHistoryCommand } from "@/core/historyCommands";
 import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
-  name: "/slide" | "/narrate" | "/video" | "/transcribe" | "/image" | "/workflow" | "/workflow run" | "/compact";
+  name: "/slide" | "/narrate" | "/video" | "/transcribe" | "/image" | "/workflow" | "/workflow run" | "/compact" | "/undo" | "/redo";
   description: TranslationKey;
   run?: () => void;
   /**
@@ -39,6 +43,8 @@ export function composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, o
     { name: "/image", description: "composer.commandImage", run: onDraftImage },
     { name: "/workflow", description: "composer.commandWorkflow", run: onOpenWorkflows },
     { name: "/workflow run", description: "composer.commandWorkflowRun", run: onRunWorkflow },
+    { name: "/undo", description: "composer.commandUndo", sentWithDraft: (draft) => parseHistoryCommand(draft) === "undo" },
+    { name: "/redo", description: "composer.commandRedo", sentWithDraft: (draft) => parseHistoryCommand(draft) === "redo" },
     { name: "/compact", description: "composer.commandCompact", sentWithDraft: (draft) => parseCompactCommand(draft) !== null },
   ];
 }

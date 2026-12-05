@@ -12,7 +12,6 @@ import { formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor
 import type {
   Attachment, BrowserSpaceState, GroupBot, PermissionMode, ReasoningEffort, RunPhase, Skill,
 } from "@/core/bindings";
-import { parseCompactCommand } from "@/core/compaction";
 import { describeAppError, describeErrorSummary } from "@/core/errors";
 import { ipc } from "@/core/transport";
 import { useI18n } from "@/core/i18n";
@@ -27,7 +26,7 @@ import { AtMentionMenu, type MentionItem } from "@/features/chat/AtMentionMenu";
 import { processAttachmentFiles, readFileAsAttachment, workspaceFileAttachment, type FileLike } from "@/features/chat/attachments";
 import { ComposerActions } from "@/features/chat/ComposerActions";
 import { composerCommands, findDraftCommand } from "@/features/chat/composerCommands";
-import { useWorkspaceMentions, workspaceMentionItems, fuzzyScore } from "./workspaceMentions";
+import { useWorkspaceMentions, workspaceMentionItems } from "./workspaceMentions";
 import { useMcpMentionTools } from "@/features/chat/mcpMentions";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
@@ -327,6 +326,8 @@ export function Composer({
     found.command.run();
   };
 
+  const controlCommand = commands.some((command) => command.sentWithDraft?.(value));
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
     if (menuShown && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setTrigger(null); return; }
@@ -363,7 +364,7 @@ export function Composer({
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (value.trim() || attachments.length > 0) {
-        submitDraft(() => (isStreaming && !parseCompactCommand(value) ? onQueueSend?.() : onSend()));
+        submitDraft(() => (isStreaming && !controlCommand ? onQueueSend?.() : onSend()));
       }
     }
   };
@@ -587,7 +588,7 @@ export function Composer({
 
               {isStreaming ? (
                 <div className="flex items-center gap-1.5">
-                  {hasContent && onInjectNow && (
+                  {hasContent && !controlCommand && onInjectNow && (
                     <Tooltip label={t("queue.injectNowTooltip")} side="top" align="end">
                       <button type="button" onClick={onInjectNow} aria-label={t("queue.injectNow")}
                         className={cn("inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-[var(--accent-cool-soft)] text-accent-cool text-xs font-medium hover:opacity-90 duration-fast active:scale-[0.96]", PRESS_TRANSITION)}>
@@ -595,9 +596,9 @@ export function Composer({
                       </button>
                     </Tooltip>
                   )}
-                  {hasContent && onQueueSend && (
-                    <Tooltip label={t("queue.enqueueTooltip")} side="top" align="end">
-                      <button type="button" onClick={onQueueSend} aria-label={t("queue.enqueueAria")}
+                  {hasContent && (controlCommand || onQueueSend) && (
+                    <Tooltip label={t(controlCommand ? "composer.sendMessageAria" : "queue.enqueueTooltip")} side="top" align="end">
+                      <button type="button" onClick={() => submitDraft(() => controlCommand ? onSend() : onQueueSend?.())} aria-label={t(controlCommand ? "composer.sendMessageAria" : "queue.enqueueAria")}
                         className={cn("inline-flex items-center justify-center h-8 w-8 rounded-full bg-primary text-primary-ink hover:opacity-90 duration-fast active:scale-[0.95]", PRESS_TRANSITION)}>
                         <ArrowUp className="h-4 w-4 stroke-[2.2]" />
                       </button>

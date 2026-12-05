@@ -23,6 +23,7 @@ const mod = await bundleHarness(
   [
     'export { recoveryActionForErrorCode } from "@/core/account/recovery";',
     'export { initialAccountState } from "@/core/account/accountFlow";',
+    'export { parseHistoryCommand } from "@/core/historyCommands";',
     'export { parseCompactCommand } from "@/core/compaction";',
     'export { findComposerTrigger } from "@/core/skillHelpers";',
     'export { composerCommands, findDraftCommand } from "@/features/chat/composerCommands";',
@@ -188,7 +189,7 @@ test("[Class 9.2] slash-menu display predicate strictly equals send-path command
           const caretInCompleted = trigger.start + cmd.name.length;
           const foundOnSubmit = mod.findDraftCommand(completedDraft, commands, caretInCompleted);
           const dispatchedAsThisCmd = cmd.sentWithDraft
-            ? mod.parseCompactCommand(completedDraft) !== null && foundOnSubmit?.command.name === cmd.name
+            ? (mod.parseCompactCommand(completedDraft) !== null || mod.parseHistoryCommand(completedDraft) !== null) && foundOnSubmit?.command.name === cmd.name
             : Boolean(foundOnSubmit?.command.name === cmd.name && foundOnSubmit.command.run);
 
           assert.equal(

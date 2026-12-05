@@ -173,8 +173,8 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
 
     // A bare slash lists the available commands first, then every saved skill.
     await type(page, "with", "/");
-    await until(async () => (await options(page, "with")).length === 5, "the slash menu lists commands and skills");
-    assert.deepEqual(await options(page, "with"), ["/slide", "/workflow", "/compact", "Release brief", "SQL Audit"]);
+    await until(async () => (await options(page, "with")).length === 7, "the slash menu lists commands and skills");
+    assert.deepEqual(await options(page, "with"), ["/slide", "/workflow", "/undo", "/redo", "/compact", "Release brief", "SQL Audit"]);
     assert.equal(await page.evaluate(`document.querySelector('#with textarea').getAttribute('aria-controls')`),
       await page.evaluate(`document.querySelector('#with [role=listbox]').id`));
 
@@ -190,7 +190,7 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     // By ID, with the arrow keys.
     await clear(page, "with");
     await type(page, "with", "/");
-    await until(async () => (await options(page, "with")).length === 5, "the menu reopens");
+    await until(async () => (await options(page, "with")).length === 7, "the menu reopens");
     await type(page, "with", "sql-");
     await until(async () => (await options(page, "with")).join() === "SQL Audit", "the ID finds the skill");
     await press(page, "Tab");
@@ -255,8 +255,8 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
 
     // Without the surfaces, the commands are not offered, and a typed command is not sent but explained.
     await type(page, "without", "/");
-    await until(async () => (await options(page, "without")).length === 3, "only /compact and skills are listed");
-    assert.deepEqual(await options(page, "without"), ["/compact", "Release brief", "SQL Audit"]);
+    await until(async () => (await options(page, "without")).length === 5, "only control commands and skills are listed");
+    assert.deepEqual(await options(page, "without"), ["/undo", "/redo", "/compact", "Release brief", "SQL Audit"]);
     await type(page, "without", "slide");
     await press(page, "Escape");
     await press(page, "Enter");
@@ -289,7 +289,7 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     // While a menu is shown, Escape closes it and stays inside the composer.
     await clear(page, "without");
     await type(page, "without", "/");
-    await until(async () => (await options(page, "without")).length === 3, "the slash menu is shown");
+    await until(async () => (await options(page, "without")).length === 5, "the slash menu is shown");
     const shown = await escapes();
     await press(page, "Escape");
     assert.equal(await escapes(), shown, "the menu's Escape does not reach the window");

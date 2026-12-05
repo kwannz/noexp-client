@@ -73,6 +73,8 @@ export const chatCatalog = {
   "composer.attachTooltip": { en: "Attach images or text files", zhCN: "添加图片或文本文件", zhTW: "附加圖片或文字檔案" },
   "composer.browserEnable": { en: "Enable browser tool", zhCN: "开启浏览器工具", zhTW: "啟用瀏覽器工具" },
   "composer.browserEnabled": { en: "Browser tool enabled", zhCN: "已开启浏览器工具", zhTW: "已啟用瀏覽器工具" },
+  "composer.commandUndo": { en: "Undo the last turn and its file changes", zhCN: "撤销上一回合及其文件修改", zhTW: "復原上一回合及其檔案修改" },
+  "composer.commandRedo": { en: "Redo the undone turn and its file changes", zhCN: "重做已撤销的回合及其文件修改", zhTW: "重做已復原的回合及其檔案修改" },
   "composer.commandCompact": { en: "Summarize older turns now; text after it says what to focus on", zhCN: "立即把较早的对话压缩为摘要；后面的文字说明摘要侧重什么", zhTW: "立即把較早的對話壓縮為摘要；後面的文字說明摘要側重什麼" },
   "composer.commandImage": { en: "Ask for an SVG image", zhCN: "请求一张 SVG 图片", zhTW: "請求一張 SVG 圖片" },
   "composer.commandNarrate": { en: "Narrate the latest reply", zhCN: "为最新回复配音", zhTW: "為最新回覆配音" },
