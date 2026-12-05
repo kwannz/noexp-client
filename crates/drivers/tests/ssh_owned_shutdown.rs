@@ -156,3 +156,40 @@ async fn dropping_an_old_owner_leaves_a_replacement_master_and_forward_alive() {
         "an old cleanup owner closed a replacement forward"
     );
 }
+
+#[tokio::test]
+async fn shutdown_reclaims_owned_master_after_control_socket_unlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = LocalSshd::start(dir.path());
+    let exec = server.executor();
+    let host = server.host();
+    exec.connect(&host).await.unwrap();
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let forward = exec
+        .forward_port(&host, 0, service.local_addr().unwrap().port())
+        .await
+        .unwrap();
+    let pid = server.master_pid().unwrap();
+    let socket = drivers::ssh::control_socket_path_for(exec.socket_dir(), &host.alias);
+    std::fs::remove_file(socket).unwrap();
+    assert!(
+        process_running(pid),
+        "socket removal does not end the master"
+    );
+    assert!(TcpStream::connect(("127.0.0.1", forward.local_port)).is_ok());
+    let outcome = exec.shutdown();
+    let survived = process_running(pid);
+    let forwarding = TcpStream::connect(("127.0.0.1", forward.local_port)).is_ok();
+    if survived {
+        // Reclaim this real fixture process even when the regression assertion fails.
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+    }
+    outcome.unwrap();
+    assert!(
+        !survived,
+        "owned master survived after removing its endpoint"
+    );
+    assert!(!forwarding, "owned forward survived shutdown");
+}

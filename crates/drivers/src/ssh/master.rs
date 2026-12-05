@@ -64,7 +64,9 @@ impl OwnedMaster {
     pub(super) fn finish_shutdown(&self, socket: &Path) -> AppResult<bool> {
         let forced = self.process.is_running()?;
         if forced {
-            if socket_identity(socket)? != Some(self.socket) {
+            // OpenSSH can unlink its endpoint before the owned process exits.
+            // A replacement endpoint still fails closed; termination rechecks native identity.
+            if socket_identity(socket)?.is_some_and(|identity| identity != self.socket) {
                 return Err(AppError::Ssh(
                     "SSH master ownership changed during shutdown".into(),
                 ));

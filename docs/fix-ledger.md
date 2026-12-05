@@ -3085,3 +3085,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 真实 PTY 十轮验收中的界面诊断。发起执行即写入前端 running 历史，但真实进程仍在等待 AskGate 批准；启动/布局 effect 此时发送 resize_terminal，后端正确拒绝不存在的 PTY，界面却残留“终端已结束”提示。
 
 新增真实浏览器审批回归，实际保持请求待批并确认没有会话，原实现发送尺寸命令导致失败，见 `baseline/pty-ready-red.log`。尺寸同步以实际 session 存在为条件，session 就绪时主动同步当前网格；不改后台权限、不隐藏服务错误、不延迟 READY 后键盘输入。审批后真实 shell 输出、尺寸同步与 Stop 回收，以及十轮键盘回归通过，见 `pty-ready-green.log`；默认应用验收纳入此用例。
+
+
+<a id="app-qa-ssh-socket-01"></a>
+
+### APP-QA-SSH-SOCKET-01：SSH 退出先移除 socket 时被误判为归属改变
+
+来源：APP-QA-BENCH-01 CLI 全量回归中的双连接并发退出，见 `third-final-run/cli-rpc.log`。OpenSSH 可在退出进程前先 unlink 控制 socket；清理代码把 socket 不存在与被替换混为一谈，因此原有主连接身份仍有效时错误返回失败。
+
+新增真实本机 sshd 回归：建立主连接及转发，移除自己的 socket，确认进程和转发仍存活，再调用实际 shutdown；旧实现失败于 `baseline/ssh-socket-red.log`。缺失 socket 时继续依赖已捕获的原生进程身份执行有界回收；出现不同 socket 仍拒绝，PID 身份校验没有放松。真实替换连接不误杀、暂停进程有界退出、新回归，以及 CLI 七项关闭测试通过，见 `ssh-socket-driver-green.log`、`ssh-socket-cli-green.log`。

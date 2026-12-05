@@ -1,5 +1,7 @@
 # noexp
 
+SSH shutdown retains native process ownership after OpenSSH unlinks its control socket, while preserving replacement-session protection. [APP-QA-SSH-SOCKET-01](docs/fix-ledger.md#app-qa-ssh-socket-01)
+
 Terminal resize begins after the backend confirms a live session; pending approval no longer produces a misleading stopped-session error. [APP-QA-PTY-READY-01](docs/fix-ledger.md#app-qa-pty-ready-01)
 
 PTY benchmark measurements wait for viewport layout and terminal fitting before comparing actual shell dimensions. [APP-QA-RESIZE-MEASURE-01](docs/fix-ledger.md#app-qa-resize-measure-01)
