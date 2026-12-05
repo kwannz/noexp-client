@@ -1,5 +1,7 @@
 # noexp
 
+真实 Git 多块补丁验证混合换行与行号漂移。[PE10-HUNKS-01](docs/fix-ledger.md#pe10-hunks-01)
+
 流式 Unicode 分片与真实 PTY 跨缓冲边界保持原字节。[PE10-UTF8-01](docs/fix-ledger.md#pe10-utf8-01)
 
 续传用量以宽整数参考值验证饱和累加与超窗聚合。[PE10-COUNTERS-01](docs/fix-ledger.md#pe10-counters-01)

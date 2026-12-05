@@ -1,27 +1,27 @@
 # 修复台账全量处置与属性测试映射表（Phase 8A + 后续整合）
 
-> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`414 / 414`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
+> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`415 / 415`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
 
 ## 1. 提取口径与双向对账说明
 
 - **基线演进对账（`269 -> 325`）：** 阶段 0 规划基线（`main @ 39cab433`）统计为 `269` 个编号（历史主表 `86` 条 + 历史集成块未拆分行 `20` 条 + 详细 H3 条目 `163` 条）。经阶段 2–7 落地新增 `45` 条台账（`STO-SQUASH-01` 至 `GIT-DIFF-01`），并将集成块复合单元格（`UI-Audit-1 / UI-Audit-7`、`B-Files-1/2`）、尾随集成项（`SEC-F4b-1`、`DESK-URL`）及具备独立锚点/四级标题的子编号（`CREAO-UI-01a..d`、`INFRA-01c`、`XC-07b`、`XC-07c`）全部逐一展开后，Phase 8A 交接时 `docs/fix-ledger.md` 唯一台账编号总数为 **`325` 条**（历史主表 `86` + 历史集成块 `22` + 详细 H3/H4/子条目 `217` = `325`）。文首 `GW-01..GATE-01` 共 `16` 个顶层需求分组索引号属于需求目录而非台账条目；同一编号的多轮修复小节（如 `#alias-del-01-desktop-model`、`#*-fix`、`#plat-update-01-regression`）均合并归入对应主编号并在说明列显式标注锚点。
 - **四桶诚实处置定义（`bucket`）：**
-  - `property`（**`93` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
+  - `property`（**`94` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
   - `contract`（**`247` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
   - `static`（**`39` 条**）：由 `node scripts/check.mjs --strict`（22 项阻断级静态门禁）、`scripts/metrics.mjs`、`rustfmt` 或编译期特性门禁在构建/提交前静态阻断的架构与治理约束。
   - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；表中指向当前磁盘上真实存在的相关契约或静态门禁，并逐项说明其覆盖范围。编号与载体映射完整不代表历史功能全部通过；当前未承接的自动压缩与超窗恢复能力见 `CTX-TRIG-01`、`CTX-OVF-01`。
 
-Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`、`P9-PTY-STREAM`、`P9-CLI-HARDEN`、`P9-GATE-MIGRATION`、`P9-CLI-INPUT`、`P9-HISTORY-ERROR`、`P9-HISTORY-UI-WAIT`、`P9-BINDINGS-VERIFY`、`P9-MEMORY-BENCH`、`P9-ASK-SNAPSHOT`、`P9-MEMORY-ISOLATION`、`P9-CONTEXT-ROLE`、`P9-UI-NAVIGATION`、`P9-WORKFLOW-SNAPSHOT`，整合另新增 `SSH-CLOSE-01`、`SSH-OWNED-01`、`SSH-SHUTDOWN-01`，本地密钥存储新增 `STO-NO-KEYCHAIN-01`，另新增测试故障注入修复 `TEST-SQLITE-LOCK-01`，另新增工作流等待修复 `P9-WORKFLOW-RUN-WAIT`，另新增 SSH 取消与清理修复 `SSH-CANCEL-START-01`，另新增浏览器测试收尾修复 `TEST-CDP-FETCH-LIFETIME-01`，另新增取消收尾修复 `SSH-CANCEL-SETTLE-01`，另新增 S1 完整套件预算修复 `TEST-S1-SUITE-BUDGET-01`，另新增设置草稿恢复 `APP-QA-SETTINGS-DRAFT-01`，另新增委派基准协议修复 `APP-QA-DELEGATE-PROTOCOL-01`，另新增导航事件流释放 `APP-QA-NAV-STREAM-01`，另新增 Web 就绪探针修复 `APP-QA-WEB-READINESS-01`，另新增技能直接地址修复 `APP-QA-SKILLS-ROUTE-01`，另新增 PTY 输入激活修复 `APP-QA-PTY-INPUT-01`，另新增缩放观察循环修复 `APP-QA-RESIZE-01`，另新增只读审阅索引修复 `APP-QA-REVIEW-INDEX-01`，另新增应用层验收 `APP-QA-BENCH-01`，另新增设置默认兼容修复 `APP-QA-SETTINGS-COMPAT-01`，另新增应用验收夹具同步 `APP-QA-HARNESS-02`，另新增终端尺寸观测修复 `APP-QA-RESIZE-MEASURE-01`，另新增终端审批就绪修复 `APP-QA-PTY-READY-01`，另新增 SSH 退出 socket 竞态修复 `APP-QA-SSH-SOCKET-01`，另新增自动压缩状态真实性修复 `APP-QA-COMPACTION-STATUS-01`，另新增终端输入保序修复 `APP-QA-PTY-ORDER-01`，另新增侧聊故障注入锁等待 `APP-QA-SIDE-LOCK-01`，另新增终端 Stop 控件竞态修复 `APP-QA-PTY-STOP-01`，另新增设置运行端用词修复 `APP-QA-SETTINGS-COPY-01`，当前合计 414 条。
+Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`、`P9-PTY-STREAM`、`P9-CLI-HARDEN`、`P9-GATE-MIGRATION`、`P9-CLI-INPUT`、`P9-HISTORY-ERROR`、`P9-HISTORY-UI-WAIT`、`P9-BINDINGS-VERIFY`、`P9-MEMORY-BENCH`、`P9-ASK-SNAPSHOT`、`P9-MEMORY-ISOLATION`、`P9-CONTEXT-ROLE`、`P9-UI-NAVIGATION`、`P9-WORKFLOW-SNAPSHOT`，整合另新增 `SSH-CLOSE-01`、`SSH-OWNED-01`、`SSH-SHUTDOWN-01`，本地密钥存储新增 `STO-NO-KEYCHAIN-01`，另新增测试故障注入修复 `TEST-SQLITE-LOCK-01`，另新增工作流等待修复 `P9-WORKFLOW-RUN-WAIT`，另新增 SSH 取消与清理修复 `SSH-CANCEL-START-01`，另新增浏览器测试收尾修复 `TEST-CDP-FETCH-LIFETIME-01`，另新增取消收尾修复 `SSH-CANCEL-SETTLE-01`，另新增 S1 完整套件预算修复 `TEST-S1-SUITE-BUDGET-01`，另新增设置草稿恢复 `APP-QA-SETTINGS-DRAFT-01`，另新增委派基准协议修复 `APP-QA-DELEGATE-PROTOCOL-01`，另新增导航事件流释放 `APP-QA-NAV-STREAM-01`，另新增 Web 就绪探针修复 `APP-QA-WEB-READINESS-01`，另新增技能直接地址修复 `APP-QA-SKILLS-ROUTE-01`，另新增 PTY 输入激活修复 `APP-QA-PTY-INPUT-01`，另新增缩放观察循环修复 `APP-QA-RESIZE-01`，另新增只读审阅索引修复 `APP-QA-REVIEW-INDEX-01`，另新增应用层验收 `APP-QA-BENCH-01`，另新增设置默认兼容修复 `APP-QA-SETTINGS-COMPAT-01`，另新增应用验收夹具同步 `APP-QA-HARNESS-02`，另新增终端尺寸观测修复 `APP-QA-RESIZE-MEASURE-01`，另新增终端审批就绪修复 `APP-QA-PTY-READY-01`，另新增 SSH 退出 socket 竞态修复 `APP-QA-SSH-SOCKET-01`，另新增自动压缩状态真实性修复 `APP-QA-COMPACTION-STATUS-01`，另新增终端输入保序修复 `APP-QA-PTY-ORDER-01`，另新增侧聊故障注入锁等待 `APP-QA-SIDE-LOCK-01`，另新增终端 Stop 控件竞态修复 `APP-QA-PTY-STOP-01`，另新增设置运行端用词修复 `APP-QA-SETTINGS-COPY-01`，当前合计 415 条。
 
 ## 2. 分类汇总统计
 
 | 统计维度 | 桶 / 类别名称 | 条目数 |
 |---|---|---:|
-| 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 93 |
+| 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 94 |
 | 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 247 |
 | 处置桶 `static` | `pnpm check` 22 项阻断规则与代码预算门禁 | 39 |
 | 处置桶 `retired` | 随旧内核/旧迁移删除退役（保留现存相关验证载体） | 35 |
-| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **414** |
+| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **415** |
 
 | 类别编号 | 十大 Bug 类别 | 条目数 | Phase 8 核心属性测试套件 |
 |---|---|---:|---|
@@ -32,11 +32,11 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 5 | 类别 5：并发、顺序与前端竞态 | 19 | `tests/props/run-store.prop.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 6 | 类别 6：安全、沙箱隔离、SSRF 与脱敏 | 41 | `crates/kernel/tests/ledger_redact_props.rs`、`crates/core/tests/ledger_security_props.rs` |
 | 7 | 类别 7：密钥文件与 OAuth 生命周期 | 16 | `crates/store/tests/ledger_secrets_props.rs` |
-| 8 | 类别 8：SSH、浏览器（Ego）、cua-driver、终端与 Git 驱动 | 52 | `crates/drivers/tests/ledger_drivers_props.rs`、`crates/net/tests/ledger_net_props.rs` |
+| 8 | 类别 8：SSH、浏览器（Ego）、cua-driver、终端与 Git 驱动 | 53 | `crates/drivers/tests/ledger_drivers_props.rs`、`crates/net/tests/ledger_net_props.rs` |
 | 9 | 类别 9：UI 状态、GTM 恢复、斜杠命令、草稿、LAN 与三语 i18n | 108 | `tests/props/ledger-ui-props.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 10 | 类别 10：架构边界与治理规则 | 78 | `scripts/check.mjs`（22/22 阻断门禁）、`scripts/metrics.mjs` |
 
-## 3. 全量 414 条台账逐项处置映射表
+## 3. 全量 415 条台账逐项处置映射表
 
 | 台账编号 | 类别 | 处置桶 | 验证载体（磁盘实存文件 `::` 测试或门禁标识） | 处置与不变量说明 |
 |---|---:|---|---|---|
@@ -503,3 +503,5 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `PE10-COUNTERS-01` | 3 | `property` | `crates/net/src/responses/tests/pe10_continuation.rs::arbitrary_continuations_match_wide_arithmetic_and_boolean_union` | 续传用量以宽整数参考值验证饱和累加与超窗聚合 |
 
 | `PE10-UTF8-01` | 2 | `property` | `crates/net/src/responses/pe10_utf8_tests.rs`；`crates/drivers/tests/pty_sessions.rs::pe10_arbitrary_utf8_chunks_survive_real_pty_reads` | 流式 Unicode 分片与真实 PTY 跨缓冲边界保持原字节 |
+
+| `PE10-HUNKS-01` | 8 | `property` | `crates/drivers/tests/pe10_hunks.rs` | 真实 Git 多块补丁验证混合换行与行号漂移 |
