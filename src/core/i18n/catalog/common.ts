@@ -6,6 +6,19 @@
 import type { Catalog } from "./types";
 
 export const commonCatalog = {
+  "nav.backToChat": { en: "Back to chat", zhCN: "返回对话", zhTW: "返回對話" },
+  "nav.rail": { en: "Workspace navigation", zhCN: "工作区导航", zhTW: "工作區導覽" },
+  "nav.scheduleTimedOut": { en: "Timed out", zhCN: "已超时", zhTW: "已逾時" },
+  "nav.notifications": { en: "Notifications", zhCN: "通知", zhTW: "通知" },
+  "nav.pendingAsks": { en: "Waiting for your answer", zhCN: "等待你的答复", zhTW: "等待你的答覆" },
+  "nav.noPendingAsks": { en: "No pending requests", zhCN: "暂无待答复请求", zhTW: "暫無待答覆請求" },
+  "nav.scheduleOutcomes": { en: "Scheduled runs", zhCN: "定时任务结果", zhTW: "排程執行結果" },
+  "nav.noScheduleRuns": { en: "No scheduled runs", zhCN: "暂无定时任务结果", zhTW: "暫無排程執行結果" },
+  "nav.modelMetrics": { en: "Model usage · current conversation", zhCN: "模型用量 · 当前对话", zhTW: "模型用量 · 目前對話" },
+  "nav.metricsUnavailable": { en: "Not reported", zhCN: "尚未报告", zhTW: "尚未回報" },
+  "nav.modelInput": { en: "Input tokens", zhCN: "输入 Token", zhTW: "輸入 Token" },
+  "nav.modelOutput": { en: "Output tokens", zhCN: "输出 Token", zhTW: "輸出 Token" },
+  "nav.notificationLoadError": { en: "Could not load scheduled runs", zhCN: "无法读取定时任务结果", zhTW: "無法讀取排程結果" },
   "account.appKey": { en: "Using the App Key issued for this device.", zhCN: "正在使用为此设备签发的 App Key。", zhTW: "正在使用為此裝置簽發的 App Key。" },
   "account.asOf": { en: "Updated {date} ({timezone})", zhCN: "更新于 {date}（{timezone}）", zhTW: "更新於 {date}（{timezone}）" },
   "account.authorize": { en: "Open sign-in page", zhCN: "打开登录页", zhTW: "開啟登入頁" },

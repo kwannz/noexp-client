@@ -1,7 +1,7 @@
 /**
- * 职责：全局互斥抽屉/模型面板开关（`activeDrawer`、`modelPaletteOpen`）、双中枢激活页签及双区域工作台布局状态的唯一状态源。
+ * 职责：实体页面、全局抽屉/模型面板和工作台布局的唯一状态源。
  * 边界与依赖：仅依赖 `zustand` 与 `@/core/layoutModel`，无业务模块耦合。
- * 核心不变量/约束：所有抽屉显隐由此处单一管理（任何业务 store 禁止自持 `open` 状态）；打开抽屉与模型面板严格互斥。
+ * 核心不变量：页面独立于覆盖层；历史导航保留设置草稿，抽屉与模型面板互斥。
  */
 import { create } from "zustand";
 import {
@@ -10,12 +10,15 @@ import {
   type PanelKind, type SplitPaneTab, type ViewportTier, type WorkspaceLayout,
 } from "@/core/layoutModel";
 
-export type DrawerId = "budget" | "memory" | "settings" | "rules" | "roles" | "plugins" | "diagnostics" | "skills" | "tasks";
+export type EntityPageId = "roles" | "plugins" | "skills";
+export type DrawerId = "budget" | "memory" | "settings" | "rules" | "diagnostics" | "tasks";
 export type DiagnosticsHubTab = "trace" | "monitor" | "feedback";
 export type TasksHubTab = "tasks" | "workflows" | "schedules";
 
 interface LayoutStoreState {
   activeDrawer: DrawerId | null;
+  activePage: EntityPageId | null;
+  setActivePage: (page: EntityPageId | null) => void;
   modelPaletteOpen: boolean;
   diagnosticsTab: DiagnosticsHubTab;
   tasksTab: TasksHubTab;
@@ -27,7 +30,6 @@ interface LayoutStoreState {
   setSplitOpen: (open: boolean | ((previous: boolean) => boolean)) => void;
   setSplitTab: (tab: SplitPaneTab | ((previous: SplitPaneTab) => SplitPaneTab)) => void;
   openDrawer: (id: DrawerId) => void;
-  toggleDrawer: (id: DrawerId) => void;
   closeDrawer: () => void;
   setDiagnosticsTab: (tab: DiagnosticsHubTab) => void;
   openDiagnosticsTab: (tab: DiagnosticsHubTab) => void;
@@ -55,6 +57,8 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
   };
   return {
     activeDrawer: null,
+    activePage: null,
+    setActivePage: (activePage) => set({ activePage }),
     modelPaletteOpen: false,
     diagnosticsTab: "trace",
     tasksTab: "tasks",
@@ -74,7 +78,6 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
     }),
     setSplitTab: (next) => set((state) => ({ splitTab: typeof next === "function" ? next(state.splitTab) : next })),
     openDrawer: (id) => set({ activeDrawer: id, modelPaletteOpen: false }),
-    toggleDrawer: (id) => set(get().activeDrawer === id ? { activeDrawer: null } : { activeDrawer: id, modelPaletteOpen: false }),
     closeDrawer: () => set({ activeDrawer: null }),
     setDiagnosticsTab: (diagnosticsTab) => set({ diagnosticsTab }),
     openDiagnosticsTab: (diagnosticsTab) => set({ activeDrawer: "diagnostics", diagnosticsTab, modelPaletteOpen: false }),

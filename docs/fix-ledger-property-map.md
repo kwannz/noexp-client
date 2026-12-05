@@ -1,27 +1,27 @@
 # 修复台账全量处置与属性测试映射表（Phase 8A + 后续整合）
 
-> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`329 / 329`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
+> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`330 / 330`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
 
 ## 1. 提取口径与双向对账说明
 
 - **基线演进对账（`269 -> 325`）：** 阶段 0 规划基线（`main @ 39cab433`）统计为 `269` 个编号（历史主表 `86` 条 + 历史集成块未拆分行 `20` 条 + 详细 H3 条目 `163` 条）。经阶段 2–7 落地新增 `45` 条台账（`STO-SQUASH-01` 至 `GIT-DIFF-01`），并将集成块复合单元格（`UI-Audit-1 / UI-Audit-7`、`B-Files-1/2`）、尾随集成项（`SEC-F4b-1`、`DESK-URL`）及具备独立锚点/四级标题的子编号（`CREAO-UI-01a..d`、`INFRA-01c`、`XC-07b`、`XC-07c`）全部逐一展开后，当前 `docs/fix-ledger.md` 唯一台账编号总数为 **`325` 条**（历史主表 `86` + 历史集成块 `22` + 详细 H3/H4/子条目 `217` = `325`）。文首 `GW-01..GATE-01` 共 `16` 个顶层需求分组索引号属于需求目录而非台账条目；同一编号的多轮修复小节（如 `#alias-del-01-desktop-model`、`#*-fix`、`#plat-update-01-regression`）均合并归入对应主编号并在说明列显式标注锚点。
 - **四桶诚实处置定义（`bucket`）：**
   - `property`（**`78` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
-  - `contract`（**`181` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
+  - `contract`（**`182` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
   - `static`（**`35` 条**）：由 `node scripts/check.mjs --strict`（22 项阻断级静态门禁）、`scripts/metrics.mjs`、`rustfmt` 或编译期特性门禁在构建/提交前静态阻断的架构与治理约束。
   - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；**表中统一指向当前磁盘上真实存在、继续承接其用户态保证的黑盒契约或静态门禁**，零幽灵路径。
 
-Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`，当前合计 329 条。
+Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`，当前合计 330 条。
 
 ## 2. 分类汇总统计
 
 | 统计维度 | 桶 / 类别名称 | 条目数 |
 |---|---|---:|
 | 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 78 |
-| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 181 |
+| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 182 |
 | 处置桶 `static` | `pnpm check` 22 项阻断规则与代码预算门禁 | 35 |
 | 处置桶 `retired` | 随旧内核/旧迁移删除退役（由现存契约或门禁承接） | 35 |
-| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **329** |
+| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **330** |
 
 | 类别编号 | 十大 Bug 类别 | 条目数 | Phase 8 核心属性测试套件 |
 |---|---|---:|---|
@@ -33,10 +33,10 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 6 | 类别 6：安全、沙箱隔离、SSRF 与脱敏 | 35 | `crates/kernel/tests/ledger_redact_props.rs`、`crates/core/tests/ledger_security_props.rs` |
 | 7 | 类别 7：密钥、系统钥匙串与 OAuth 生命周期 | 14 | `crates/store/tests/ledger_secrets_props.rs` |
 | 8 | 类别 8：SSH、浏览器（Ego）、cua-driver、终端与 Git 驱动 | 33 | `crates/drivers/tests/ledger_drivers_props.rs`、`crates/net/tests/ledger_net_props.rs` |
-| 9 | 类别 9：UI 状态、GTM 恢复、斜杠命令、草稿、LAN 与三语 i18n | 91 | `tests/props/ledger-ui-props.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
+| 9 | 类别 9：UI 状态、GTM 恢复、斜杠命令、草稿、LAN 与三语 i18n | 92 | `tests/props/ledger-ui-props.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 10 | 类别 10：架构边界与治理规则 | 57 | `scripts/check.mjs`（22/22 阻断门禁）、`scripts/metrics.mjs` |
 
-## 3. 全量 329 条台账逐项处置映射表
+## 3. 全量 330 条台账逐项处置映射表
 
 | 台账编号 | 类别 | 处置桶 | 验证载体（磁盘实存文件 `::` 测试或门禁标识） | 处置与不变量说明 |
 |---|---:|---|---|---|
@@ -369,3 +369,4 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `P8-FORMAL-DOC` | 10 | `static` | `tests/packaging-and-docs.test.mjs::A-10` | 包管理命令与 README 文档同步；原生形式化工具缺失如实报告 |
 | `P8-STRUCTURE` | 10 | `contract` | `crates/app/src/pi/runner.rs::bounded_workers_keep_a_result_for_a_panicking_worker`、`crates/store/tests/p8_jsonl_tool_text.rs::tool_results_keep_file_markup_in_every_text_block`、`crates/app/tests/kernel_contract.rs` | 共享启动与编解码保持既有行为；异常任务不丢结果，工具文本不丢内容，协议严格解析不退化 |
 | `P9-MENTIONS` | 3 | `property` | `tests/p9-workspace-mentions.test.mjs::[P9-MENTIONS]`、`tests/p9-workspace-mentions-real.test.mjs::[P9-MENTIONS]`、`crates/app/tests/p9_workspace_mentions.rs::workspace_mentions_load_files_folders_and_matching_rules` | 模糊子序列性质、真实 pi 动态指令、真实 Chromium 选择/取消/错误和受保护文件读取 |
+| `P9-CHROME` | 9 | `contract` | `tests/p9-chrome-real.test.mjs::[P9-CHROME]`、`tests/tool-registry-real.test.mjs::[UI-04-REG]` | 真实三语页面、历史草稿保留、通知数据与失败状态、每个入口和焦点归还 |

@@ -213,7 +213,7 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     [
       `export { TopNav } from "@/app/TopNav";`,
       `export { SidebarMoreMenu } from "@/app/SidebarNav";`,
-      `export { toggleDrawerTool } from "@/app/toolRegistry";`,
+      `export { toggleTool } from "@/app/toolRegistry";`,
       `export { useShellStore } from "@/app/shellStore";`,
       `export { useChatStore } from "@/features/chat/store";`,
       `export { useLayoutStore } from "@/core/layoutStore";`,
@@ -313,7 +313,7 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
   const layout = navHarness.useLayoutStore;
   layout.getState().setDiagnosticsTab("monitor");
   assert.equal(layout.getState().activeDrawer, null);
-  navHarness.toggleDrawerTool("diagnostics");
+  navHarness.toggleTool("diagnostics");
   assert.equal(layout.getState().activeDrawer, "diagnostics");
   assert.equal(layout.getState().diagnosticsTab, "trace");
   layout.getState().closeAllOverlays();

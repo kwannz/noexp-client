@@ -4,14 +4,15 @@
  * 核心不变量/约束：通过 `useLayoutEffect` 同步挂载监听器保证入口可见即可响应；全局搜索打开时独占键盘；`Escape` 严格按优先级弹栈。
  */
 import { useLayoutEffect } from "react";
-import type { DrawerId } from "@/core/layoutStore";
-import { toggleDrawerTool, toolForShortcut } from "@/app/toolRegistry";
+import type { DrawerId, EntityPageId } from "@/core/layoutStore";
+import { toggleTool, toolForShortcut } from "@/app/toolRegistry";
 
-export type EscapeSurfaceId = "modelPalette" | DrawerId | "compactSplit" | "compactSidebar";
+export type EscapeSurfaceId = "modelPalette" | DrawerId | EntityPageId | "compactSplit" | "compactSidebar";
 
 export interface EscapeStackState {
   modelPaletteOpen: boolean;
   activeDrawer: DrawerId | null;
+  activePage?: EntityPageId | null;
   isCompactViewport: boolean;
   splitOpen: boolean;
   sidebarOpen: boolean;
@@ -20,6 +21,7 @@ export interface EscapeStackState {
 export function resolveTopEscapeSurface(state: EscapeStackState): EscapeSurfaceId | null {
   if (state.modelPaletteOpen) return "modelPalette";
   if (state.activeDrawer) return state.activeDrawer;
+  if (state.activePage) return state.activePage;
   if (state.isCompactViewport && state.splitOpen) return "compactSplit";
   if (state.isCompactViewport && state.sidebarOpen) return "compactSidebar";
   return null;
@@ -72,7 +74,7 @@ export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
       if (mod && e.shiftKey && key === "o") { e.preventDefault(); void p.onNewChat(); return; }
       if (mod && (key === "b" || e.key === "\\")) { e.preventDefault(); p.toggleSidebar(); return; }
       const tool = toolForShortcut(e);
-      if (tool) { e.preventDefault(); toggleDrawerTool(tool.id); return; }
+      if (tool) { e.preventDefault(); toggleTool(tool.id); return; }
       if (e.key === "Escape") {
         const top = resolveTopEscapeSurface(p);
         if (!top) return;
@@ -86,7 +88,7 @@ export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    p.activeDrawer, p.isCompactViewport, p.modelPaletteOpen, p.onCloseDrawer, p.onNewChat,
+    p.activeDrawer, p.activePage, p.isCompactViewport, p.modelPaletteOpen, p.onCloseDrawer, p.onNewChat,
     p.onOpenSearch, p.onSwapPanels, p.searchOpen, p.setModelPaletteOpen, p.setSidebarOpen,
     p.setSplitOpen, p.sidebarOpen, p.splitOpen, p.toggleModelPalette, p.toggleSidebar,
   ]);

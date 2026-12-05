@@ -48,11 +48,11 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
   let bodyError;
   try {
     const registry = await bundleHarness(harnessDir, "registry", [
-      'export { DRAWER_TOOLS, toolAreaTabs } from "@/app/toolRegistry";',
+      'export { SURFACE_TOOLS, toolAreaTabs } from "@/app/toolRegistry";',
       'export { createTranslator } from "@/core/i18n";',
     ]);
     const en = registry.createTranslator("en");
-    const drawers = registry.DRAWER_TOOLS.map(({ id, entry, labelKey }) => ({ id, entry, label: en(labelKey) }));
+    const drawers = registry.SURFACE_TOOLS.map(({ id, entry, labelKey, pagePath }) => ({ id, entry, pagePath, label: en(labelKey) }));
     const areaTabs = registry.toolAreaTabs(false).map(({ id, labelKey }) => ({ id, label: en(labelKey) }));
     assert.deepEqual(drawers.map((tool) => tool.id).sort(), [...CAPABILITIES.drawers].sort(), "every drawer capability is registered");
     assert.deepEqual(areaTabs.map((tool) => tool.id), CAPABILITIES.toolArea, "every web tool area capability is registered");
@@ -87,8 +87,8 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
     const focusedOn = (selector) => js(`document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
     // The drawer on screen: a closed drawer stays mounted, slid out past the right edge.
     const dialogOpen = () => js(`[...document.querySelectorAll(${JSON.stringify(DIALOG)})]
-      .find((d) => __shown(d) && d.getBoundingClientRect().left < innerWidth - 1)?.getAttribute("aria-label") ?? null`);
-    const focusInDialog = () => js(`[...document.querySelectorAll(${JSON.stringify(DIALOG)})].some((d) => __shown(d) && d.contains(document.activeElement))`);
+      .find((d) => !d.inert && d.getAttribute("aria-hidden") !== "true" && __shown(d) && d.getBoundingClientRect().left < innerWidth - 1)?.getAttribute("aria-label") ?? null`);
+    const focusInDialog = () => js(`[...document.querySelectorAll(${JSON.stringify(DIALOG)})].some((d) => !d.inert && __shown(d) && d.contains(document.activeElement))`);
     const entryCount = (id) => js(`document.querySelectorAll('[data-tool-entry="${id}"]').length`);
 
     await until(() => js("document.querySelector('aside')?.textContent.includes('Registry task')"), "History should list the task");
@@ -129,8 +129,17 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
           if (tool.entry === "sidebar-more") assert.equal(await entryCount(tool.id), 0, `${tool.id} has no entry outside its closed menu`);
           else assert.equal(await entryCount(tool.id), 1, `${tool.id} has one entry`);
           const trigger = await openDrawerTool(tool, width < 768);
-          const drawer = `${DIALOG}[aria-label=${JSON.stringify(await until(dialogOpen, `${tool.id} opens its drawer`))}]`;
-          await until(focusInDialog, `Keyboard focus enters the ${tool.id} drawer`, 2000);
+          let drawer;
+          if (tool.pagePath) {
+            drawer = '[data-testid="entity-view"]';
+            await until(() => visible(drawer), `${tool.id} opens its full page`);
+            assert.equal(await js("location.pathname"), tool.pagePath);
+            assert.equal(await dialogOpen(), null, "full pages are not modal drawers");
+            await until(() => js(`document.querySelector(${JSON.stringify(drawer)})?.contains(document.activeElement)`), `Keyboard focus enters the ${tool.id} page`, 2000);
+          } else {
+            drawer = `${DIALOG}[aria-label=${JSON.stringify(await until(dialogOpen, `${tool.id} opens its drawer`))}]`;
+            await until(focusInDialog, `Keyboard focus enters the ${tool.id} drawer`, 2000);
+          }
           const hubTabs = CAPABILITIES.hubTabs[tool.id] ?? [];
           for (const label of hubTabs) {
             await clickButton(page, drawer, label);
@@ -139,7 +148,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
           }
           await js("__withoutCheckVisibility(true)");
           await key("Escape", "Escape");
-          await until(async () => (await dialogOpen()) === null, `${tool.id} closes on Escape`);
+          await until(async () => tool.pagePath ? !(await visible('[data-testid="entity-view"]')) : (await dialogOpen()) === null, `${tool.id} closes on Escape`);
           await until(() => focusedOn(trigger), `Closing ${tool.id} returns focus to its entry`, 2000);
           await js("__withoutCheckVisibility(false)");
           assert.deepEqual(errors, [], `closing ${tool.id} without Element.checkVisibility must not throw`);

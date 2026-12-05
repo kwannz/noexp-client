@@ -4,11 +4,11 @@
  * 核心不变量/约束：支持独立 `<Drawer>` 与聚合页签 `embedded` 双形态；所有输入回车严格经 `isImeComposing` 守卫；错误统一经 `describeErrorSummary` 呈现。
  */
 import React, { useEffect, useRef, useState } from "react";
-import { Plus, RefreshCw, Search, Tag, X } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw, Search, Tag, X } from "lucide-react";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { Button, Dialog, Drawer, InlineNotice } from "@/ui/primitives";
+import { Button, Dialog, Drawer, InlineNotice, useReturnFocus } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 
 export interface EntityDrawerProps {
@@ -18,6 +18,7 @@ export interface EntityDrawerProps {
   subtitle?: string;
   widthClass?: string;
   embedded?: boolean;
+  presentation?: "drawer" | "page";
   loading?: boolean;
   error?: unknown;
   formError?: string | null;
@@ -34,6 +35,7 @@ export function EntityDrawer({
   subtitle,
   widthClass = "w-full sm:w-[560px]",
   embedded = false,
+  presentation = "drawer",
   loading = false,
   error = null,
   formError = null,
@@ -43,6 +45,13 @@ export function EntityDrawer({
   children,
 }: EntityDrawerProps) {
   const { t } = useI18n();
+  const pageRef = useRef<HTMLElement>(null);
+  useReturnFocus(open && presentation === "page", pageRef);
+  useEffect(() => {
+    if (!open || presentation !== "page") return;
+    const frame = requestAnimationFrame(() => pageRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [open, presentation]);
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
 
@@ -53,7 +62,7 @@ export function EntityDrawer({
   const errorText = formError || describeErrorSummary(error, t);
   const content = (
     <div className="space-y-3.5">
-      {(toolbar || (onRefresh && embedded)) && (
+      {(toolbar || (onRefresh && (embedded || presentation === "page"))) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">{toolbar}</div>
           {onRefresh && (
@@ -71,6 +80,42 @@ export function EntityDrawer({
   );
 
   if (embedded) return content;
+  if (presentation === "page")
+    return open ? (
+      <section
+        ref={pageRef}
+        tabIndex={-1}
+        aria-label={title}
+        data-testid="entity-view"
+        className="flex h-full min-h-0 flex-col bg-canvas focus:outline-none"
+      >
+        <header className="flex shrink-0 items-center gap-3 border-b border-hairline px-5 py-5 sm:px-8">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onClose}
+            data-testid="entity-back"
+            aria-label={t("nav.backToChat")}
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <div>
+            <h1 className="font-display text-xl font-semibold text-ink-primary">{title}</h1>
+            {subtitle && <p className="mt-1 text-sm text-ink-muted">{subtitle}</p>}
+          </div>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-5xl px-5 py-6 sm:px-8">
+            {loading && (
+              <p role="status" className="mb-3 text-sm text-ink-muted">
+                {t("common.loading")}
+              </p>
+            )}
+            {content}
+          </div>
+        </div>
+      </section>
+    ) : null;
 
   return (
     <Drawer open={open} onClose={onClose} title={title} subtitle={subtitle} widthClass={widthClass}>

@@ -5,7 +5,7 @@
  */
 import { ChevronDown, Moon, PanelLeft, PanelRight, Sun } from "lucide-react";
 import { canSignInHere, formatAccountMoney, resolveAccountDisplayState, type AccountState } from "@/core/account/accountFlow";
-import type { GlobalConfig, ModelSpec } from "@/core/bindings";
+import type { GlobalConfig, ModelSpec, RunUsagePayload } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { logWarn } from "@/core/log";
@@ -16,13 +16,15 @@ import { BrandMark } from "@/ui/BrandMark";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Tooltip } from "@/ui/primitives";
 import { cn, formatShortcut } from "@/ui/utils";
-import { TOPNAV_BUTTON_TOOLS, openTool, toggleDrawerTool } from "@/app/toolRegistry";
+import { NotificationsPopover } from "./NotificationsPopover";
+import { TOPNAV_BUTTON_TOOLS, openTool, toggleTool } from "@/app/toolRegistry";
 
 interface TopNavProps {
   sidebarOpen: boolean; sidebarSide?: "left" | "right"; compactViewport?: boolean; onToggleSidebar: () => void;
   activeModelId: string | null; activeModel: ModelSpec | null; modelCatalogStatus?: ModelCatalogStatus; modelCount?: number;
   onToggleModelPalette: () => void; hasMessages?: boolean; splitOpen: boolean; hasReadyArtifact: boolean;
   onToggleSplit: () => void; config: GlobalConfig | null; resolvedTheme: ResolvedTheme; onToggleQuickTheme: () => void;
+  usage?: RunUsagePayload | null; onShowAsk?: (conversationId: string) => void;
   pendingApprovalCount: number; gatewayConnected: boolean; account?: AccountState | null;
 }
 
@@ -30,12 +32,12 @@ export function TopNav({
   sidebarOpen, sidebarSide = "left", compactViewport = false, onToggleSidebar,
   activeModelId, activeModel, modelCatalogStatus = "idle", modelCount = 0,
   onToggleModelPalette, hasMessages = false, splitOpen, hasReadyArtifact,
-  onToggleSplit, config, resolvedTheme, onToggleQuickTheme, pendingApprovalCount, gatewayConnected, account = null,
+  onToggleSplit, config, resolvedTheme, onToggleQuickTheme, pendingApprovalCount, gatewayConnected, account = null, usage = null, onShowAsk,
 }: TopNavProps) {
   const { t, locale } = useI18n();
   const activeDrawer = useLayoutStore((s) => s.activeDrawer);
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
-  const showSidebarToggle = compactViewport || !sidebarOpen;
+  const showSidebarToggle = compactViewport;
 
   const gatewayHost = config?.gatewayBaseUrl ? new URL(config.gatewayBaseUrl).host : t("common.live");
   const showGateway = gatewayConnected || hasMessages;
@@ -116,7 +118,7 @@ export function TopNav({
           <div data-testid="topnav-status-pill" className="hidden md:inline-flex items-center h-8 rounded-full border border-hairline bg-surface text-sm text-ink-secondary overflow-hidden">
             {showGateway && (
               <Tooltip align="end" label={!gatewayConnected ? t("nav.gatewayNotConfigured") : t("nav.gatewayConnected", { host: config?.gatewayBaseUrl || t("common.live") })}>
-                <button type="button" onClick={() => toggleDrawerTool("settings")} className={segment}>
+                <button type="button" onClick={() => toggleTool("settings")} className={segment}>
                   <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full shrink-0", gatewayConnected ? "bg-accent-emerald" : "bg-accent-warm")} />
                   <span className={cn("truncate max-w-[10rem]", !gatewayConnected && "text-accent-warm")}>{gatewayConnected ? gatewayHost : t("nav.connectApi")}</span>
                 </button>
@@ -127,7 +129,9 @@ export function TopNav({
           </div>
         )}
 
-        {TOPNAV_BUTTON_TOOLS.map((tool) => <tool.button key={tool.id} tool={tool} active={activeDrawer === tool.id} onClick={() => toggleDrawerTool(tool.id)} />)}
+        <NotificationsPopover usage={usage} onShowAsk={onShowAsk} />
+
+        {TOPNAV_BUTTON_TOOLS.map((tool) => <tool.button key={tool.id} tool={tool} active={activeDrawer === tool.id} onClick={() => toggleTool(tool.id)} />)}
 
         <Tooltip label={resolvedTheme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")} align="end">
           <Button variant="ghost" size="icon" onClick={onToggleQuickTheme} className="shrink-0" aria-label={t("nav.toggleThemeAria")}>

@@ -1,12 +1,12 @@
 /**
- * 职责：全局设置抽屉（外观主题预设、网关连通性测试、NOEXP 账户与系统钥匙串 API Key、默认模型同步、模型路由、上下文压缩、桌面更新与权限沙箱）。
+ * 职责：居中全局设置模态框（外观主题预设、网关连通性测试、NOEXP 账户与系统钥匙串 API Key、默认模型同步、模型路由、上下文压缩、桌面更新与权限沙箱）。
  * 边界与依赖：归属 `src/features/settings/`，组合同模块各设置分区组件与 `@/ui/primitives`。
  * 核心不变量/约束：未保存变更关闭时强制二次确认（D-04）；API Key 明文与网关测试状态在重新打开时通过 `useLayoutEffect` 同步复位。
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronRight, Copy,
-  Eye, EyeOff, KeyRound, Loader2, Monitor, Moon, RefreshCw, Save, Shield, Sun, Wifi,
+  Eye, EyeOff, KeyRound, Loader2, Monitor, Moon, RefreshCw, Save, Shield, Sun, Wifi, X,
 } from "lucide-react";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import { describeAppError, describeErrorSummary } from "@/core/errors";
@@ -15,7 +15,7 @@ import type { ModelCatalogStatus } from "@/core/models";
 import { THEME_PRESETS, type ThemePreference, type ThemePreset } from "@/core/theme";
 import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
 import { PRESS_TRANSITION } from "@/ui/motion";
-import { Badge, Button, Drawer, SegmentedControl } from "@/ui/primitives";
+import { Badge, Button, Dialog, SegmentedControl } from "@/ui/primitives";
 import { cn, copyToClipboard } from "@/ui/utils";
 import { AccountSection } from "@/features/settings/AccountSection";
 import { CompactionSection } from "@/features/settings/CompactionSection";
@@ -215,8 +215,13 @@ export function SettingsDrawer({
   };
 
   return (
-    <Drawer open={open} onClose={requestClose} title={t("settings.title")} subtitle={t("settings.subtitle")} widthClass="w-full sm:w-[450px]">
-      <div className="space-y-5">
+    <Dialog open={open} onClose={requestClose} ariaLabel={t("settings.title")} overlayClassName="items-center pt-0" className="max-w-[800px]">
+      <div data-testid="settings-modal" className="flex h-[min(85vh,900px)] flex-col">
+        <header className="flex shrink-0 items-center justify-between border-b border-hairline px-6 py-4">
+          <div><h2 className="font-display text-lg font-semibold text-ink-primary">{t("settings.title")}</h2><p className="mt-1 text-xs text-ink-muted">{t("settings.subtitle")}</p></div>
+          <Button variant="ghost" size="icon" onClick={requestClose} aria-label={t("common.close")}><X className="h-4 w-4" /></Button>
+        </header>
+      <div className="min-h-0 flex-1 overflow-y-auto space-y-5 p-6">
         {showGatewaySendGuide && (
           <div role="status" aria-live="polite" className="rounded-xl border border-accent-warm/40 bg-[var(--accent-warm-soft)] px-3.5 py-2.5 text-[12px] text-ink-primary flex items-start gap-2 animate-surface-enter">
             <KeyRound className="h-4 w-4 text-accent-warm shrink-0 mt-0.5" /><span>{t("settings.gatewaySendGuide")}</span>
@@ -462,6 +467,7 @@ export function SettingsDrawer({
           </Button>
         </div>
       </div>
-    </Drawer>
+      </div>
+    </Dialog>
   );
 }

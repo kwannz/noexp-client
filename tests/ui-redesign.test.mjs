@@ -20,7 +20,7 @@ const ui = await bundleHarness(outDir, "redesign", [
   'export { zhCN } from "@/core/i18n/zh-CN";',
   'export { zhTW } from "@/core/i18n/zh-TW";',
   'export { useLayoutStore } from "@/core/layoutStore";',
-  'export { DRAWER_TOOLS, toggleDrawerTool } from "@/app/toolRegistry";',
+  'export { SURFACE_TOOLS, toggleTool } from "@/app/toolRegistry";',
   'export { BrandMark } from "@/ui/BrandMark";',
   'export { Sidebar } from "@/features/sidebar/Sidebar";',
   'export { MarkdownMessage } from "@/features/chat/MarkdownMessage";',
@@ -133,14 +133,14 @@ test("[UI-Sidebar-1] the sidebar leaves conversation space free of skill preset 
 
 test("[UI-Redesign-4] every drawer tool opens from the registry and its words exist in the three locale dictionaries", () => {
   const layout = ui.useLayoutStore.getState();
-  for (const tool of ui.DRAWER_TOOLS.filter((candidate) => candidate.id !== "settings")) {
+  for (const tool of ui.SURFACE_TOOLS.filter((candidate) => candidate.id !== "settings")) {
     layout.setDiagnosticsTab("monitor");
-    ui.toggleDrawerTool(tool.id);
+    ui.toggleTool(tool.id);
     const current = ui.useLayoutStore.getState();
-    assert.equal(current.activeDrawer, tool.id, tool.id);
+    assert.equal(tool.opens === "page" ? current.activePage : current.activeDrawer, tool.id, tool.id);
     if (tool.id === "diagnostics") assert.equal(current.diagnosticsTab, "trace");
-    ui.toggleDrawerTool(tool.id);
-    assert.equal(ui.useLayoutStore.getState().activeDrawer, null, tool.id + " closes from the same entry");
+    ui.toggleTool(tool.id);
+    assert.equal(tool.opens === "page" ? ui.useLayoutStore.getState().activePage : ui.useLayoutStore.getState().activeDrawer, null, tool.id + " closes from the same entry");
   }
   layout.closeAllOverlays();
   for (const [locale, dictionary] of [["en", ui.en], ["zh-CN", ui.zhCN], ["zh-TW", ui.zhTW]]) {
@@ -148,7 +148,7 @@ test("[UI-Redesign-4] every drawer tool opens from the registry and its words ex
     for (const key of [
       "settings.themePreset", "settings.themePresetDesc", "settings.preset.paper", "settings.preset.paperDesc", "settings.preset.warm", "settings.preset.warmDesc",
       "settings.preset.codex", "settings.preset.codexDesc", "settings.preset.orchid", "settings.preset.orchidDesc",
-      "nav.toolsMenu", "nav.more", "nav.languageLabel", ...ui.DRAWER_TOOLS.map((tool) => tool.labelKey),
+      "nav.toolsMenu", "nav.more", "nav.languageLabel", ...ui.SURFACE_TOOLS.map((tool) => tool.labelKey),
     ]) {
       assert.ok(Object.hasOwn(dictionary, key), locale + " " + key);
       assert.equal(t(key), dictionary[key]);
@@ -157,12 +157,12 @@ test("[UI-Redesign-4] every drawer tool opens from the registry and its words ex
   }
 });
 
-test("[UI-Redesign-5] the Plugins dialog renders responsive widths and both Markdown code presentations expose localized copy labels", () => {
+test("[UI-Redesign-5] the Integrations page fills its region and both Markdown code presentations expose localized copy labels", () => {
   const plugins = render(ui.PluginsDrawer, { open: true, onClose() {} });
-  const dialog = plugins.match(/<div\b[^>]*role="dialog"[^>]*>/)?.[0];
-  assert.ok(dialog);
-  assert.match(dialog, /\bw-full\b/);
-  assert.match(dialog, /\bsm:w-\[540px\]/);
+  const page = plugins.match(/<section\b[^>]*data-testid="entity-view"[^>]*>/)?.[0];
+  assert.ok(page);
+  assert.match(page, /\bh-full\b/);
+  assert.doesNotMatch(plugins, /aria-modal="true"/);
   for (const locale of ["en", "zh-CN", "zh-TW"]) {
     const t = ui.createTranslator(locale);
     const fence = String.fromCharCode(96).repeat(3);

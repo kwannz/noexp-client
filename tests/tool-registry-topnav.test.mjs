@@ -17,7 +17,7 @@ test.after(() => rm(outDir, { recursive: true, force: true }));
 const ui = await bundleHarness(outDir, "registry-topnav", [
   'export { TopNav } from "@/app/TopNav";',
   'export { SidebarFooter, SidebarMoreMenu, SidebarToolRows } from "@/app/SidebarNav";',
-  'export { DRAWER_TOOLS, SIDEBAR_FOOTER_TOOLS, TOPNAV_BUTTON_TOOLS, toolAreaTabs, toolsWithEntry } from "@/app/toolRegistry";',
+  'export { SURFACE_TOOLS, SIDEBAR_FOOTER_TOOLS, TOPNAV_BUTTON_TOOLS, toolAreaTabs, toolsWithEntry } from "@/app/toolRegistry";',
   'export { useShellStore } from "@/app/shellStore";',
   'export { useChatStore } from "@/features/chat/store";',
   'export { useWorkflowStore } from "@/features/workflows/store";',
@@ -39,7 +39,7 @@ const entriesIn = (html) => [...html.matchAll(/data-tool-entry="([a-z]+)"/g)].ma
 const itemFor = (html, id) => html.match(new RegExp(`<button[^>]*data-tool-entry="${id}"[^>]*>[\\s\\S]*?</button>`))?.[0];
 
 test("[CREAO-UI-01] the sidebar rows and its More menu list exactly the registry's sidebar tools, with their registry labels", (ctx) => {
-  ctx.after(() => ui.useLayoutStore.getState().closeAllOverlays());
+  ctx.after(() => { ui.useLayoutStore.getState().closeAllOverlays(); ui.useLayoutStore.getState().setActivePage(null); });
   const rows = () => render(ui.SidebarToolRows, { beforeOpen: noop });
   const expected = ui.toolsWithEntry("sidebar");
   assert.deepEqual(expected.map((tool) => tool.id), ["skills", "memory", "plugins"]);
@@ -48,8 +48,8 @@ test("[CREAO-UI-01] the sidebar rows and its More menu list exactly the registry
     assert.ok(itemFor(rows(), tool.id).includes(`>${en(tool.labelKey)}<`), `${tool.id} shows its registry label`);
     assert.match(itemFor(rows(), tool.id), /aria-pressed="false"/);
   }
-  // The open drawer is read from the layout store and lights its row.
-  ui.useLayoutStore.getState().openDrawer(expected[0].id);
+  // Entity selection is independent from overlays and lights its registry row.
+  ui.useLayoutStore.getState().setActivePage(expected[0].id);
   assert.match(itemFor(rows(), expected[0].id), /aria-pressed="true"/);
   assert.match(itemFor(rows(), expected[0].id), /bg-sidebar-active/);
   assert.match(itemFor(rows(), expected[1].id), /aria-pressed="false"/);
@@ -65,13 +65,13 @@ test("[CREAO-UI-01] the sidebar rows and its More menu list exactly the registry
 
 test("[UI-04-REG] every registered tool has exactly one entry: a sidebar row, a More item, a TopNav button, the sidebar's bottom row, or a tool area tab", () => {
   const nav = render(ui.TopNav, navProps);
-  const buttonTools = ui.DRAWER_TOOLS.filter((tool) => tool.entry === "topnav-button").map((tool) => tool.id);
+  const buttonTools = ui.SURFACE_TOOLS.filter((tool) => tool.entry === "topnav-button").map((tool) => tool.id);
   assert.deepEqual(entriesIn(nav), buttonTools, "the TopNav buttons are the registry's topnav-button tools");
   const footer = render(ui.SidebarFooter, { beforeOpen: noop });
   assert.deepEqual(entriesIn(footer), ui.SIDEBAR_FOOTER_TOOLS.map((tool) => tool.id), "the bottom row holds the registry's sidebar-footer tools");
   const navIds = ["sidebar", "sidebar-more"].flatMap((entry) => ui.toolsWithEntry(entry).map((tool) => tool.id));
   const footerIds = ui.SIDEBAR_FOOTER_TOOLS.map((tool) => tool.id);
-  const drawerIds = ui.DRAWER_TOOLS.map((tool) => tool.id);
+  const drawerIds = ui.SURFACE_TOOLS.map((tool) => tool.id);
   assert.deepEqual([...navIds, ...buttonTools, ...footerIds].sort(), [...drawerIds].sort(), "each drawer tool sits in exactly one entry");
   assert.equal(new Set(drawerIds).size, drawerIds.length);
 

@@ -1,5 +1,5 @@
 /**
- * 职责：内置与自定义智能体角色的浏览、复制定制、编辑与删除抽屉。
+ * 职责：内置与自定义智能体角色的浏览、复制定制、编辑与删除页面。
  * 边界与依赖：依赖 `@/ui/EntityDrawer`、`@/ui/primitives` 与 `./store`，严守 `features/` 零互引。
  * 核心不变量/约束：内置角色只读不可删，仅允许复制为新自定义角色；删除操作经确认弹窗兜底。
  */
@@ -7,7 +7,8 @@ import { useMemo, useState } from "react";
 import { Bot, Copy, Plus, Save, Trash2 } from "lucide-react";
 import type { AgentRoleInfo } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { ConfirmDeleteModal, EntityDrawer } from "@/ui/EntityDrawer";
+import { ConfirmDeleteModal } from "@/ui/EntityDrawer";
+import { EntityView } from "@/ui/EntityView";
 import { Badge, Button } from "@/ui/primitives";
 import { useRolesStore } from "@/features/roles/store";
 
@@ -72,7 +73,7 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
   };
 
   return (
-    <EntityDrawer open={open} onClose={onClose} title={t("roles.title")} subtitle={t("roles.subtitle")}
+    <EntityView open={open} onClose={onClose} title={t("roles.title")} subtitle={t("roles.subtitle")}
       loading={loading} error={error} onRefresh={() => void load()}>
       <section className="space-y-2">
         <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5"><Bot className="h-3.5 w-3.5 text-accent-cool" />{t("roles.builtinSection")}</h3>
@@ -161,6 +162,6 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
 
       <ConfirmDeleteModal open={pendingDeleteId !== null} title={t("common.delete")} busy={saving}
         onCancel={() => setPendingDeleteId(null)} onConfirm={() => void confirmDelete()} />
-    </EntityDrawer>
+    </EntityView>
   );
 }

@@ -13,7 +13,8 @@ import { describeAppError, type ShowToast } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
-import { ConfirmDeleteModal, EntityDrawer } from "@/ui/EntityDrawer";
+import { ConfirmDeleteModal } from "@/ui/EntityDrawer";
+import { EntityView } from "@/ui/EntityView";
 import { Badge, Button, Switch } from "@/ui/primitives";
 import {
   createEmptyManifestDraft, formatQualifiedPluginToolName, isPluginTampered,
@@ -97,8 +98,8 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
   };
 
   return (
-    <EntityDrawer open={open} onClose={onClose} title={t("plugins.drawerTitle")} subtitle={t("plugins.drawerSubtitle")}
-      widthClass="w-full sm:w-[540px]" loading={loading} onRefresh={() => void loadPlugins()}
+    <EntityView open={open} onClose={onClose} title={t("plugins.drawerTitle")} subtitle={t("plugins.drawerSubtitle")}
+      loading={loading} onRefresh={() => void loadPlugins()}
       toolbar={
         <Button variant={showRegister ? "default" : "accent"} size="xs" onClick={() => setShowRegister((s) => !s)}>
           {showRegister ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
@@ -283,6 +284,6 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
             if (await ipc.deletePlugin(id)) setPlugins((prev) => prev.filter((p) => p.manifest.id !== id));
           });
         }} />
-    </EntityDrawer>
+    </EntityView>
   );
 }

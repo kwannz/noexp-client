@@ -2615,3 +2615,11 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 - 修复：共享 MentionTarget 与真实文件索引；文件/目录清单/差异走受保护读取并作为附件；现有 stdio 上下文桥按文件加载工作区内祖先 AGENTS.md 与 .noexp/rules/*.md。
 - 边界：不跟随链接，不读取敏感路径，索引 10,000 项显式截断；附件与匹配指令各限 32 KiB，超限拒绝且给出原因。
 - 验证：`crates/app/tests/p9_workspace_mentions.rs`、`tests/p9-workspace-mentions.test.mjs`、`tests/p9-workspace-mentions-real.test.mjs`；包含真实 pi 动态规则与 Chromium 选择/取消/失败。
+
+
+### P9-CHROME — 导航、设置、通知与实体管理全页
+
+- 出处：Phase 9 交付项 5。
+- 修复：50px 折叠图标栏；设置居中模态框；真实待答复请求、定时结果与网关用量通知；角色、集成、技能复用 EntityView 全页和单一入口注册表。
+- 边界：页面状态和覆盖层状态分离，浏览器历史只切底层页面，设置草稿保留到明确保存或放弃；无数据时显示空状态或未报告，网络失败显式报错。新增、选择对话返回聊天区域。
+- 验证：`tests/p9-chrome-real.test.mjs` 的 `[P9-CHROME]` 在真实 server/SQLite/pi/Chromium 验证三语、50px 宽度、居中位置、路由历史、草稿确认、实报 tokens、真实审批和任务结果以及网络失败。历史导航回归修复前把 `/skills` 错变 `/`，修复后保留路由及草稿。注册表实际 UI 测试继续覆盖每个入口、键盘焦点与移动宽度。

@@ -21,7 +21,7 @@ const ui = await bundleHarness(outDir, "audit", [
   'export { TopNav } from "@/app/TopNav";',
   'export { AppDrawers } from "@/app/AppDrawers";',
   'export { ErrorToast } from "@/app/ErrorToast";',
-  'export { toggleDrawerTool } from "@/app/toolRegistry";',
+  'export { toggleTool } from "@/app/toolRegistry";',
   'export { ToolServicesContext } from "@/app/toolServices";',
   'export { useShellStore } from "@/app/shellStore";',
   'export { useChatStore } from "@/features/chat/store";',
@@ -356,7 +356,7 @@ test("[UI-Audit-8] Browser, Preview and split containers exclude inactive conten
 test("[UI-Audit-9] the System budget command selects its real drawer, pending approval wins over running, and web and desktop icons agree", async () => {
   const layout = ui.useLayoutStore.getState();
   // UI-04: the context budget's single entry (the TopNav budget button) opens its real drawer.
-  ui.toggleDrawerTool("budget");
+  ui.toggleTool("budget");
   assert.equal(ui.useLayoutStore.getState().activeDrawer, "budget");
   layout.closeAllOverlays();
   const conversation = {

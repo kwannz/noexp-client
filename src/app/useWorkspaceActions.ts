@@ -26,6 +26,7 @@ import { useConversationList } from "@/app/conversationList";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { insertRetryPlaceholderNode, insertSendPlaceholderNodes } from "@/app/runStreamBuffer";
 import type { MainChatSelection } from "@/app/shellStore";
+import { useLayoutStore } from "@/core/layoutStore";
 import { openSettingsForGateway } from "@/app/toolRegistry";
 import { useCompactionActions } from "@/app/useCompactionActions";
 import { processAttachmentFiles, readWorkspaceAttachment } from "@/features/chat/attachments";
@@ -179,6 +180,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   }, [loadConversationTree, refreshConversations]);
 
   const handleNewChat = useCallback(async (skillId: string | null = null, forceNew = false, workspaceRoot: string | null = null) => {
+    useLayoutStore.getState().setActivePage(null);
     if (!forceNew && workspaceRoot === null && shouldReuseEmptyConversation(treeView, skillId)) {
       focusComposer();
       return treeView?.conversation.id ?? null;

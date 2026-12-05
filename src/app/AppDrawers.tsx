@@ -1,3 +1,8 @@
+/**
+ * 职责：挂载全局模态框、抽屉与错误提示。
+ * 边界与依赖：由工具注册表提供入口，实体全页在主区域单独挂载。
+ * 核心不变量：设置使用自身模态遮罩；滑出抽屉共用唯一遮罩。
+ */
 import { useLayoutStore } from "@/core/layoutStore";
 import { DrawerBackdrop } from "@/ui/primitives";
 import { ErrorToast } from "@/app/ErrorToast";
@@ -36,7 +41,7 @@ export function AppDrawers() {
       />
 
       {/* Single shared backdrop for all slide-over drawers (M12 #6) */}
-      <DrawerBackdrop open={activeDrawer !== null} onClose={requestCloseTool} />
+      <DrawerBackdrop open={activeDrawer !== null && activeDrawer !== "settings"} onClose={requestCloseTool} />
 
       {DRAWER_TOOLS.map(({ id, component: Tool }) => (
         <Tool key={id} open={activeDrawer === id} onClose={closeTool} />

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import type { SplitPaneTab } from "@/core/layoutModel";
-import { useLayoutStore, type DrawerId } from "@/core/layoutStore";
+import { useLayoutStore, type DrawerId, type EntityPageId } from "@/core/layoutStore";
 import { getActiveRunIdForConversation } from "@/core/runStore";
 import { ipc } from "@/core/transport";
 import { useChatStore } from "@/features/chat/store";
@@ -77,6 +77,17 @@ export interface ButtonDrawerTool extends DrawerToolBase {
 
 export type DrawerTool = NavDrawerTool | ButtonDrawerTool;
 
+export interface EntityTool extends ToolBase {
+  id: EntityPageId;
+  opens: "page";
+  pagePath: "/apps" | "/integrations" | "/skills";
+  entry: "sidebar" | "sidebar-more";
+  component: ComponentType<DrawerToolProps>;
+  onEntry?: () => void;
+}
+
+export type SurfaceTool = DrawerTool | EntityTool;
+
 export interface ToolAreaTool extends ToolBase {
   id: SplitPaneTab;
   opens: "tool-area";
@@ -84,7 +95,7 @@ export interface ToolAreaTool extends ToolBase {
   desktopOnly?: boolean;
 }
 
-export type ToolDefinition = DrawerTool | ToolAreaTool;
+export type ToolDefinition = SurfaceTool | ToolAreaTool;
 export type ToolId = ToolDefinition["id"];
 
 function BudgetTool({ open, onClose }: DrawerToolProps) {
@@ -227,11 +238,11 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
   { id: "desktop", opens: "tool-area", entry: "tool-area", labelKey: "computer.tabTitle", icon: Monitor, desktopOnly: true },
   { id: "review", opens: "tool-area", entry: "tool-area", labelKey: "review.tabTitle", icon: GitPullRequest },
   {
-    id: "skills", opens: "drawer", entry: "sidebar", labelKey: "nav.skillsTooltip", icon: BookOpen, component: SkillsTool,
+    id: "skills", opens: "page", pagePath: "/skills", entry: "sidebar", labelKey: "nav.skillsTooltip", icon: BookOpen, component: SkillsTool,
     onEntry: () => useShellStore.getState().setSkillsOwner(activeConversationId()),
   },
   { id: "memory", opens: "drawer", entry: "sidebar", labelKey: "nav.memoryTooltip", icon: Brain, component: MemoryTool },
-  { id: "plugins", opens: "drawer", entry: "sidebar", labelKey: "nav.pluginsTooltip", icon: Plug, component: makeNoticeTool(PluginsDrawer) },
+  { id: "plugins", opens: "page", pagePath: "/integrations", entry: "sidebar", labelKey: "nav.pluginsTooltip", icon: Plug, component: makeNoticeTool(PluginsDrawer) },
   { id: "budget", opens: "drawer", entry: "topnav-button", labelKey: "nav.contextEmptyTooltip", icon: Gauge, component: BudgetTool, button: BudgetButton },
   { id: "tasks", opens: "drawer", entry: "topnav-button", labelKey: "nav.tasksTooltip", icon: ListTodo, component: TasksHubDrawer, button: TasksButton },
   {
@@ -239,7 +250,7 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
     onEntry: () => inspectRun(getActiveRunIdForConversation(activeConversationId())),
   },
   { id: "rules", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rulesItem", icon: Shield, component: makeNoticeTool(RulesDrawer) },
-  { id: "roles", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rolesItem", icon: Bot, component: makeNoticeTool(RolesDrawer) },
+  { id: "roles", opens: "page", pagePath: "/apps", entry: "sidebar-more", labelKey: "nav.rolesItem", icon: Bot, component: makeNoticeTool(RolesDrawer) },
   {
     id: "settings", opens: "drawer", entry: "sidebar-footer", labelKey: "nav.settingsTooltip", icon: Settings2,
     component: SettingsTool, button: SettingsButton, shortcut: { key: ",", mac: "⌘,", other: "Ctrl+," },
@@ -249,8 +260,11 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
 
 export const DRAWER_TOOLS = TOOL_REGISTRY.filter((tool): tool is DrawerTool => tool.opens === "drawer");
 
-export function toolsWithEntry(entry: NavDrawerTool["entry"]): NavDrawerTool[] {
-  return DRAWER_TOOLS.filter((tool): tool is NavDrawerTool => tool.entry === entry);
+export const ENTITY_TOOLS = TOOL_REGISTRY.filter((tool): tool is EntityTool => tool.opens === "page");
+export const SURFACE_TOOLS = TOOL_REGISTRY.filter((tool): tool is SurfaceTool => tool.opens !== "tool-area");
+
+export function toolsWithEntry(entry: NavDrawerTool["entry"]): (NavDrawerTool | EntityTool)[] {
+  return SURFACE_TOOLS.filter((tool): tool is NavDrawerTool | EntityTool => tool.entry === entry);
 }
 
 const buttonTools = (entry: ButtonDrawerTool["entry"]): ButtonDrawerTool[] =>
@@ -281,7 +295,8 @@ export function openTool(id: ToolId) {
     return;
   }
   layout.collapseCompactSidebar();
-  layout.openDrawer(tool.id);
+  if (tool.opens === "page") layout.setActivePage(tool.id);
+  else layout.openDrawer(tool.id);
 }
 
 export function openSettingsForGateway() {
@@ -291,24 +306,27 @@ export function openSettingsForGateway() {
 
 export function closeTool() {
   const open = useLayoutStore.getState().activeDrawer;
-  if (open) drawerTool(open).afterClose?.();
-  useLayoutStore.getState().closeDrawer();
+  if (open) {
+    drawerTool(open).afterClose?.();
+    useLayoutStore.getState().closeDrawer();
+  } else useLayoutStore.getState().setActivePage(null);
 }
 
 export function requestCloseTool() {
   const open = useLayoutStore.getState().activeDrawer;
-  if (!open) return;
+  if (!open) { closeTool(); return; }
   const ask = drawerTool(open).requestClose;
   if (ask) ask();
   else closeTool();
 }
 
-export function toggleDrawerTool(id: DrawerId) {
-  if (useLayoutStore.getState().activeDrawer === id) {
+export function toggleTool(id: DrawerId | EntityPageId) {
+  const layout = useLayoutStore.getState();
+  if (layout.activeDrawer === id || (!layout.activeDrawer && layout.activePage === id)) {
     requestCloseTool();
     return;
   }
-  drawerTool(id).onEntry?.();
+  SURFACE_TOOLS.find((tool) => tool.id === id)?.onEntry?.();
   openTool(id);
 }
 

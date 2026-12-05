@@ -10,7 +10,7 @@ import { useLayoutStore } from "@/core/layoutStore";
 import { isTauriRuntime } from "@/core/transport";
 import { sidebarRowClass } from "@/ui/sidebarRow";
 import { cn } from "@/ui/utils";
-import { SIDEBAR_FOOTER_TOOLS, toggleDrawerTool, toolsWithEntry } from "@/app/toolRegistry";
+import { SIDEBAR_FOOTER_TOOLS, toggleTool, toolsWithEntry } from "@/app/toolRegistry";
 
 interface SidebarNavProps {
   beforeOpen: () => void;
@@ -18,7 +18,7 @@ interface SidebarNavProps {
 
 export function SidebarToolRows({ beforeOpen }: SidebarNavProps) {
   const { t } = useI18n();
-  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
+  const activeDrawer = useLayoutStore((s) => s.activeDrawer ?? s.activePage);
   return (
     <>
       {toolsWithEntry("sidebar").map((tool) => {
@@ -26,7 +26,7 @@ export function SidebarToolRows({ beforeOpen }: SidebarNavProps) {
         const active = activeDrawer === tool.id;
         return (
           <button key={tool.id} type="button" data-tool-entry={tool.id} data-testid={`sidebar-tool-${tool.id}`}
-            aria-pressed={active} onClick={() => { beforeOpen(); toggleDrawerTool(tool.id); }} className={sidebarRowClass(active)}>
+            aria-pressed={active} onClick={() => { beforeOpen(); toggleTool(tool.id); }} className={sidebarRowClass(active)}>
             <Icon className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">{t(tool.labelKey)}</span>
           </button>
@@ -44,7 +44,7 @@ interface SidebarMoreProps extends SidebarNavProps {
 
 export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }: SidebarMoreProps) {
   const { t, locale, setLocale } = useI18n();
-  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
+  const activeDrawer = useLayoutStore((s) => s.activeDrawer ?? s.activePage);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -95,7 +95,7 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
             const Icon = tool.icon;
             return (
               <button key={tool.id} type="button" role="menuitem" data-tool-entry={tool.id}
-                onClick={() => { close(); beforeOpen(); toggleDrawerTool(tool.id); }} className={itemClass(activeDrawer === tool.id)}>
+                onClick={() => { close(); beforeOpen(); toggleTool(tool.id); }} className={itemClass(activeDrawer === tool.id)}>
                 <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">{t(tool.labelKey)}</span>
               </button>
@@ -143,7 +143,7 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
 
 export function SidebarFooter({ beforeOpen }: SidebarNavProps) {
   const { t } = useI18n();
-  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
+  const activeDrawer = useLayoutStore((s) => s.activeDrawer ?? s.activePage);
   const where = isTauriRuntime()
     ? t("nav.runsInDesktop")
     : t("nav.runsInBrowser", { host: typeof window === "undefined" ? "" : window.location.host });
@@ -158,7 +158,7 @@ export function SidebarFooter({ beforeOpen }: SidebarNavProps) {
       </span>
       {SIDEBAR_FOOTER_TOOLS.map((tool) => (
         <tool.button key={tool.id} tool={tool} active={activeDrawer === tool.id} tooltipSide="top"
-          onClick={() => { beforeOpen(); toggleDrawerTool(tool.id); }} />
+          onClick={() => { beforeOpen(); toggleTool(tool.id); }} />
       ))}
     </div>
   );

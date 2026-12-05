@@ -1,5 +1,5 @@
 /**
- * 职责：技能库管理抽屉（支持检索分类筛选、JSON/Markdown 导入导出、克隆与自定义编辑）。
+ * 职责：技能库管理页面（支持检索分类筛选、JSON/Markdown 导入导出、克隆与自定义编辑）。
  * 边界与依赖：复用 `@/ui/EntityDrawer`、`FilterSearchBar`、`TagListInput`，数据源自 `@/core/skillsCatalog` 与 `./store`，零跨 `features/` 依赖。
  * 核心不变量/约束：零 `as` 类型断言（类别枚举经 `isSkillCategory` 窄化）；应用技能由外部回调 `onApplySkill` 非破坏性注入草稿或会话。
  */
@@ -11,7 +11,8 @@ import { useI18n } from "@/core/i18n";
 import { normalizeEntityTag } from "@/core/skillHelpers";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { triggerTextDownload } from "@/ui/download";
-import { EntityDrawer, FilterSearchBar, TagListInput } from "@/ui/EntityDrawer";
+import { FilterSearchBar, TagListInput } from "@/ui/EntityDrawer";
+import { EntityView } from "@/ui/EntityView";
 import { Badge, Button } from "@/ui/primitives";
 import {
   collectAllSkillTags, createBlankSkillDraft, duplicateSkillAsCustom,
@@ -85,8 +86,8 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
       : notice?.startsWith("imported:") ? t("skills.importSuccess", { count: Number(notice.split(":")[1] ?? 0) }) : null;
 
   return (
-    <EntityDrawer open={open} onClose={onClose} title={t("skills.title")} subtitle={t("skills.subtitle")}
-      widthClass="w-full sm:w-[600px]" loading={loading} error={error} formError={formError} notice={noticeText} onRefresh={refresh}
+    <EntityView open={open} onClose={onClose} title={t("skills.title")} subtitle={t("skills.subtitle")}
+      loading={loading} error={error} formError={formError} notice={noticeText} onRefresh={refresh}
       toolbar={
         <>
           <Button size="xs" variant="accent" onClick={() => openEditor(createBlankSkillDraft(), true)}>
@@ -241,6 +242,6 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
           )}
         </>
       )}
-    </EntityDrawer>
+    </EntityView>
   );
 }

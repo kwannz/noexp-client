@@ -19,6 +19,8 @@ import { keepSlideDraftsOf } from "@/core/slideDrafts";
 import { readTabValue, writeTabValue } from "@/core/tabStorage";
 import { useTheme } from "@/core/theme";
 import { ipc, isGatewayConfigured } from "@/core/transport";
+import { EntityPages, useEntityNavigation } from "@/app/EntityPages";
+import { SidebarRail } from "@/app/SidebarRail";
 import { AppDrawers } from "@/app/AppDrawers";
 import { useBrowserWorkspaceState } from "@/app/browserWorkspaceState";
 import { ChatWorkspace } from "@/app/ChatWorkspace";
@@ -29,7 +31,7 @@ import { useShellStore, useShowToast } from "@/app/shellStore";
 import { SidebarFooter, SidebarMoreMenu, SidebarToolRows } from "@/app/SidebarNav";
 import { AskBanner, FANOUT_LAUNCH_TAB, SplitWorkspace } from "@/app/SplitWorkspace";
 import { StaleBuildBanner } from "@/app/StaleBuildBanner";
-import { closeTool, openTool } from "@/app/toolRegistry";
+import { closeTool, openTool, requestCloseTool } from "@/app/toolRegistry";
 import { ToolServicesContext, type ToolServices } from "@/app/toolServices";
 import { TopNav } from "@/app/TopNav";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
@@ -124,6 +126,8 @@ export function App() {
   const {
     spaces, setSpaces, spacesError, loadSpaces, activeSpaceId, setActiveSpaceId, lastExecResult, setLastExecResult,
   } = useBrowserWorkspaceState(activeConvId, treeView?.conversation.id === activeConvId ? treeView.conversation.browserSpaceId ?? null : null);
+  const entityPageOpen = useEntityNavigation();
+  const activePage = useLayoutStore((s) => s.activePage);
   const pendingApprovals = usePendingAsks((s) => s.asks);
   const setPendingApprovals = usePendingAsks((s) => s.setAsks);
   const [localPreview, setLocalPreview] = useState<{ url: string; owner: string | null } | null>(null);
@@ -201,8 +205,8 @@ export function App() {
   };
   const skillsOwnerIsCurrent = mainSelection.phase === "ready" && (skillsOwner === activeConvId || (skillsOwner !== null && skillsOwner === sideId));
   useEffect(() => {
-    if (activeDrawer === "skills" && !skillsOwnerIsCurrent) closeTool();
-  }, [activeDrawer, skillsOwnerIsCurrent]);
+    if (activePage === "skills" && !skillsOwnerIsCurrent) useLayoutStore.getState().setActivePage(null);
+  }, [activePage, skillsOwnerIsCurrent]);
 
   const handleApplySkillFromDrawer = (skill: Skill) => {
     if (!skillsOwnerIsCurrent) return;
@@ -327,7 +331,7 @@ export function App() {
 
   useGlobalShortcuts({
     searchOpen, onOpenSearch: openSearch, modelPaletteOpen, setModelPaletteOpen,
-    activeDrawer, onCloseDrawer: closeTool, isCompactViewport,
+    activeDrawer, activePage, onCloseDrawer: requestCloseTool, isCompactViewport,
     splitOpen: isCompactViewport ? pane !== "chat" && !sidebarOpen : dockOpen,
     setSplitOpen: () => { setNarrowActivePane("chat"); focusComposer(); },
     sidebarOpen, setSidebarOpen, toggleModelPalette, toggleSidebar,
@@ -404,7 +408,7 @@ export function App() {
     toolsOpen: dockOpen, hasTurnError: hasActiveTurnError,
   });
 
-  const sidebarNode = (
+  const sidebarNode = !isCompactViewport && !sidebarOpen ? <SidebarRail onExpand={() => setSidebarOpen(true)} onNewChat={() => { closeTool(); void actions.handleNewChat(); }} /> : (
     <Sidebar
       open={sidebarOpen} side={sidebarSide} isOverlay={isCompactViewport}
       onCloseOverlay={() => setSidebarOpen(false)} onCollapse={toggleSidebar}
@@ -418,7 +422,7 @@ export function App() {
       conversations={conversations} activeConversationId={activeConvId}
       runningConversationIds={runningConversationIds} approvalConversationIds={approvalConversationIds}
       searchQuery={searchQuery} onOpenSearch={openSearch}
-      onSelectConversation={(id) => void actions.loadConversationTree(id)}
+      onSelectConversation={(id) => { useLayoutStore.getState().setActivePage(null); void actions.loadConversationTree(id); }}
       onNewChat={() => void actions.handleNewChat()}
       onNewChatInWorkspace={(root) => void actions.handleNewChat(null, false, root)}
       onDeleteConversation={(id) => void actions.handleDeleteConversation(id)}
@@ -571,8 +575,11 @@ export function App() {
               hasMessages={(treeView?.activePath.length ?? 0) > 0} splitOpen={effectiveSplitOpen}
               hasReadyArtifact={artifact !== null} onToggleSplit={() => actions.handleToggleSplit()}
               config={config} gatewayConnected={actions.gatewayConnected} resolvedTheme={resolvedTheme}
-              onToggleQuickTheme={toggleQuickTheme} pendingApprovalCount={pendingApprovals.length} account={account} />
-            <div className="flex-1 min-h-0 flex overflow-hidden relative">
+              onToggleQuickTheme={toggleQuickTheme} pendingApprovalCount={pendingApprovals.length} account={account}
+              usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
+              onShowAsk={(id) => { closeTool(); void actions.loadConversationTree(id); setSplitOpen(true); }} />
+            <div className={entityPageOpen ? "min-h-0 flex-1 overflow-hidden" : "hidden"}><EntityPages /></div>
+            <div className={entityPageOpen ? "hidden" : "flex-1 min-h-0 flex overflow-hidden relative"}>
               <DualRegionContainer layout={layout} splitOpen={splitOpen} isCompactViewport={isCompactViewport}
                 narrowActivePane={pane} showPaneSwitcher={mainSelection.phase === "ready"}
                 onNarrowPaneChange={(next) => {

@@ -361,3 +361,12 @@ Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/en
 字符串或 YAML 的逐行 `-` 列表；`paths` 是 `globs` 的同义键。无 glob 的规则
 应用于所有文件，匹配区分大小写，`*` 不跨目录，`**` 匹配任意层目录。
 这些文本保持不可信内容边界，不授予工具权限。模式语法复用 [glob](https://docs.rs/glob/latest/glob/struct.Pattern.html)。
+
+
+### 应用导航（P9-CHROME）
+
+桌面宽度下收起侧栏后保留 50px 图标栏；角色、集成和技能分别使用
+`/apps`、`/integrations`、`/skills` 完整页面。浏览器前进、后退恢复页面。
+设置居中打开，独立于底层页面；历史导航保留未保存草稿，关闭时仍需保存或放弃。
+通知铃汇总待答复请求、最近 20 次定时任务结果和当前对话的网关实报用量；
+没有用量报告时明确显示未报告，读取失败显示原因。

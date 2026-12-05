@@ -17,7 +17,7 @@ worktree, and no push or tag is authorized.
 - [ ] Implement and test interactive PTY sessions and approved detachment.
 - [x] Implement workspace mentions and dynamic ancestor/glob context rules.
 - [ ] Implement per-hunk review and crash-recoverable undo/redo intents.
-- [ ] Implement and inspect the sidebar rail, Settings modal, notifications and entity pages.
+- [x] Implement and inspect the sidebar rail, Settings modal, notifications and entity pages.
 - [ ] Update the ledger, property map, README and changelog alongside each unit.
 - [ ] Run the final gates, benchmarks, immutable-contract comparison and real acceptance.
 - [ ] Audit the decision trail and report the final clean revision.
