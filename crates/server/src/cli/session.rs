@@ -137,7 +137,7 @@ impl Session {
                 "A reply is active; use steer, follow_up or cancel".into(),
             ));
         }
-        let options = if self.conversation.is_none() {
+        let mut options = if self.conversation.is_none() {
             PromptOptions {
                 cwd: options.cwd.or_else(|| self.defaults.cwd.clone()),
                 ssh: options.ssh.or_else(|| self.defaults.ssh.clone()),
@@ -147,6 +147,16 @@ impl Session {
         } else {
             options
         };
+        if options.ssh.is_none() {
+            if let Some(cwd) = options.cwd.as_mut() {
+                *cwd = std::path::absolute(&*cwd)?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| {
+                        AppError::InvalidInput("Workspace path is not valid UTF-8".into())
+                    })?;
+            }
+        }
         if self.conversation.is_some() && (options.cwd.is_some() || options.ssh.is_some()) {
             // Binding is explicit on each prompt, through the same application guards.
             if let Some(ref cwd) = options.cwd {

@@ -397,6 +397,8 @@ Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/en
 | Conversations or settings missing | `STO-*` error code | Database migration version |
 | Button click has no effect | Whether the command reached `IPC` or `SRV` logs | Otherwise check `UI` logs |
 
+本地 CLI 的 `--cwd` 可用相对路径，按启动进程的目录解析；`--ssh` 下仍为远端路径。
+
 ### 工作区上下文提及（P9-MENTIONS）
 
 绑定文件夹后，在输入框键入 `@` 可模糊选择文件、目录或 `@diff` / `@git`。

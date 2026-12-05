@@ -2634,3 +2634,10 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 验证：`crates/server/tests/cli_rpc.rs` 直接运行 CLI 二进制、真实 pi、SQLite 和 Git，只将不可在本机运行的外部模型网关替换为真实环回 HTTP 协议对端。覆盖帮助不打开存储、参数/空状态/锁失败、真实提示和 RPC、网关失败、取消归还进程、交互审批先阻止后真正写文件、EOF 取消审批、Steer 进入下一次模型请求、FollowUp 持久化及连续提示上下文。基线无 noexp 二进制目标；工作树重绑回归有修复前失败证据。测试不改三个不可变黑盒契约，不访问用户钥匙串或真实 SSH 主机。真实远端 SSH 和真实账号登录由整合验收按外部环境条件单独记录。
 
 额外变异验证：临时恢复原 stdout 日志出口后，`binary_prompt_and_rpc_stream_real_gateway_answers` 因输出混入日志确实失败；恢复 stderr 后通过。该变异未保留。定向测试在 `--features test-gateway` 下 12/12 通过，日志脱敏回归通过，严格 22 项检查与 `RUSTFLAGS="-D warnings"` 检查通过。
+
+
+### P9-CLI-PATH — 命令行相对工作目录
+
+CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径守卫拒绝（APP-400）。CLI 入口现在把本地相对路径解析为进程工作目录下的绝对路径，再交给原有受保护路径验证；显式 SSH 目录仍按远端路径处理。
+
+验证：`crates/server/tests/cli_rpc.rs::binary_prompt_and_rpc_stream_real_gateway_answers` 在临时目录中真正执行 `-p --cwd .` 和绝对路径 RPC。修复前 APP-400，修复后 12 项 CLI/RPC 测试全部通过，真实 pi、SQLite 和外部网关协议对端均未替换产品实现。

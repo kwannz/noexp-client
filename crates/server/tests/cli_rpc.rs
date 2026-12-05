@@ -474,8 +474,13 @@ async fn binary_prompt_and_rpc_stream_real_gateway_answers() {
             .env("NOEXP_TEST_GATEWAY_ADDR", gateway.addr.to_string())
             .arg("--db")
             .arg(dir.path().join("data/app.db"))
+            .current_dir(&workspace)
             .arg("--cwd")
-            .arg(&workspace)
+            .arg(if rpc {
+                workspace.as_os_str()
+            } else {
+                std::ffi::OsStr::new(".")
+            })
             .args(["--mode", "plan"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
