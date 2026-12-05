@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-HISTORY-OWNERSHIP, 2026-12-05.** Undo selects checkpoints only through the stored user-turn mapping. Legacy writing turns without a known checkpoint require explicit restoration, preventing another branch or retry from supplying a same-named snapshot. Read-only turns preserve manual file edits. [Ledger](fix-ledger.md#p9-history-ownership)
+
 - **P9-CLI-PATH, 2026-12-05.** Local `--cwd` accepts relative paths and resolves them before the shared workspace guard. The documented `--cwd .` example now passes a real binary regression.
 
 - **P9-CHROME, 2026-12-05.** Added the 50px collapsed rail, centered Settings, real notifications, and shared entity pages. Browser navigation preserves open Settings drafts. Real Chromium checks cover all three locales, routes, measured usage, pending requests, errors and discard confirmation. [Ledger](fix-ledger.md#p9-chrome)

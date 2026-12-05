@@ -2673,3 +2673,13 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 - 边界：达到扫描预算即标记截断，包含敏感条目与链接；不额外探测超预算条目；规则输出在追加时检查 32 KiB 总量。
 - 回归：`tests/p9-workspace-mentions-real.test.mjs` 真实 pi 验证被拒绝读取、伪附件混入后合法规则仍在，真实 Chromium 延迟响应验证同会话 A→B 重绑定；`crates/app/tests/p9_workspace_mentions.rs::mention_scan_budget_counts_filtered_directory_entries` 在旧实现返回 false、新实现返回 true；`crates/core/tests/workspace_entry_budget.rs` 与 `tests/p9-workspace-mentions.test.mjs` 各运行 512 次实际属性输入。
 - 证据纠正：旧 pi 会捕获上下文钩子错误并继续回答，真实失败为动态规则缺失，不能表述为整轮持续阻断。原始失败与通过日志位于独立 worker 的 `bench/results/mentions/`。
+
+### P9-HISTORY-OWNERSHIP：撤销检查点必须属于当前回合
+
+来源：Phase 9 第 4 项配对审查。旧历史没有 `pi_turn_checkpoints` 映射时，原逻辑从创建时间不早于用户消息的同名 `Turn N` 检查点中选择最新一条；同会话不同分支或重试可产生相同标签，因此会恢复另一分支或中途尝试的文件。只读回合也可能误用碰巧同名的检查点而丢失手动修改。
+
+修复：`dispatch_history.rs` 只接受明确的用户消息到检查点 ID 映射，不猜测标签和时间归属。没有对应检查点且记录包含可写工具时，沿用明确错误并引导显式恢复；只读回合只移动会话历史，文件保持不变。没有新增 UI、命令、绑定或词条；仍由原有三语错误呈现入口展示详情。
+
+回归：`crates/app/tests/p9_history_ownership.rs` 在临时真实 Git 仓库、SQLite 与 JSONL 中构造两分支、同一回合重试及只读回合。RED 为 1 通过／3 失败：两个无映射写回合错误成功并回滚到中途内容，只读回合丢失手动编辑；修复后 4/4 通过。拒绝路径同时验证文件、Git HEAD、原索引、JSONL、活动历史、检查点数量及待恢复意图均未变化；正常映射的分支和重试仍可撤销／重做。证据保存在本独立工作树的 `bench/results/history-ownership/red.log`、`green.log`，既有崩溃和真实 pi 回归结果见同目录 `undo-regression.log`；完整集成门禁和桌面／Web 真机验收由集成分支统一记录。
+
+验证：既有 `p9_undo` 7/7（`PROPTEST_CASES=512`）与真实 pi 暖会话 1/1 通过，覆盖双向六个崩溃边界、重启重做、原生压缩叶子和空状态。fmt、绑定同步、typecheck、严格 22 项及 app 全测试目标 `-D warnings` 编译检查均通过。三个不可变契约文件零差异；本次产品 Rust 减少 8 行。
