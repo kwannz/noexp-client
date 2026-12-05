@@ -1,6 +1,6 @@
-// MOTION-01 in the real app: the production build served by the real server binary, driven in
-// headless Chromium with real input events. Approvals come from real terminal commands that ask
-// for permission; plan approval uses a real workflow stored by the server.
+// 职责：在真实 Chromium 与服务端验证审批、计划和抽屉动画，以及审批快照与实时事件的交错。
+// 边界与依赖：复用生产构建、真实终端/工作流和隔离浏览器；仅控制真实 HTTP 响应的交付顺序。
+// 核心不变量：真实点击和命中测试不可替代；旧快照不能删除新请求或复活已解决请求。
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,7 +27,7 @@ async function until(check, description, timeout = 15000) {
 }
 
 /** One real app session: built dist, server, gateway stand-in, client and browser page. */
-async function withApp(t, run) {
+async function withApp(t, run, prepare) {
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-motion-app-"));
@@ -52,6 +52,7 @@ async function withApp(t, run) {
     await page.call("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
     });
+    const prepared = await prepare?.({ page, client, dir });
     await page.call("Page.navigate", { url: server.baseUrl });
     await until(() => page.evaluate("!!document.querySelector('header button')"), "the app must load and sign in");
     const pointOf = (expression) => page.evaluate(`(async () => {
@@ -76,7 +77,7 @@ async function withApp(t, run) {
         await page.call("Input.dispatchKeyEvent", { type, key: value, code, windowsVirtualKeyCode: keyCode });
       }
     };
-    await run({ page, client, server, gateway, dir, pointOf, clickAt, key });
+    await run({ page, client, server, gateway, dir, pointOf, clickAt, key, prepared });
     assert.deepEqual(errors, [], "the app must not throw");
   } catch (error) {
     bodyError = error;
@@ -116,6 +117,78 @@ async function holdCommand(page, cmd) {
 const CARD = `document.querySelector('[role=alertdialog]')`;
 const cardButton = (label) =>
   `[...(${CARD}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+
+async function holdInitialAskSnapshot(page) {
+  let held;
+  const stop = page.on("Fetch.requestPaused", ({ requestId, request }) => {
+    const body = request.postData ? JSON.parse(request.postData) : null;
+    if (body?.cmd === "list_pending_asks" && !held) {
+      held = { requestId, response: page.call("Fetch.getResponseBody", { requestId }) };
+    } else void page.call("Fetch.continueRequest", { requestId });
+  });
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+  return {
+    async captured() {
+      await until(() => held, "the server must finish the initial approval snapshot");
+      const response = await held.response;
+      return JSON.parse(response.base64Encoded ? Buffer.from(response.body, "base64").toString() : response.body);
+    },
+    async release() {
+      await page.call("Fetch.continueRequest", { requestId: held.requestId });
+      stop();
+      await page.call("Fetch.disable");
+    },
+  };
+}
+
+for (const mixed of [false, true]) {
+  test(`[P9-ASK-SNAPSHOT] a late ${mixed ? "mixed" : "empty"} snapshot preserves live approvals without resurrecting resolved requests`, { timeout: 240_000 }, async (t) => {
+    await withApp(t, async ({ page, client, pointOf, clickAt, prepared }) => {
+      const { start, seeded, snapshot } = prepared;
+      const captured = await snapshot.captured();
+      assert.deepEqual(captured.map((ask) => ask.requestId).sort(), seeded.map((entry) => entry.ask.requestId).sort());
+      assert.equal(await page.evaluate(`document.querySelectorAll('[role=alertdialog]').length`), 0,
+        "pre-existing requests have not yet hydrated into the browser");
+      const current = await start("snapshot-new");
+      await until(() => page.evaluate(`${CARD}?.textContent.includes("printf snapshot-new")`), "the SSE request must appear before the snapshot returns");
+      if (mixed) {
+        await client.command("resolve_ask", { requestId: seeded[0].ask.requestId, approved: false, note: null, decision: { decision: "deny" } });
+        await seeded[0].execution.then(() => undefined, () => undefined);
+      }
+      await snapshot.release();
+      await until(() => page.evaluate("!!document.querySelector('textarea')"), "initial hydration must finish");
+      const remaining = mixed ? [seeded[1], current] : [current];
+      assert.deepEqual((await client.command("list_pending_asks")).map((ask) => ask.requestId).sort(), remaining.map((entry) => entry.ask.requestId).sort());
+      while (remaining.length) {
+        const point = await until(() => pointOf(cardButton("Approve once")), "the current approval must remain reachable after the old snapshot");
+        const text = await page.evaluate(`${CARD}.textContent`);
+        assert.ok(!text.includes("printf snapshot-resolved"), "an answered request cannot be resurrected");
+        const index = remaining.findIndex((entry) => text.includes(`printf ${entry.name}`));
+        assert.notEqual(index, -1, text);
+        const [entry] = remaining.splice(index, 1);
+        await clickAt(point);
+        assert.equal((await entry.execution).exitCode, 0);
+      }
+      await until(async () => (await client.command("list_pending_asks")).length === 0, "all actual requests must finish");
+      await until(() => page.evaluate(`!${CARD}`), "the last answered card must leave");
+    }, async ({ page, client, dir }) => {
+      const cwd = makeWorkspace(dir, "snapshot-workspace", { "note.txt": "snapshot\n" });
+      const conversation = await client.command("create_conversation", { title: "Approval snapshot", skillId: null });
+      await client.command("set_conversation_permission", { conversationId: conversation.id, mode: "collaborate" });
+      await client.command("bind_workspace", { conversationId: conversation.id, workspaceRoot: cwd });
+      const start = async (name) => {
+        const execution = client.command("execute_terminal_command", {
+          req: { execId: name, conversationId: conversation.id, command: `printf ${name}`, timeoutSecs: 10 },
+        });
+        execution.catch(() => undefined);
+        const event = await client.waitFor((event) => event.event === "ask:required" && event.payload.summary.includes(`printf ${name}`), 5000);
+        return { name, execution, ask: event.payload };
+      };
+      const seeded = mixed ? [await start("snapshot-resolved"), await start("snapshot-older")] : [];
+      return { start, seeded, snapshot: await holdInitialAskSnapshot(page) };
+    });
+  });
+}
 
 test("[MOTION-01] in the real app an answered approval exits inert while the answer is in flight, cannot be answered twice, and comes back if the answer fails", { timeout: 240_000 }, async (t) => {
   await withApp(t, async ({ page, client, dir, pointOf, clickAt }) => {

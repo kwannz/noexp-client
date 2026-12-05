@@ -2796,3 +2796,13 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 状态层另有真实失败回归：驱动已经报告关闭失败，SshManager 仍广播 `Stopped` 且丢弃转发表。现在本地关闭未确认时报告 `Failed` 并保留既有转发；本地主连接已结束、仅远端作业无法确认的 `SSH-033` 保留原 `Stopped` 与明确警告。
 
 验证：`crates/drivers/tests/ssh_disconnect_barrier.rs` 的真实暂停 master 回归先失败后通过；128 次循环始终在 disconnect 返回后立即连接原端口检查，不新增等待重试。`crates/core/src/tools/tests/ssh_manager_sshd.rs::failed_local_disconnect_preserves_forward_state_and_reports_failure` 先观察到错误的 `Stopped`，修复后通过，并在恢复 master 后真正重试关闭。既有真实 SSH 进程组、取消、重连、转发与前端环境套件同时验证。原始 RED/GREEN 日志位于隔离工作树 `bench/results/ssh-lifecycle/`；本项不冒充原全量间歇失败的确定归因。
+
+<a id="p9-ask-snapshot"></a>
+
+### P9-ASK-SNAPSHOT：迟到的审批快照不能覆盖实时请求
+
+来源：Phase 9 最终全量中的真实审批按钮间歇不可达。原 motion 用例在独立、浏览器并发及诊断全量中均通过，不能据此确定原始单次失败原因。随后控制真实 HTTP 响应的交付顺序，稳定复现另一项明确缺陷：服务端已完成的初始空快照在新审批 SSE 后返回，覆盖刚显示的卡片；后端仍有一个真实终端等待批准。失败截图与 DOM 确认英文界面、没有覆盖弹窗、卡片已消失。混合快照同时证明已拒绝请求会重新出现。
+
+修复：审批状态库分别追踪事件版本与加载代次。读取期间收到审批事件时，重新读取服务端完整待办，既保留尚未进入前端的旧请求，也保留新请求并移除已解决请求；并发读取只有最新一代可提交成功或失败状态。读取失败保留已知请求并沿用可见错误与重试入口，不吞错误。
+
+验证：`tests/motion-app-real.test.mjs::[P9-ASK-SNAPSHOT]` 暂停真实服务端响应，再让实际终端审批事件与拒绝事件交错；两个用例先分别失败于卡片不可达、旧请求复活，修复后用真实鼠标点击批准所有仍待处理命令并确认真实进程完成。混合用例额外保留一个页面从未收到的旧请求，防止以丢弃整个快照掩盖问题。`tests/pending-asks-real.test.mjs::[P9-ASK-SNAPSHOT]` 使用真实 HTTP 拒绝与延迟响应，验证重新读取失败保留已知请求、旧失败不覆盖新成功、旧成功不复活已解决请求。原四条动画/布局断言和 15 秒命中测试上限不变。原始失败、截图、DOM 与通过日志保存在隔离工作树 `bench/results/p9-motion/`；本项不把新复现的竞态当作原全量单次失败的确定归因。

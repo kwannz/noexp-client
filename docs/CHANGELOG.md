@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-ASK-SNAPSHOT, 2026-12-05.** Approval snapshots re-read after intervening live events, preserving unseen older requests and new requests without reviving answered ones. Concurrent reads keep only the latest result; failed refreshes retain known requests and remain visible. Real Chromium and HTTP regressions delay actual responses and preserve real click assertions. [Ledger](fix-ledger.md#p9-ask-snapshot)
+
 - **SSH-CLOSE-01, 2026-12-05.** SSH disconnect now confirms that its actual ControlMaster exited before releasing cleanup ownership and its socket. Failed local shutdown retains forwarding records and reports failure. A real suspended-master regression proves the former false success; the earlier intermittent full-suite TCP assertion remains causally unconfirmed. [Ledger](fix-ledger.md#ssh-close-01)
 
 - P9-PTY-STREAM：终端父面板唯一订阅实时输出，修复交互终端运行期间重复回显。
