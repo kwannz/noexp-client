@@ -2905,3 +2905,13 @@ RED/GREEN 原始日志与最终提交后验收报告保存于 `bench/results/no-
 来源：本地凭据集成验收的完整 Node 测试中，`tests/tool-panes-real.test.mjs` 的 fanout 读取失败用例在 `ALTER TABLE` 注入故障之前直接报 `database is locked`。服务端始终运行，测试另开的 `DatabaseSync` 连接默认不等待其他连接写锁；该次失败未执行到预期的用户错误界面。
 
 修复只给此故障注入连接配置 SQLite 原生 `busy_timeout=5000`，不更改生产连接、浏览器等待时限或 UI 断言。用例仍真实改表、读取失败、恢复表、点击重试并确认成功空状态。原始失败见 `bench/results/no-keychain/second-run/final-test.log`，原样界面流程修复后通过见 `bench/results/no-keychain/sqlite-fixture-green.log`。这是测试注入边界的忙锁处理，不宣称应用原先无法处理正常数据库写入。
+
+<a id="p9-workflow-run-wait"></a>
+
+### P9-WORKFLOW-RUN-WAIT：运行命令等待本会话审批响应并保留失败
+
+来源：本地凭据集成验收的完整 Node 测试未观察到 `/workflow run` 的第二次执行。该次失败没有完整 DOM，不能确定唯一原因；随后保持真实按钮、Composer 输入与等待时限，延迟真实服务端第二次批准请求的成功响应，稳定证明后端已批准但前端 `mutating` 尚未结束时，运行命令被直接返回 null 丢弃。
+
+运行入口现在等待本会话在途变更完成，成功后重读当前状态，但仍将命令发起时的计划修订号交给同一后端校验。等待期间改版并重新审批的计划不能被旧命令自动执行。其他会话不被该等待阻塞；待完成编辑真实返回 403 时，运行失败并显示该操作的错误，即使中间刷新使原错误代次过期也不静默丢失。同一审批期间重复命令只产生一次真实模型运行，第二条仍由后端修订/执行状态检查拒绝，不声称前端只发一次 HTTP。
+
+真实回归使用实际 server、SQLite、pi 和 HTTP/SSE，仅延迟原响应或发送被真实服务端拒绝的 Origin；不替换被测实现。确定性 RED、20/20 GREEN（含等待期间改版后旧请求拒绝与显式新请求成功）、typecheck、22/22 strict 与前端构建证据见 `bench/results/no-keychain/workflow-evidence/`。验证载体为 `tests/creao-workflow-run-real.test.mjs` 与 `tests/workflow-snapshots-real.test.mjs` 的 `[P9-WORKFLOW-RUN-WAIT]`。不修改焦点实现、浏览器时限或不可变契约。

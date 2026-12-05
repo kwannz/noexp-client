@@ -17,7 +17,7 @@ import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-workflow-run");
 
-async function recordWorkflowFailure(page, client, conversationId, error) {
+async function recordWorkflowFailure(page, client, conversationId, error, observations = {}) {
   const prefix = path.resolve("bench/results/p9-workflow-snapshots", `ui-failure-${Date.now()}`);
   await mkdir(path.dirname(prefix), { recursive: true });
   const [workflow, tasks] = await Promise.allSettled([
@@ -30,13 +30,15 @@ async function recordWorkflowFailure(page, client, conversationId, error) {
     })),
     hints: [...document.querySelectorAll('[data-testid="workflow-run-hint"]')].map((el) => el.textContent),
     composer: document.querySelector('.workspace-composer textarea')?.value,
+    activeElement: document.activeElement?.outerHTML,
+    inputTrace: window.workflowInputTrace,
     summary: document.querySelector('[data-testid="workflow-summary-input"]')?.value,
     dialogs: [...document.querySelectorAll('[role="dialog"]')].map((el) => ({ visible: el.checkVisibility(), text: el.textContent })),
     html: document.body.innerHTML,
   }))()`);
   const events = client.events.filter((event) => event.payload?.conversationId === conversationId
     && ["run:phase", "run:done", "run:error", "background:task_updated"].includes(event.event));
-  await writeFile(`${prefix}.json`, JSON.stringify({ error: String(error?.stack ?? error), workflow, tasks, events, dom }, null, 2));
+  await writeFile(`${prefix}.json`, JSON.stringify({ error: String(error?.stack ?? error), workflow, tasks, events, dom, observations }, null, 2));
   const screenshot = await page.call("Page.captureScreenshot", { format: "png" });
   await writeFile(`${prefix}.png`, Buffer.from(screenshot.data, "base64"));
   console.error(`Workflow failure evidence: ${prefix}.json`);
@@ -106,13 +108,14 @@ test("[CREAO-12] a run started outside the composer keeps text streamed before t
   coordinator.dispose();
 });
 
-test("[CREAO-12] in the running app an approved plan runs once in its chat, edits need a new review, and /workflow run starts it", { timeout: 300_000 }, async (t) => {
+async function runWorkflowUi(t, deferApproval = false) {
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-workflow-run-"));
   const gateway = await createGateway();
-  let server, client, browser;
+  let server, client, browser, heldApproval, interceptionError;
   t.after(() => cleanupResources([
+    () => heldApproval ? page.call("Fetch.continueResponse", { requestId: heldApproval.requestId }) : undefined,
     () => browser?.stop(),
     () => client?.close(),
     () => server?.stop(),
@@ -131,10 +134,40 @@ test("[CREAO-12] in the running app an approved plan runs once in its chat, edit
   browser = await startTestChromium(executable, path.join(dir, "chromium"));
   const page = await browser.open("about:blank");
   const errors = [];
+  const commands = [];
+  const commandIds = new Set();
   page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text));
+  page.on("Network.requestWillBeSent", ({ requestId, request }) => {
+    if (!request.url.endsWith("/api/command") || !request.postData) return;
+    const { cmd } = JSON.parse(request.postData);
+    commandIds.add(requestId);
+    commands.push({ requestId, cmd, event: "sent", at: Date.now() });
+  });
+  page.on("Network.responseReceived", ({ requestId, response }) => {
+    if (commandIds.has(requestId)) commands.push({ requestId, event: "response", status: response.status, at: Date.now() });
+  });
+  page.on("Network.loadingFinished", ({ requestId }) => {
+    if (commandIds.has(requestId)) commands.push({ requestId, event: "finished", at: Date.now() });
+  });
   await page.call("Runtime.enable");
+  await page.call("Network.enable");
   await page.call("Page.enable");
-  await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+  await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `
+    localStorage.setItem("noexp-locale", "en");
+    window.workflowInputTrace = [];
+    for (const type of ["focusin", "focusout", "input", "keydown", "keyup"]) {
+      document.addEventListener(type, (event) => {
+        const element = document.activeElement;
+        window.workflowInputTrace.push({
+          at: performance.now(), type, key: event.key,
+          active: element?.tagName, testId: element?.dataset.testid,
+          className: element?.className, value: element?.value,
+          composer: document.querySelector('.workspace-composer textarea')?.value,
+        });
+        if (window.workflowInputTrace.length > 120) window.workflowInputTrace.shift();
+      }, true);
+    }
+  ` });
   await page.call("Page.navigate", { url: server.baseUrl });
   const js = (expression) => page.evaluate(expression);
   const text = () => js(`document.body.textContent`);
@@ -196,16 +229,51 @@ test("[CREAO-12] in the running app an approved plan runs once in its chat, edit
   // Review again, approve, then start it from the composer with `/workflow run`.
   await clickElement(page, '[data-testid="workflow-review-again"]');
   await until(async () => (await stage()) === "awaiting_approval", "The plan is back in review");
+  let stopIntercepting;
+  if (deferApproval) {
+    stopIntercepting = page.on("Fetch.requestPaused", (event) => {
+      const command = event.request.postData ? JSON.parse(event.request.postData) : null;
+      if (command?.cmd === "approve_workflow_plan" && !heldApproval) heldApproval = event;
+      else page.call("Fetch.continueResponse", { requestId: event.requestId }).catch((error) => { interceptionError = error; });
+    });
+    await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+  }
   await clickElement(page, '[data-testid="workflow-plan-section"] [data-testid="workflow-approve-button"]');
   await until(async () => (await stage()) === "execute", "The plan is approved again");
+  if (deferApproval) {
+    await until(() => heldApproval, "The real successful approval response remains in Chromium's network stack");
+    assert.equal(heldApproval.responseStatusCode, 200);
+  }
   // Streamed straight away: the first text arrives before the chat has loaded the reply's node,
   // and the finished reply must still show all of it without a reload.
   gateway.on("WF_RUN", () => ({ chunks: ["Second pass opens.", " Second pass done."], chunkDelayMs: 1500 }));
   await js(`document.querySelector(${JSON.stringify(composer)}).focus()`);
   await pressKey(page, "Escape", "Escape");
   await typeIn(composer, "/workflow run");
+  const commandsBeforeRun = commands.length;
   await pressKey(page, "Enter", "Enter");
-  await until(() => runRequests().length === 2, "/workflow run starts the approved plan");
+  if (deferApproval) {
+    // The command has read the actual approved plan while its approval response is still held.
+    // Wait for that real response and a render before releasing approval; no product state is replaced.
+    await until(() => commands.slice(commandsBeforeRun).some((request) => request.cmd === "get_workflow_state"
+      && commands.some((event) => event.requestId === request.requestId && event.event === "finished")),
+    "The composer command reads the plan before the approval response is delivered");
+    await js("new Promise(requestAnimationFrame)");
+    assert.equal(runRequests().length, 1, "approval is still in flight, so the second run has not started");
+    await page.call("Fetch.continueResponse", { requestId: heldApproval.requestId });
+    heldApproval = null;
+    await page.call("Fetch.disable");
+    stopIntercepting();
+    assert.equal(interceptionError, undefined);
+  }
+  try {
+    await until(() => runRequests().length === 2, "/workflow run starts the approved plan");
+  } catch (error) {
+    await recordWorkflowFailure(page, client, conv.id, error, {
+      commands, errors, runRequests: runRequests().map(({ lastUserText }) => ({ lastUserText })),
+    }).catch((diagnosticError) => console.error("Workflow evidence failed", diagnosticError));
+    throw error;
+  }
   await until(async () => (await text()).includes("Second pass done."), "The second reply lands in the chat");
   await until(async () => (await text()).includes("Second pass opens. Second pass done."),
     "the whole streamed reply shows, including text sent before the chat loaded its node");
@@ -233,4 +301,10 @@ test("[CREAO-12] in the running app an approved plan runs once in its chat, edit
   await until(async () => (await stage()) === "awaiting_approval", "Saving the edit sends the plan back to review");
   assert.equal(runRequests().length, 2, "no extra run was started");
   assert.deepEqual(errors, []);
-});
+}
+
+test("[CREAO-12] in the running app an approved plan runs once in its chat, edits need a new review, and /workflow run starts it",
+  { timeout: 300_000 }, (t) => runWorkflowUi(t));
+
+test("[P9-WORKFLOW-RUN-WAIT] a composer run entered while the real approval response is pending runs once after it settles",
+  { timeout: 300_000 }, (t) => runWorkflowUi(t, true));

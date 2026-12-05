@@ -18,6 +18,12 @@ const deferred = () => {
   return { promise, resolve };
 };
 
+async function waitForWorkflowRun(client, conversationId) {
+  const started = await until(() => client.events.find((event) => event.event === "run:phase"
+    && event.payload.conversationId === conversationId), "the actual workflow run starts");
+  assert.ok(await client.waitTerminal(started.payload.runId, 10_000));
+}
+
 async function withWorkflow(run) {
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-workflow-snapshots-"));
   const bundleDir = await mkdtemp(path.resolve(".test-cache-workflow-snapshots-"));
@@ -88,6 +94,114 @@ async function withWorkflow(run) {
     await cleanupResources([() => group?.stop(), () => rm(bundleDir, { recursive: true, force: true }), () => rm(dir, { recursive: true, force: true })], bodyError);
   }
 }
+
+test("[P9-WORKFLOW-RUN-WAIT] a pending approval in another conversation cannot block an approved run", { timeout: 120_000 }, async () => {
+  await withWorkflow(async ({ client, gateway, store, hold, makePlan }) => {
+    const heldPlan = await makePlan("Held approval");
+    const runnable = await makePlan("[[WF_INDEPENDENT]] Independent approved plan");
+    await client.command("approve_workflow_plan", { conversationId: runnable.conversationId, expectedUpdatedAt: runnable.updatedAt });
+    const approved = await store.getState().refreshWorkflow(runnable.conversationId);
+    gateway.on("WF_INDEPENDENT", () => ({ chunks: ["The other conversation completed."] }));
+    const delayed = hold("approve_workflow_plan", heldPlan.conversationId);
+    const approving = store.getState().approveWorkflowPlan(heldPlan);
+    assert.equal((await delayed.captured).status, 200);
+    const running = store.getState().runApprovedWorkflow(approved);
+    try {
+      await until(() => gateway.byTag("WF_INDEPENDENT").length === 1, "the other conversation runs while approval is still held");
+      assert.ok(await running);
+    } finally {
+      delayed.release();
+      await approving;
+      const result = await running;
+      if (result) await waitForWorkflowRun(client, runnable.conversationId);
+    }
+  });
+});
+
+test("[P9-WORKFLOW-RUN-WAIT] a failed pending edit stays visible and cannot authorize a waiting run", { timeout: 120_000 }, async () => {
+  await withWorkflow(async ({ client, gateway, store, hold, refused, makePlan }) => {
+    const plan = await makePlan("[[WF_REFUSED]] Existing approved plan");
+    await client.command("approve_workflow_plan", { conversationId: plan.conversationId, expectedUpdatedAt: plan.updatedAt });
+    const approved = await store.getState().refreshWorkflow(plan.conversationId);
+    gateway.on("WF_REFUSED", () => ({ chunks: ["This must require a successful edit."] }));
+    refused.add("save_workflow_plan");
+    const delayed = hold("save_workflow_plan", plan.conversationId);
+    const saving = store.getState().saveWorkflowPlan({ ...approved, summary: "[[WF_REFUSED]] Rejected edit" });
+    assert.equal((await delayed.captured).status, 403, "the real server rejected the request's Origin");
+    refused.clear();
+    const current = await store.getState().refreshWorkflow(plan.conversationId);
+    const running = store.getState().runApprovedWorkflow(current);
+    delayed.release();
+    const [saved, run] = await Promise.all([saving, running]);
+    if (run) await waitForWorkflowRun(client, plan.conversationId);
+    assert.equal(saved, null);
+    assert.equal(run, null, "a failed pending edit must abort the waiting command");
+    assert.equal(store.getState().error?.httpStatus, 403);
+    assert.equal(gateway.byTag("WF_REFUSED").length, 0);
+  });
+});
+
+test("[P9-WORKFLOW-RUN-WAIT] repeated commands during one real pending approval dispatch only one run", { timeout: 120_000 }, async () => {
+  await withWorkflow(async ({ client, gateway, store, hold, makePlan }) => {
+    const plan = await makePlan("[[WF_ONCE]] One approved run");
+    gateway.on("WF_ONCE", () => ({ chunks: ["The approved plan ran once."] }));
+    const delayed = hold("approve_workflow_plan", plan.conversationId);
+    const approving = store.getState().approveWorkflowPlan(plan);
+    assert.equal((await delayed.captured).status, 200);
+    const approved = await store.getState().refreshWorkflow(plan.conversationId);
+    const first = store.getState().runApprovedWorkflow(approved);
+    const second = store.getState().runApprovedWorkflow(approved);
+    delayed.release();
+    await approving;
+    const results = await Promise.all([first, second]);
+    assert.equal(results.filter((result) => result !== null).length, 1);
+    await waitForWorkflowRun(client, plan.conversationId);
+    assert.equal(gateway.byTag("WF_ONCE").length, 1);
+    assert.ok(store.getState().error, "the duplicate command reports the real backend refusal");
+  });
+});
+
+test("[P9-WORKFLOW-RUN-WAIT] a waiting run keeps the approved revision it was requested for", { timeout: 120_000 }, async () => {
+  await withWorkflow(async ({ client, gateway, store, hold, makePlan }) => {
+    const plan = await makePlan("[[WF_REQUESTED_A]] Requested plan A");
+    gateway.on("WF_REQUESTED_A", () => ({ chunks: ["Plan A ran."] }));
+    gateway.on("WF_REPLACED_B", () => ({ chunks: ["Plan B must require its own run request."] }));
+    const delayed = hold("approve_workflow_plan", plan.conversationId);
+    const approving = store.getState().approveWorkflowPlan(plan);
+    assert.equal((await delayed.captured).status, 200);
+    const approvedA = await store.getState().refreshWorkflow(plan.conversationId);
+    assert.equal(approvedA.stage, "execute");
+    const runningA = store.getState().runApprovedWorkflow(approvedA);
+    let run;
+    try {
+      const savedB = await client.command("save_workflow_plan", { state: {
+        ...approvedA, summary: "[[WF_REPLACED_B]] Different plan B",
+      } });
+      assert.equal(savedB.stage, "awaiting_approval");
+      const approvedB = await client.command("approve_workflow_plan", {
+        conversationId: plan.conversationId, expectedUpdatedAt: savedB.updatedAt,
+      });
+      assert.equal(approvedB.stage, "execute");
+      assert.notEqual(approvedB.updatedAt, approvedA.updatedAt);
+    } finally {
+      delayed.release();
+      await approving;
+      run = await runningA;
+      if (run) await waitForWorkflowRun(client, plan.conversationId);
+    }
+    assert.equal(gateway.byTag("WF_REPLACED_B").length, 0, "Run(A) must not execute the subsequently approved plan B");
+    assert.equal(gateway.byTag("WF_REQUESTED_A").length, 0);
+    assert.equal(run, null);
+    assert.match(store.getState().error?.message ?? "", /Review the current plan and approve it/);
+    assert.equal((await client.command("get_workflow_state", { conversationId: plan.conversationId })).stage, "execute");
+    const currentB = await store.getState().refreshWorkflow(plan.conversationId);
+    assert.equal(currentB.summary, "[[WF_REPLACED_B]] Different plan B");
+    assert.ok(await store.getState().runApprovedWorkflow(currentB), "an explicit request for approved B is allowed");
+    await waitForWorkflowRun(client, plan.conversationId);
+    assert.equal(gateway.byTag("WF_REPLACED_B").length, 1);
+    assert.equal(gateway.byTag("WF_REQUESTED_A").length, 0);
+  });
+});
 
 test("[P9-WORKFLOW-SNAPSHOT] a delayed task snapshot cannot revive a completed pi run or lose unseen and new tasks", { timeout: 120_000 }, async () => {
   await withWorkflow(async ({ client, gateway, store, hold, refused, makePlan, subscribe }) => {

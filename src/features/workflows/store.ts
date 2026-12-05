@@ -1,7 +1,7 @@
 /**
  * 职责：后台任务实时状态流（`backgroundJobs`）与会话级 Plan-First 五阶段工作流状态（`workflowByConversation`）的唯一状态源。
  * 边界与依赖：依赖公共传输、快照读取与运行状态；抽屉显隐归 `useLayoutStore`。
- * 核心不变量：审批绑定 `plan.updatedAt`；旧响应不能回退状态或返回旧计划，实时任务变更后重读完整快照。
+ * 核心不变量：审批绑定请求时的修订；等待本会话变更后重读状态，失败可见；旧快照不能回退实时状态。
  */
 import { create } from "zustand";
 import type {
@@ -118,12 +118,18 @@ interface WorkflowStoreState {
   clearError: () => void;
 }
 
+interface PendingMutation {
+  result: Promise<WorkflowState | null>;
+  failure: () => unknown;
+}
+
 export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
   const operationGenerations = new Map<string, number>();
   const failures = new Map<string, unknown>();
   let workflowReads = 0;
   let backgroundReads = 0;
   let mutations = 0;
+  const pendingMutations = new Map<string, Set<PendingMutation>>();
   const showFailures = () => {
     let error: unknown = null;
     for (const failure of failures.values()) error = failure;
@@ -181,27 +187,43 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
       set({ loadingWorkflow: workflowReads > 0 });
     }
   };
-  const runMutation = async (conversationId: string, op: () => Promise<unknown>): Promise<WorkflowState | null> => {
+  const runMutation = (conversationId: string, op: () => Promise<unknown>): Promise<WorkflowState | null> => {
     const scope = `workflow:${conversationId}`;
     const generation = beginOperation(scope);
     const reader = readerFor(conversationId);
     reader.invalidate();
     mutations += 1;
     set({ mutating: true });
-    try {
-      await op();
-      // The write response may predate another accepted change. Read the current plan once it settles.
-      reader.invalidate();
-      return await readWorkflow(conversationId);
-    } catch (err) {
-      reader.invalidate();
-      await readWorkflow(conversationId);
-      reportFailure(scope, "workflow_mutation_failed", err, generation === operationGenerations.get(scope));
-      return null;
-    } finally {
-      mutations -= 1;
-      set({ mutating: mutations > 0 });
-    }
+    let failure: unknown = null;
+    const execute = async () => {
+      try {
+        await op();
+        // The write response may predate another accepted change. Read the current plan once it settles.
+        reader.invalidate();
+        const current = await readWorkflow(conversationId);
+        if (!current) failure = failures.get(`${scope}:read`);
+        return current;
+      } catch (err) {
+        failure = err;
+        reader.invalidate();
+        await readWorkflow(conversationId);
+        reportFailure(scope, "workflow_mutation_failed", err, generation === operationGenerations.get(scope));
+        return null;
+      } finally {
+        mutations -= 1;
+        set({ mutating: mutations > 0 });
+      }
+    };
+    const pending: PendingMutation = { result: execute(), failure: () => failure };
+    const active = pendingMutations.get(conversationId) ?? new Set<PendingMutation>();
+    pendingMutations.set(conversationId, active);
+    active.add(pending);
+    const remove = () => {
+      active.delete(pending);
+      if (active.size === 0) pendingMutations.delete(conversationId);
+    };
+    void pending.result.then(remove, remove);
+    return pending.result;
   };
 
   return {
@@ -250,10 +272,22 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
       conversationId ? runMutation(conversationId, () => ipc.advanceWorkflowStage(conversationId, stage)) : Promise.resolve(null),
 
     async runApprovedWorkflow(plan) {
-      if (get().mutating) return null;
-      const { conversationId } = plan;
+      const { conversationId, updatedAt } = plan;
+      // A command can arrive after approval commits but before its response and readback settle.
+      // Wait and refresh state while preserving the requested revision for the backend's check.
+      while (pendingMutations.has(conversationId)) {
+        const pending = [...(pendingMutations.get(conversationId) ?? [])];
+        const results = await Promise.all(pending.map((mutation) => mutation.result));
+        const failed = results.findIndex((result) => result === null);
+        if (failed !== -1) {
+          reportFailure(`workflow:${conversationId}`, "workflow_run_wait_failed", pending[failed].failure(), true);
+          return null;
+        }
+        const latest = await readWorkflow(conversationId);
+        if (!latest) return null;
+      }
       return runMutation(conversationId, async () => {
-        const run = await ipc.runApprovedWorkflow(conversationId, plan.updatedAt);
+        const run = await ipc.runApprovedWorkflow(conversationId, updatedAt);
         useRunStore.getState().onSendResponse({ runId: run.runId, conversationId, assistantMessageId: run.assistantMessageId });
       });
     },
