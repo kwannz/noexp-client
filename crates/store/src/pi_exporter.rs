@@ -117,7 +117,7 @@ impl SqliteStore {
         let compactions = self.list_compaction_segments(conv_id)?;
         let active_path = self.get_active_path_nodes(conv_id)?;
 
-        let out = build_conversation_jsonl_v3(
+        let mut out = build_conversation_jsonl_v3(
             &conv,
             &sid,
             parent_session.as_deref(),
@@ -126,6 +126,27 @@ impl SqliteStore {
             &mut run_items,
             &compactions,
         );
+        if let Some(head) = self.with_read(|conn| crate::undo::history_head(conn, conv_id))? {
+            let native_entry = self.with_read(|conn| crate::undo::history_entry(conn, conv_id))?;
+            let target = native_entry
+                .filter(|id| out.entries.iter().any(|entry| &entry.0 == id))
+                .or_else(|| {
+                    head.and_then(|id| {
+                        out.entries
+                            .iter()
+                            .rev()
+                            .find(|e| e.2.as_deref() == Some(&id))
+                            .map(|e| e.0.clone())
+                    })
+                });
+            out.aux(
+                json!({"type":"custom", "customType":"noexp.history", "data":{}}),
+                format!("{sid}-history"),
+                target,
+                "history_head",
+                &conv.updated_at,
+            );
+        }
         let byte_len = rewrite_jsonl_tail_atomically(&jsonl_path, &[], &out.lines)?;
         let path_str = jsonl_path.to_string_lossy().into_owned();
         let last_entry_id = out.entries.last().map(|m| m.0.clone());

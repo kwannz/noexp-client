@@ -19,6 +19,14 @@ use crate::workspace_git::{
     is_safe_repo_relative_path, require_existing_dir, validate_snapshot_ref,
 };
 
+pub fn checkpoint_ref(conversation_id: &str, turn: u32, checkpoint_id: &str) -> String {
+    format!(
+        "{CHECKPOINT_REF_ROOT}{}/{turn}/{}",
+        sanitize_ref_segment(conversation_id),
+        sanitize_ref_segment(checkpoint_id)
+    )
+}
+
 pub const CHECKPOINT_REF_ROOT: &str = "refs/noexp/checkpoints/";
 
 const CP_GIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -468,11 +476,7 @@ pub async fn create_turn_checkpoint(
         (commit_res?.trim().to_string(), count_res?)
     };
 
-    let anchor_ref = format!(
-        "{CHECKPOINT_REF_ROOT}{}/{turn_idx}/{}",
-        sanitize_ref_segment(conversation_id),
-        sanitize_ref_segment(&cp_id)
-    );
+    let anchor_ref = checkpoint_ref(conversation_id, turn_idx, &cp_id);
     run_cp_git_ok(
         &dir,
         &["update-ref", &anchor_ref, &snapshot_sha],

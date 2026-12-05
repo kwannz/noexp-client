@@ -13,6 +13,7 @@ pub mod dispatch;
 mod dispatch_chat_ext;
 pub mod dispatch_computer;
 mod dispatch_files;
+mod dispatch_history;
 pub mod dispatch_memory;
 pub mod dispatch_ops;
 pub mod dispatch_plugins;

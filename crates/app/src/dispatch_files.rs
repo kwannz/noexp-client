@@ -40,7 +40,7 @@ impl WorkspaceDirtyCache {
         }
     }
 
-    fn invalidate(&self, root: &str) {
+    pub(crate) fn invalidate(&self, root: &str) {
         if let Ok(mut g) = self.0.lock() {
             g.remove(root);
         }
@@ -81,6 +81,7 @@ impl AppContext {
         &self,
         id: &str,
     ) -> AppResult<(Conversation, String, OwnedMutexGuard<()>)> {
+        self.store.require_history_ready(id)?;
         let conversation = self.store.get_conversation(id)?;
         require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
         let key = Self::active_workspace_dir(&conversation)?;

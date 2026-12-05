@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { ChevronDown, ChevronRight, MessageSquarePlus, Quote, RotateCcw, Trash2 } from "lucide-react";
-import type { DiffFile, DiffLine } from "@/core/bindings";
+import type { DiffFile, DiffLine, DiffHunk, HunkDecision } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { formatQuote } from "@/core/quote";
 import { isImeComposing } from "@/ui/ime";
@@ -22,6 +22,7 @@ interface DiffFileBlockProps {
   onAddAnnotation: (annotation: Omit<ReviewAnnotation, "id">) => void;
   onRemoveAnnotation: (id: string) => void;
   onRevertFile: (filePath: string) => void;
+  onReviewHunk?: (hunk: DiffHunk, decision: HunkDecision) => void;
   onQuote?: (quote: string) => void;
 }
 
@@ -29,7 +30,7 @@ const lineNumberFor = (line: DiffLine): number => line.newLine ?? line.oldLine ?
 
 export function DiffFileBlock({
   file, annotations, canRevert, mutating, revisions,
-  onAddAnnotation, onRemoveAnnotation, onRevertFile, onQuote,
+  onAddAnnotation, onRemoveAnnotation, onRevertFile, onQuote, onReviewHunk,
 }: DiffFileBlockProps) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
@@ -116,7 +117,17 @@ export function DiffFileBlock({
           ) : (
             file.hunks.map((hunk, hunkIdx) => (
               <div key={`${hunkIdx}-${hunk.header}`}>
-                <div className="px-3 py-1 bg-[var(--accent-cool-soft)]/40 text-accent-cool border-y border-hairline/60 text-[11px]">{hunk.header}</div>
+                <div className="px-3 py-1 bg-[var(--accent-cool-soft)]/40 text-accent-cool border-y border-hairline/60 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{hunk.header}</span>
+                    {onReviewHunk && <div className="flex gap-1 font-sans">
+                      <Button size="xs" variant="ghost" disabled={mutating} data-testid={`review-accept-hunk-${hunkIdx}`} title={t("review.acceptHunkHint")}
+                        onClick={() => onReviewHunk(hunk, "accept")}>{t("review.acceptHunk")}</Button>
+                      <Button size="xs" variant="ghost" disabled={mutating} data-testid={`review-reject-hunk-${hunkIdx}`}
+                        onClick={() => onReviewHunk(hunk, "reject")}>{t("review.rejectHunk")}</Button>
+                    </div>}
+                  </div>
+                </div>
                 {hunk.lines.map((line, lineIdx) => {
                   const isSelected = selection !== null && selection.hunkIdx === hunkIdx && lineIdx >= selection.startIdx && lineIdx <= selection.endIdx;
                   const isAdd = line.kind === "add";

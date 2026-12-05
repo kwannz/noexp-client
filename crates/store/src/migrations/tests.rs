@@ -470,7 +470,7 @@ fn ce01_drifted_v044_v048_v049_and_wal_legacy_databases_archive_losslessly_and_r
         fs::create_dir_all(&sub).unwrap();
         let db = sub.join("state.db");
         let conn = Connection::open(&db).unwrap();
-        conn.execute_batch(BASELINE_DDL).unwrap();
+        install_baseline_ddl(&conn).unwrap();
         conn.execute_batch(
             "DROP TABLE schema_baseline;
              CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
@@ -594,19 +594,19 @@ fn property_arbitrary_schema_mutations_always_archive_within_parent_and_rebuild_
                 }
                 1 => {
                     // Canonical DDL + extra rogue column on conversations.
-                    conn.execute_batch(BASELINE_DDL).unwrap();
+                    install_baseline_ddl(&conn).unwrap();
                     conn.execute_batch("ALTER TABLE conversations ADD COLUMN extra_drift TEXT;")
                         .unwrap();
                 }
                 2 => {
                     // Canonical DDL + dropped explicit index.
-                    conn.execute_batch(BASELINE_DDL).unwrap();
+                    install_baseline_ddl(&conn).unwrap();
                     conn.execute_batch("DROP INDEX idx_run_trace_run_id;")
                         .unwrap();
                 }
                 3 => {
                     // Canonical DDL + non-unique replacement index where UNIQUE is required.
-                    conn.execute_batch(BASELINE_DDL).unwrap();
+                    install_baseline_ddl(&conn).unwrap();
                     conn.execute_batch(
                         "DROP INDEX idx_run_trace_run_id;
                          CREATE INDEX idx_run_trace_run_id ON run_trace(run_id, seq);",
@@ -615,7 +615,7 @@ fn property_arbitrary_schema_mutations_always_archive_within_parent_and_rebuild_
                 }
                 4 => {
                     // Canonical DDL + extra rogue table with adversarial identifier characters.
-                    conn.execute_batch(BASELINE_DDL).unwrap();
+                    install_baseline_ddl(&conn).unwrap();
                     conn.execute_batch(
                         "CREATE TABLE \"legacy-odd\"\"table\" (k TEXT PRIMARY KEY, v INTEGER DEFAULT 7);",
                     )
@@ -623,7 +623,7 @@ fn property_arbitrary_schema_mutations_always_archive_within_parent_and_rebuild_
                 }
                 5 => {
                     // Canonical DDL + rogue trigger.
-                    conn.execute_batch(BASELINE_DDL).unwrap();
+                    install_baseline_ddl(&conn).unwrap();
                     conn.execute_batch(
                         "CREATE TRIGGER tr_drift AFTER INSERT ON todo_items BEGIN SELECT 1; END;",
                     )
@@ -631,7 +631,7 @@ fn property_arbitrary_schema_mutations_always_archive_within_parent_and_rebuild_
                 }
                 6 => {
                     // Canonical DDL + tampered schema_baseline fingerprint row.
-                    conn.execute_batch(BASELINE_DDL).unwrap();
+                    install_baseline_ddl(&conn).unwrap();
                     conn.execute(
                         "INSERT INTO schema_baseline VALUES (1, 1, 'tampered-fingerprint', '2026-12-01T00:00:00Z')",
                         [],
@@ -779,7 +779,7 @@ mod proptests {
             str_literal in "[a-zA-Z_][a-zA-Z0-9_]{1,12}",
         ) {
             let conn = Connection::open_in_memory().expect("in-memory sqlite");
-            conn.execute_batch(BASELINE_DDL).expect("baseline ddl");
+            install_baseline_ddl(&conn).expect("baseline ddl");
             for idx in ops {
                 let table = RENAMEABLE_TABLES[idx];
                 let tmp = format!("__tmp_prop_{table}");
@@ -813,4 +813,35 @@ mod proptests {
             }
         }
     }
+}
+
+#[test]
+fn exact_previous_schema_upgrades_history_tables_without_archiving_user_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("previous.db");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(super::BASELINE_DDL).unwrap();
+        let fingerprint = super::SchemaFingerprint::compute(&conn).unwrap();
+        conn.execute("INSERT INTO schema_baseline(id, version, fingerprint, initialized_at) VALUES (1, 1, ?1, 'before')", [fingerprint.as_str()]).unwrap();
+        conn.execute("INSERT INTO conversations(id, title, active_model, created_at, updated_at, workspace_root) VALUES ('saved', 'Keep my work', 'model', 'before', 'before', '/saved/workspace')", []).unwrap();
+    }
+    let (conn, notice) = super::open_or_archive_canonical(&path).unwrap();
+    assert!(notice.is_none());
+    let saved: (String, String) = conn
+        .query_row(
+            "SELECT title, workspace_root FROM conversations WHERE id = 'saved'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(saved, ("Keep my work".into(), "/saved/workspace".into()));
+    assert_eq!(
+        super::SchemaFingerprint::compute(&conn).unwrap(),
+        *super::SchemaFingerprint::canonical()
+    );
+    drop(conn);
+    let (_, notice) = super::open_or_archive_canonical(&path).unwrap();
+    assert!(notice.is_none());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

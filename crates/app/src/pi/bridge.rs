@@ -422,6 +422,20 @@ impl PiTurnBridgeContext {
                         s
                     })
                     .unwrap_or(cp);
+                let bind = self
+                    .store
+                    .get_message_node(self.sequencer.message_id())
+                    .and_then(|message| match message.parent_id {
+                        Some(parent) => self.store.bind_turn_checkpoint(
+                            &self.conversation_id,
+                            &parent,
+                            &saved.id,
+                        ),
+                        None => Ok(()),
+                    });
+                if let Err(err) = bind {
+                    self.report_checkpoint_error(&err);
+                }
                 guard.0 = LazyTurnCheckpoint::Created(saved.snapshot_ref.clone());
                 Some(saved.snapshot_ref)
             }

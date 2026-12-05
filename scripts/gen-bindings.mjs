@@ -33,6 +33,7 @@ function cleanDeclaration(raw) {
   return raw
     .replace(/\/\*\*[\s\S]*?\*\//g, "")
     .split(/\r?\n/)
+    .map((line) => line.trimEnd())
     .filter((line) => {
       const t = line.trim();
       if (!t) return false;

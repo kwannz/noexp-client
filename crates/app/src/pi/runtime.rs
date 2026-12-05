@@ -2,7 +2,7 @@
 //! 边界与依赖：位于 `crates/app/src/pi`，由 `AppContext::compose` 构造并供 `dispatch*.rs`、`app_tasks.rs`、`scheduler.rs` 与 `diagnose.rs` 调用。
 //! 核心不变量/约束：网关代理惰性绑定 `127.0.0.1:0` 并在 `shutdown()` 时同步关闭；手动压缩严格等待活跃回合完成落盘后再启动；原始密钥永不离开 Rust 内存。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -132,6 +132,8 @@ pub(crate) struct PiRuntimeInner {
     pub(super) fanout: PiFanoutController,
     pub(super) group: PiGroupController,
     pub(super) active_runs: Mutex<Vec<ActivePiRunControl>>,
+    pub(super) lifecycle_gate: Mutex<()>,
+    pub(super) history_editing: Mutex<HashSet<String>>,
     active_compactions: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
 
@@ -190,6 +192,8 @@ impl PiRuntime {
                 fanout: PiFanoutController::default(),
                 group: PiGroupController::default(),
                 active_runs: Mutex::new(Vec::new()),
+                lifecycle_gate: Mutex::new(()),
+                history_editing: Mutex::new(HashSet::new()),
                 active_compactions: Mutex::new(HashMap::new()),
             }),
         })
@@ -305,7 +309,9 @@ impl PiRuntime {
         run_id: &str,
         conversation_id: &str,
         cancel_tx: watch::Sender<bool>,
-    ) -> ActiveRunDropGuard {
+    ) -> AppResult<ActiveRunDropGuard> {
+        let _lifecycle = lock_std(&self.inner.lifecycle_gate);
+        self.require_history_ready(conversation_id)?;
         let (done_tx, done_rx) = watch::channel(false);
         self.push_active_run(ActivePiRunControl {
             run_id: run_id.to_string(),
@@ -319,7 +325,7 @@ impl PiRuntime {
             is_root_run: false,
             has_direct_delegations: false,
         });
-        self.active_run_drop_guard(run_id)
+        Ok(self.active_run_drop_guard(run_id))
     }
 
     pub(crate) fn active_run_drop_guard(&self, run_id: &str) -> ActiveRunDropGuard {
@@ -390,6 +396,7 @@ impl PiRuntime {
     }
 
     fn require_ready_for_turn(&self, conversation_id: &str, action_verb: &str) -> AppResult<()> {
+        self.require_history_ready(conversation_id)?;
         if tokio::runtime::Handle::try_current().is_err() {
             return Err(AppError::Internal(format!(
                 "Tokio runtime is unavailable; {action_verb} must be called inside an active Tokio runtime"
@@ -493,6 +500,7 @@ impl PiRuntime {
         ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(RunStartedResponse, PiStartGate)> {
+        let _lifecycle = lock_std(&self.inner.lifecycle_gate);
         if req.content.trim().is_empty() && req.attachments.is_empty() {
             return Err(AppError::InvalidInput(
                 "Message content or attachments must be provided".into(),
@@ -579,6 +587,7 @@ impl PiRuntime {
         ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(RunStartedResponse, PiStartGate)> {
+        let _lifecycle = lock_std(&self.inner.lifecycle_gate);
         self.require_ready_for_turn(&req.conversation_id, "retrying")?;
         let model_clean = req.model.trim();
         self.store().require_offered_model(model_clean)?;
@@ -702,6 +711,8 @@ impl PiRuntime {
 
         let (cancel_tx, cancel_rx) = watch::channel(false);
         {
+            let _lifecycle = lock_std(&self.inner.lifecycle_gate);
+            self.require_history_ready(conversation_id)?;
             let mut map = lock_std(&self.inner.active_compactions);
             if map.contains_key(conversation_id) {
                 return Err(AppError::InvalidInput(

@@ -226,7 +226,7 @@ impl PiRuntime {
         };
 
         let (own_cancel_tx, own_cancel_rx) = watch::channel(false);
-        let run_guard = self.register_ephemeral_run_guarded(run_id, conv_id, own_cancel_tx);
+        let run_guard = self.register_ephemeral_run_guarded(run_id, conv_id, own_cancel_tx)?;
         let merged_cancel = combine_cancel_receivers(parent_cancel, own_cancel_rx.clone());
         let proxy = self.ensure_proxy().await?;
         let cfg = self.store().get_config_without_secret()?;

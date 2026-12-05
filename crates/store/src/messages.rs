@@ -168,13 +168,21 @@ pub(crate) fn insert_message_node(
     tx: &Transaction<'_>,
     node: &MessageNode,
 ) -> AppResult<MessageNode> {
-    let existing_root: Option<String> = query_one(
+    let mut existing_root: Option<String> = query_one(
         tx,
         "SELECT root_message_id FROM conversations WHERE id = ?1",
         params![node.conversation_id],
         || format!("Conversation not found: {}", node.conversation_id),
         |r| r.col(0),
     )?;
+    if crate::undo::history_head(tx, &node.conversation_id)? == Some(None) {
+        existing_root = None;
+    }
+    tx.execute(
+        "DELETE FROM pi_history_heads WHERE conversation_id = ?1",
+        [&node.conversation_id],
+    )
+    .db()?;
     let computed = message_token_count(node);
     tx.execute(
         "INSERT INTO message_nodes (
@@ -283,7 +291,10 @@ fn reconstruct_active_path(
 
 impl SqliteStore {
     pub fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode> {
-        self.in_tx(|tx| insert_message_node(tx, node))
+        self.in_tx(|tx| {
+            tx.execute("UPDATE undo_intents SET redo_available = 0 WHERE conversation_id = ?1 AND redo_available = 1", [&node.conversation_id]).db()?;
+            insert_message_node(tx, node)
+        })
     }
 
     pub fn update_message_content_and_usage(
@@ -362,6 +373,10 @@ impl SqliteStore {
 
     pub fn get_active_path_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
         self.with_read(|conn| {
+            let history_head = crate::undo::history_head(conn, conversation_id)?;
+            if history_head == Some(None) {
+                return Ok(Vec::new());
+            }
             let Some(root_id): Option<String> = query_one(
                 conn,
                 "SELECT root_message_id FROM conversations WHERE id = ?1",
@@ -409,7 +424,12 @@ impl SqliteStore {
                     .active_child_id
                     .clone()
                     .or_else(|| node.children_ids.last().cloned());
+                let reached_history_head =
+                    history_head.as_ref().and_then(Option::as_deref) == Some(node.id.as_str());
                 path.push(node);
+                if reached_history_head {
+                    break;
+                }
             }
             Ok(path)
         })
@@ -426,6 +446,11 @@ impl SqliteStore {
         child_id: &str,
     ) -> AppResult<()> {
         self.in_tx(|tx| {
+            tx.execute(
+                "DELETE FROM pi_history_heads WHERE conversation_id = ?1",
+                [conversation_id],
+            )
+            .db()?;
             let mut branches = load_branches(tx, parent_id)?.ok_or_else(|| {
                 AppError::NotFound(format!("Parent message not found: {parent_id}"))
             })?;
@@ -435,6 +460,7 @@ impl SqliteStore {
                 ));
             }
             branches.select(parent_id, child_id)?;
+            tx.execute("UPDATE undo_intents SET redo_available = 0 WHERE conversation_id = ?1 AND redo_available = 1", [conversation_id]).db()?;
             write_branches(tx, parent_id, &branches)?;
             touch_conversation(tx, conversation_id, &now_iso())
         })
@@ -529,7 +555,7 @@ impl SqliteStore {
             .into_iter()
             .map(|n| (n.id.clone(), n))
             .collect();
-        let active_path = reconstruct_active_path(conversation.root_message_id.as_deref(), &nodes);
+        let active_path = self.get_active_path_nodes(conversation_id)?;
         let budget = self.compute_budget_for(&conversation, &active_path)?;
         Ok(ConversationTreeView {
             draft: self.conversation_draft(conversation_id)?,
@@ -603,9 +629,14 @@ impl SqliteStore {
 
             let target_id = match from_message_id {
                 Some(id) => Some(id.to_owned()),
-                None => reconstruct_active_path(source.root_message_id.as_deref(), &source_nodes)
-                    .last()
-                    .map(|n| n.id.clone()),
+                None => match crate::undo::history_head(tx, conversation_id)? {
+                    Some(head) => head,
+                    None => {
+                        reconstruct_active_path(source.root_message_id.as_deref(), &source_nodes)
+                            .last()
+                            .map(|n| n.id.clone())
+                    }
+                },
             };
             if target_id
                 .as_ref()

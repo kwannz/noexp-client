@@ -401,7 +401,7 @@ impl SqliteStore {
                 "DELETE FROM session_search_fts WHERE rowid IN (SELECT rowid FROM message_nodes WHERE conversation_id = ?1)",
                 params![conv_id],
             )?;
-            for tbl in ["pi_entries", "pi_projection_cursors", "compaction_segments", "message_nodes"] {
+            for tbl in ["pi_history_heads", "pi_entries", "pi_projection_cursors", "compaction_segments", "message_nodes"] {
                 ctx.exec(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id])?;
             }
             ctx.exec(
@@ -527,6 +527,11 @@ fn apply_parsed_record(
                 bump_context_epoch(ctx.tx, ctx.conv_id)?;
             }
             activate_from_parent_entry(ctx, parent.as_deref())?;
+            Ok(Some(id.clone()))
+        }
+        ParsedJsonlRecord::HistoryHead(id, parent, ts) => {
+            ctx.put_plain(id, parent.as_deref(), "history_head", None, ts)?;
+            crate::undo::apply_history_head(ctx.tx, ctx.conv_id, ctx.sid, parent.as_deref())?;
             Ok(Some(id.clone()))
         }
         ParsedJsonlRecord::NonContext(id, parent, kind, ts) => {
@@ -758,7 +763,7 @@ fn walk_entry_ancestors(
     Ok(out)
 }
 
-fn resolve_nearest_message_id(
+pub(crate) fn resolve_nearest_message_id(
     ctx: &PiSessionTx<'_>,
     start: Option<&str>,
 ) -> AppResult<Option<String>> {
@@ -774,7 +779,11 @@ fn activate_from_parent_entry(ctx: &PiSessionTx<'_>, parent_eid: Option<&str>) -
     Ok(())
 }
 
-fn activate_branch_ancestors(tx: &Transaction<'_>, conv_id: &str, leaf_id: &str) -> AppResult<()> {
+pub(crate) fn activate_branch_ancestors(
+    tx: &Transaction<'_>,
+    conv_id: &str,
+    leaf_id: &str,
+) -> AppResult<()> {
     let (mut visited, mut cid) = (HashSet::new(), leaf_id.to_string());
     let sql = "SELECT parent_id FROM message_nodes WHERE id = ?1 AND conversation_id = ?2";
     while visited.insert(cid.clone()) {

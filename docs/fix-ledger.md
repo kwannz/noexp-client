@@ -2641,3 +2641,15 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径守卫拒绝（APP-400）。CLI 入口现在把本地相对路径解析为进程工作目录下的绝对路径，再交给原有受保护路径验证；显式 SSH 目录仍按远端路径处理。
 
 验证：`crates/server/tests/cli_rpc.rs::binary_prompt_and_rpc_stream_real_gateway_answers` 在临时目录中真正执行 `-p --cwd .` 和绝对路径 RPC。修复前 APP-400，修复后 12 项 CLI/RPC 测试全部通过，真实 pi、SQLite 和外部网关协议对端均未替换产品实现。
+
+<a id="p9-undo"></a>
+
+### P9-UNDO：逐块审阅与崩溃可恢复的回合撤销、重做
+
+来源：Phase 9 第 4 项。原先没有同一内核的 `/undo`、`/redo`，Git 回滚和会话投影分别写入，且 ReviewPane 只有整文件还原。
+
+实现：`undo_turn` / `redo_turn` 通过 `UndoIntent` 的 `pending`、`git_done`、`committed` 阶段绑定真实 pi entryId 与 `refs/noexp/checkpoints/*`。意图和阶段提交使用 SQLite WAL 的 FULL 同步；先恢复 Git，再原子写入带固定 ID 的原生 pi custom 历史标记，最后提交活动叶子与重做状态。重启在暴露 AppContext 前重放未完成意图，文件或会话无法恢复时明确失败，禁止进入半恢复工作区。旧基线库仅在指纹完全匹配时原地新增三张表，保留用户数据。新回合清除历史截点，旧分支保留；暖池 pi 在撤销后重新加载会话。恢复保留原生 compaction/session-info 条目链，不仅保存可见消息 ID；专门回归曾在重做时丢失 compaction 顶端条目，已先失败再修复。工具关口将首个写前检查点绑定到用户消息，避免分支后同名 Turn 标签混淆。根回合、群聊、压缩和子回合登记共用历史修改互斥边界；子回合可绕过租约的回归先失败后修复。
+
+审阅沿用现有回合筛选。每块“接受”以真实 `git apply --cached` 暂存，“拒绝”反向应用到工作文件；后端重新查找完整相同的块，陈旧选择或冲突明确失败。拒绝重命名文件的内容块保留重命名路径和用户索引。三语按钮说明接受会暂存该块。生成器只统一去除声明行尾空格，绑定由 Rust 重新生成。
+
+验证载体：`crates/app/tests/p9_undo.rs` 覆盖真实 SQLite/Git 的撤销、重做、空状态、新分支、随机操作序列，以及两种操作各六个持久化边界的无析构进程退出；重复重启后文件和可见消息一致且标记不重复。`crates/app/tests/p9_undo_live_pi.rs` 直接运行锁定 pi 和真实套接字网关，验证暖池上下文恢复。`crates/drivers/tests/review_hunks.rs` 验证单块暂存、拒绝、陈旧选择、无末尾换行的新文件和重命名文件。`tests/review-hunks-ui.test.mjs` 执行真实 React 组件的三语渲染。原始失败日志包括未知 undo 命令、空撤销产生多余检查点和重命名块无法定位，保留于 `bench/results/p9-undo/`。最终整合与人工验收由整合工作树报告记录，不以自动化测试替代。

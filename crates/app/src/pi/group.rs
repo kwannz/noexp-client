@@ -76,6 +76,8 @@ impl PiRuntime {
         req: GroupMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<GroupRoundStarted> {
+        let _lifecycle = lock_std(&self.inner.lifecycle_gate);
+        self.require_history_ready(&req.conversation_id)?;
         let store = self.store();
         if req.content.trim().is_empty() {
             return Err(AppError::InvalidInput(

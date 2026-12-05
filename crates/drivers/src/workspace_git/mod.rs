@@ -10,6 +10,7 @@ pub mod commit;
 pub mod diff;
 mod folder_picker;
 pub mod host;
+pub mod hunks;
 mod snapshot;
 pub mod worktree_ops;
 
