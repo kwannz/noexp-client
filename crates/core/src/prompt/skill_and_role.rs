@@ -49,21 +49,14 @@ pub fn compose_skill_and_role_prompt(
         ));
     }
 
-    let mut combined_checklist: Vec<&str> = Vec::new();
-    if let Some(preset) = skill {
-        for item in &preset.checklist {
-            let clean = item.trim();
-            if !clean.is_empty() && !combined_checklist.contains(&clean) {
-                combined_checklist.push(clean);
-            }
-        }
-    }
-    for item in extra_checklist {
-        let clean = item.trim();
-        if !clean.is_empty() && !combined_checklist.contains(&clean) {
-            combined_checklist.push(clean);
-        }
-    }
+    let mut seen = std::collections::HashSet::new();
+    let combined_checklist: Vec<&str> = skill
+        .into_iter()
+        .flat_map(|preset| &preset.checklist)
+        .chain(extra_checklist)
+        .map(|item| item.trim())
+        .filter(|item| !item.is_empty() && seen.insert(*item))
+        .collect();
     if !combined_checklist.is_empty() {
         let mut block = String::from("[EXECUTION CHECKLIST]");
         for (i, item) in combined_checklist.iter().enumerate() {
@@ -113,5 +106,25 @@ mod tests {
         assert!(prompt.contains("[RECOMMENDED SPECIALIST ROLE: research_scientist]"));
         assert!(prompt.contains("1. Check DOI"));
         assert!(prompt.contains("2. List limitations"));
+    }
+}
+
+#[cfg(test)]
+mod pe10_tests {
+    use super::*;
+    use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 512, failure_persistence: None, ..Default::default() })]
+        #[test]
+        fn checklist_keeps_first_occurrence_order(items in prop::collection::vec("[ a-z中]{0,16}", 0..120)) {
+            let rendered = compose_skill_and_role_prompt(None, None, &items);
+            let mut expected = Vec::new();
+            for item in &items {
+                let item = item.trim();
+                if !item.is_empty() && !expected.contains(&item) { expected.push(item); }
+            }
+            let actual: Vec<_> = rendered.lines().skip(1).map(|line| line.split_once(". ").unwrap().1).collect();
+            prop_assert_eq!(actual, expected);
+        }
     }
 }
