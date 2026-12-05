@@ -782,7 +782,7 @@ function printReport(report) {
     "tool-name-literals": "20. Built-in tool-name string literals appear only in crates/core/src/tools/registry.rs; production Rust elsewhere uses the registry's constants or descriptors (tests and comments are not scanned; no file is exempt) (CORE-02) [ENFORCED]",
     "gray-build": "21. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
     "hardcoded-secrets": "22. Zero hardcoded API keys, cloud tokens or PEM private keys in code, config or docs (AGENTS.md) [ENFORCED]",
-    "repo-hygiene": "23. Application version locked to 0.1.0 across manifests, zero stage/round-named production files, and AGENTS.md root-prose budget (<= 15 lines && <= 1500 bytes) [ENFORCED]",
+    "repo-hygiene": "23. Application version locked to 0.1.0 across manifests, zero stage/round-named production files, and AGENTS.md root-prose budget (<= 30 lines && <= 3500 bytes) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

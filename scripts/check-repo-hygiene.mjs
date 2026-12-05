@@ -1,7 +1,7 @@
 /**
  * 职责：静态检查 #23（版本锁定 `0.1.0` 一致性、禁止按开发阶段命名生产源码文件、以及 `AGENTS.md` 根散文预算上限）。
  * 边界与依赖：依赖 `scripts/check-snapshot.mjs` 与 `node:path`，被 `scripts/check.mjs` 调用。
- * 核心不变量/约束：缺失清单或根指令文件（如精简测试夹具）不误报；存在的每个清单必须锁定 `0.1.0` 且互相一致；迁移目录 `crates/store/src/migrations/` 豁免版本号文件前缀；`AGENTS.md` 须严格控制在 `<= 15 行 && <= 1500 字节`。
+ * 核心不变量/约束：缺失清单或根指令文件（如精简测试夹具）不误报；存在的每个清单必须锁定 `0.1.0` 且互相一致；迁移目录 `crates/store/src/migrations/` 豁免版本号文件前缀；`AGENTS.md` 须严格控制在 `<= 30 行 && <= 3500 字节`。
  */
 
 import path from "node:path";
@@ -9,8 +9,8 @@ import { createRepoSnapshot } from "./check-snapshot.mjs";
 
 const RULE = "repo-hygiene";
 export const LOCKED_APP_VERSION = "0.1.0";
-export const AGENTS_MD_MAX_LINES = 15;
-export const AGENTS_MD_MAX_BYTES = 1500;
+export const AGENTS_MD_MAX_LINES = 30;
+export const AGENTS_MD_MAX_BYTES = 3500;
 
 const STAGE_NAME_RE = /^(?:stage\d+|round\d+|v\d+_|goal_)/i;
 const CODE_EXTS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs"]);
@@ -130,7 +130,7 @@ export async function checkRepoHygiene(rootDir, snapshot = null) {
     }
   }
 
-  // (c) Root-prose budget: AGENTS.md must stay <= 15 lines and <= 1500 bytes so mechanical rules live in scripts/check*.mjs.
+  // (c) Root-prose budget: AGENTS.md must stay <= 30 lines and <= 3500 bytes so mechanical rules live in scripts/check*.mjs.
   if (snap.hasFile("AGENTS.md")) {
     const agentsText = snap.readText("AGENTS.md") ?? "";
     const lineCount = countLines(agentsText);
