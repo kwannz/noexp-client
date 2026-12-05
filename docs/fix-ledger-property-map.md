@@ -9,7 +9,7 @@
   - `property`（**`80` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
   - `contract`（**`206` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
   - `static`（**`36` 条**）：由 `node scripts/check.mjs --strict`（22 项阻断级静态门禁）、`scripts/metrics.mjs`、`rustfmt` 或编译期特性门禁在构建/提交前静态阻断的架构与治理约束。
-  - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；**表中统一指向当前磁盘上真实存在、继续承接其用户态保证的黑盒契约或静态门禁**，零幽灵路径。
+  - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；表中指向当前磁盘上真实存在的相关契约或静态门禁，并逐项说明其覆盖范围。编号与载体映射完整不代表历史功能全部通过；当前未承接的自动压缩与超窗恢复能力见 `CTX-TRIG-01`、`CTX-OVF-01`。
 
 Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`、`P9-PTY-STREAM`、`P9-CLI-HARDEN`、`P9-GATE-MIGRATION`、`P9-CLI-INPUT`、`P9-HISTORY-ERROR`、`P9-HISTORY-UI-WAIT`、`P9-BINDINGS-VERIFY`、`P9-MEMORY-BENCH`、`P9-ASK-SNAPSHOT`、`P9-MEMORY-ISOLATION`、`P9-CONTEXT-ROLE`、`P9-UI-NAVIGATION`，整合另新增 `SSH-CLOSE-01`、`SSH-OWNED-01`、`SSH-SHUTDOWN-01`，当前合计 357 条。
 
@@ -291,8 +291,8 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `CTX-DEAD-01` | 3 | `retired` | `scripts/check.mjs::test-only-exports` | 删除 rolling_summary/DeepSummary/ToolOutputTrim 等二级裁剪死代码 |
 | `CTX-DUP-01` | 3 | `retired` | `crates/store/tests/integration_cases/token_budget.rs::token_budget_with_attachments_segments_and_reported_usage_is_stable` | 旧重复上下文计算随 PI-RETIRE-01 收口为单一 token 预算视图 |
 | `CTX-ACCT-01` | 3 | `contract` | `crates/net/tests/pi_gateway_proxy.rs::usage` | PiGatewayProxy 按请求旁路采集真实网关 usage，彻底移除估算校准表 |
-| `CTX-TRIG-01` | 3 | `retired` | `crates/app/tests/kernel_contract.rs::contract_c_compaction_and_attachments_proptest` | 旧 core::context::should_compact 随 PI-RETIRE-01 退役；由 pi 原生压缩触发器与黑盒契约承接 |
-| `CTX-OVF-01` | 3 | `retired` | `crates/app/tests/kernel_contract.rs::contract_c_compaction_and_attachments_proptest` | 旧 Rust 超窗单次重试器随 PI-RETIRE-01 退役；由 pi 压缩重试与黑盒契约承接 |
+| `CTX-TRIG-01` | 3 | `retired` | `crates/app/tests/kernel_contract.rs::contract_c_compaction_and_attachments_proptest` | 旧触发器随 PI-RETIRE-01 退役；现存契约只验证手动压缩与附件，当前自动压缩关闭，G4 评分失败，不能据此声明自动阈值触发已承接 |
+| `CTX-OVF-01` | 3 | `retired` | `crates/app/tests/kernel_contract.rs::contract_c_compaction_and_attachments_proptest` | 旧 Rust 超窗重试器随 PI-RETIRE-01 退役；现存契约只验证手动压缩与附件，当前没有 HTTP 400 超窗压缩重试，G5 评分失败，恢复能力未被该契约覆盖 |
 | `CTX-CACHE-01` | 2 | `property` | `crates/net/tests/ledger_net_props.rs::prop_ws_pool_key_strict_four_tuple_isolation` | 稳定 prompt_cache_key 透传并纳入上游 WebSocket 四元组隔离键 |
 | `CTX-ITEMS-01` | 3 | `property` | `crates/app/tests/p8_projection_contract.rs::prop_post_crash_jsonl_cursor_resume_matches_clean_full_projection` | 运行工具调用与消息条目持久化于 pi JSONL v3 并无损投影至 SQLite |
 | `CTX-SUM-01` | 3 | `retired` | `crates/app/tests/kernel_contract.rs::contract_c_compaction_and_attachments_proptest` | 旧 Rust cut_point.rs（含 CE-09）随 PI-RETIRE-01 退役；直接使用官方 pi 原生切点与摘要迭代 |

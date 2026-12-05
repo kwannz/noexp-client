@@ -2853,7 +2853,7 @@ RED：`bench/results/overhaul/p9-context-role-red.log` 与 `final-bench-context-
 
 ### P9-UI-NAVIGATION：浏览器重载验收等待新文档完成
 
-S1 内嵌全量测试在 390px SSH 切换场景收到 `Inspected target navigated or closed`。此前同一最终产品提交的独立全量 532 项 Node 测试通过。检查发现该场景把 `Page.reload` 的命令确认当作加载完成，旧文档中的同一主机文本可提前满足下一条断言，随后点击与文档替换竞态。原失败日志没有保留确切 CDP 命令，不将这一竞态冒充原异常的唯一确定归因。
+S1 内嵌全量测试在 390px SSH 切换场景收到 `Inspected target navigated or closed`。此前同一最终产品提交的独立全量 532 项 Node 测试通过。检查发现该场景把 `Page.reload` 的命令确认当作加载完成。真实延迟响应回归确认命令已经返回时新文档尚未提交或加载；它没有证明旧文档断言实际通过。原失败日志没有保留确切 CDP 命令，不将这一时间窗口冒充原异常的唯一确定归因。
 
 新增真实 Chromium + HTTP 回归暂缓第二份文档响应，证明旧流程在响应仍被扣留时已经继续。共享验收 helper 现在按顶层 frame 与新 loader 的实际 load 事件等待；四处显式导航统一使用它，不吞 CDP 错误，不放宽原断言或 15 秒等待上限。RED：`bench/results/overhaul/p9-navigation-red.log`；GREEN：`p9-navigation-green.log` 14/14 与 `p9-navigation-cleanup-green.log` 1/1。
 
