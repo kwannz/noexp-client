@@ -1,5 +1,7 @@
 # noexp
 
+Windows 测试编译只排除 Unix 可执行脚本夹具。[FINAL-WINDOWS-TEST-01](docs/fix-ledger.md#final-windows-test-01)
+
 五个发布目标固定并校验 pi 二进制 SHA-256。[FINAL-PI-PIN-01](docs/fix-ledger.md#final-pi-pin-01)
 
 Settings identify the browser or desktop app in all three languages without exposing internal transport names. [APP-QA-SETTINGS-COPY-01](docs/fix-ledger.md#app-qa-settings-copy-01)

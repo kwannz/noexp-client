@@ -3146,3 +3146,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### FINAL-PI-PIN-01：五个发布目标固定并校验 pi 二进制 SHA-256
 
 来源：FINAL-INTEGRATION-01。缺少 binarySha256 时真实 Linux 打包先失败，见 pi-pin-red.log。五份上游归档与解压二进制重新校验通过，见 pi-pin-green.log；不将未固定的 Windows ARM64 纳入五目标发布。
+
+
+<a id="final-windows-test-01"></a>
+
+### FINAL-WINDOWS-TEST-01：Windows 测试编译只排除 Unix 可执行脚本夹具
+
+来源：FINAL-INTEGRATION-01。Windows GNU 交叉编译先因 std::os::unix 与 set_mode 失败，加入 cfg(unix) 后在 -D warnings 下通过。平台无关解析测试仍编译。Job Object 只做进程清理，未实现 Windows pi 文件系统沙箱，仍拒绝启动。证据 windows-guard-red.log / windows-guard-green.log。

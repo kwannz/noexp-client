@@ -5,17 +5,19 @@
 //! - Exercises `EgoLiteDriver::pick_element` end-to-end against a real local executable shim
 //!   and verifies temp cropped screenshot cleanup.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+#[cfg(unix)]
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use drivers::ego::picker::{
     build_pick_element_script, parse_picked_element_output, truncate_utf8_bytes,
     MAX_PICKED_OUTER_HTML_BYTES, PICKER_SENTINEL,
 };
+#[cfg(unix)]
 use drivers::{EgoLiteConfig, EgoLiteDriver};
+#[cfg(unix)]
 use kernel::{BrowserAction, BrowserDriver};
 
+#[cfg(unix)]
 fn write_picker_shim(dir: &Path) -> std::path::PathBuf {
     let shim = dir.join("ego-browser-picker-shim");
     let script = r###"#!/usr/bin/env node
@@ -146,6 +148,7 @@ fn r8_picker_script_uses_v221_page_api_clipped_screenshot_2kib_utf8_and_case_ins
     assert!(!lower_quote.contains("</system"));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn r8_ego_lite_driver_pick_element_end_to_end_returns_structured_payload_and_cleans_temp_file(
 ) {
