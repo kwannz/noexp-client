@@ -2848,3 +2848,11 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 最终真实 S2 基准发现，Phase 9 的 `workspaceInstructions` 被与记忆召回一起放进系统消息。首次请求没有项目文档泄漏，但显式读文件后的规则进入了高权限角色，违反项目内容隔离边界。修复统一复用文件来源收集器，只把规则附加到实际用户附件或同 ID、同工具名且成功的文件工具结果；保留原角色、工具调用身份和内容，不修改持久化消息。不存在有效来源时直接拒绝，不退回系统消息。
 
 RED：`bench/results/overhaul/p9-context-role-red.log` 与 `final-bench-context-role-red.log`。GREEN：真实扩展回归覆盖来源之后的无关消息、输入不变、空来源及失败读取；不修改断言的真实 pi / server S2 再次通过，确认初始与工具返回后的请求均无 instructions/system/developer 泄漏。证据为 `p9-context-role-unit-green.log`、`p9-context-role-s2-green.log`。
+
+<a id="p9-ui-navigation"></a>
+
+### P9-UI-NAVIGATION：浏览器重载验收等待新文档完成
+
+S1 内嵌全量测试在 390px SSH 切换场景收到 `Inspected target navigated or closed`。此前同一最终产品提交的独立全量 532 项 Node 测试通过。检查发现该场景把 `Page.reload` 的命令确认当作加载完成，旧文档中的同一主机文本可提前满足下一条断言，随后点击与文档替换竞态。原失败日志没有保留确切 CDP 命令，不将这一竞态冒充原异常的唯一确定归因。
+
+新增真实 Chromium + HTTP 回归暂缓第二份文档响应，证明旧流程在响应仍被扣留时已经继续。共享验收 helper 现在按顶层 frame 与新 loader 的实际 load 事件等待；四处显式导航统一使用它，不吞 CDP 错误，不放宽原断言或 15 秒等待上限。RED：`bench/results/overhaul/p9-navigation-red.log`；GREEN：`p9-navigation-green.log` 14/14 与 `p9-navigation-cleanup-green.log` 1/1。

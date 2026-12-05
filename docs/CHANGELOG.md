@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-UI-NAVIGATION, 2026-12-05.** Browser acceptance now waits for a new top-level document load after explicit navigation or reload. A withheld real HTTP response proves the previous acknowledgement-only race; existing SSH assertions and time limits remain unchanged. [Ledger](fix-ledger.md#p9-ui-navigation)
+
 - **P9-CONTEXT-ROLE, 2026-12-05.** Dynamic workspace rules retain the role of their explicit file source. They cannot enter system or developer messages; missing sources fail closed. The unchanged real pi S2 benchmark verifies the boundary before and after file reads. [Ledger](fix-ledger.md#p9-context-role)
 
 - P9-MEMORY-ISOLATION：原样记忆检索基准移至 Cargo 独立测试进程，避免与迁移压力测试共享计时负载；数据、采样与加速比门槛全部保留。

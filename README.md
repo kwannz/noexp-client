@@ -43,6 +43,8 @@ Desktop update settings share the existing settings drawer and Save Changes acti
 
 ## Integration verification status
 
+Browser acceptance waits for the new document to load after explicit navigation or reload. A delayed real HTTP regression prevents old-page controls from satisfying the next assertion. [P9-UI-NAVIGATION](docs/fix-ledger.md#p9-ui-navigation)
+
 The user approved the concrete UI design after the implementation hold. Integration now follows that recorded design while retaining existing code, project data and the single chat/backend contracts. Approval does not replace live acceptance. See [ADR-010](docs/integration-progress.md#adr-010).
 
 The sidebar presents conversation history and compact utility actions without the former skill preset cards. The approved workspace uses one right tool area above its related side chat; narrow screens switch between the main task, tools and side chat. File selections can be quoted into either open chat without changing the other draft. Preview selection stays with its conversation and owner when new versions arrive. Unsent drafts are saved per chat and return after a full reload or restart; live acceptance of this is still open.

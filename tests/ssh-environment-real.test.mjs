@@ -19,6 +19,7 @@ import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
 import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+import { waitForDocument } from "./helpers/navigation.mjs";
 import { cleanupResources, deferCleanup } from "./helpers/cleanup.mjs";
 import { LOOPBACK_ALIAS, fingerprintOf, freePort, sshdAvailable, startLocalSshd } from "./helpers/localSshd.mjs";
 
@@ -439,7 +440,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
       const open = [...dialog.querySelectorAll("button")].find((b) => b.textContent.includes("Open this folder"));
       return Boolean(field?.value.endsWith(${JSON.stringify(name)}) && open && !open.disabled);
     })()`), `the picker browses ${name}`);
-    await page.call("Page.navigate", { url: server.baseUrl });
+    await waitForDocument(page, () => page.call("Page.navigate", { url: server.baseUrl }));
 
     // The app opens its first conversation after loading; the switcher belongs to that conversation.
     await until(() => page.evaluate('document.querySelector("main textarea")?.checkVisibility() ?? false'), "the conversation must load");
@@ -472,7 +473,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     assert.equal(await page.evaluate('document.querySelector("[data-testid=files-remote-readonly]")?.checkVisibility() ?? false'), true);
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true, "no horizontal overflow at 390px");
     // The binding is stored on the conversation: a page reload still shows the server.
-    await page.call("Page.reload");
+    await waitForDocument(page, () => page.call("Page.reload"));
     await until(async () => (await trigger()).includes(LOOPBACK_ALIAS) && (await trigger()).includes(path.basename(canonical)),
       "after a reload the trigger still shows the host and its folder");
 
@@ -492,7 +493,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
       "the failed bind is shown in the picker");
     assert.equal(await page.evaluate('document.body.innerText.includes("Disconnected noexp-loopback")'), false, "the server was not released");
     // The stored record agrees: after a reload the conversation is still on the server.
-    await page.call("Page.reload");
+    await waitForDocument(page, () => page.call("Page.reload"));
     await until(async () => (await trigger()).includes(LOOPBACK_ALIAS) && (await trigger()).includes(path.basename(canonical)),
       "after the failed switch and a reload the trigger still shows the server");
 
@@ -538,7 +539,7 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     const releasedHost = (await backend.command("list_ssh_profiles")).find((host) => host.alias === LOOPBACK_ALIAS);
     assert.equal(releasedHost?.state, "stopped", "the real SSH manager released the host before reload");
     const previousDocument = await page.evaluate("performance.timeOrigin");
-    await page.call("Page.reload");
+    await waitForDocument(page, () => page.call("Page.reload"));
     await until(() => page.evaluate(`performance.timeOrigin !== ${previousDocument}`),
       "the reload must replace the old document before checking its controls");
     await until(async () => (await trigger()).includes("local project") && !(await trigger()).includes(LOOPBACK_ALIAS),
