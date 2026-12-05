@@ -20,7 +20,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 80 |
 | 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 207 |
 | 处置桶 `static` | `pnpm check` 22 项阻断规则与代码预算门禁 | 36 |
-| 处置桶 `retired` | 随旧内核/旧迁移删除退役（由现存契约或门禁承接） | 35 |
+| 处置桶 `retired` | 随旧内核/旧迁移删除退役（保留现存相关验证载体） | 35 |
 | **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **358** |
 
 | 类别编号 | 十大 Bug 类别 | 条目数 | Phase 8 核心属性测试套件 |

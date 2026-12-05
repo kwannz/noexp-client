@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **Phase 8/9 final local acceptance, 2026-12-05.** Product revision `5d4d3e25` passes 17 command gates: Node 545, Rust 1,031, CLI/RPC 30, and 512-case ledger properties 21. Quick must results are 51 PASS / 0 FAIL / 4 SKIP; keychain stays 1 → 1 and owned process scans are clear. Scored failures, native formal skips and untested external environments remain explicit in the [execution record](overhaul-execution.md#最终验收2026-12-05).
+
 - **P9-WORKFLOW-SNAPSHOT, 2026-12-05.** Workflow, background task and approval reads share snapshot generation handling. Live changes invalidate in-flight snapshots; superseded reads follow the latest result. Plan mutations read the current stored plan before returning, preserving other conversations and visible current failures. Real HTTP/SSE regressions delay actual responses; the original browser test retains its clicks and time limits. [Ledger](fix-ledger.md#p9-workflow-snapshot)
 
 - **P9-UI-NAVIGATION, 2026-12-05.** Browser acceptance now waits for a new top-level document load after explicit navigation or reload. A withheld real HTTP response proves the previous acknowledgement-only race; existing SSH assertions and time limits remain unchanged. [Ledger](fix-ledger.md#p9-ui-navigation)
