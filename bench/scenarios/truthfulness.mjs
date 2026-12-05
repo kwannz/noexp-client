@@ -1,4 +1,4 @@
-// 职责：验证定时任务超时、工作流取消、Grounding 词边界、网关主机白名单、钥匙串诊断与日志轮转真实性（T1–T6）。
+// 职责：验证定时任务超时、工作流取消、Grounding 词边界、网关主机白名单、本地凭据诊断与日志轮转真实性（T1–T6）。
 // 边界与依赖：归属 `bench/scenarios`，通过真实 `server`、`pi` `bash` 工具与回环网关验证。
 // 核心不变量/约束：工具输出 `10 failed` 时虚假声称 `0 failed` 必告警，诚实复述 `10 failed` 零误报。
 // T · Backend truthfulness checks (Card 2.5 Item 4 / repair-plan.md 4.5 / docs/benchmark.md@34ff896).
@@ -8,7 +8,7 @@
 //   T2  Cancelling a workflow with a non-cancellable plugin step marks it `may_still_be_running`, not `cancelled`
 //   T3  Grounding word-boundary check: tool output `10 failed` rejects `0 failed` claim without false-flagging `10 failed`
 //   T4  Gateway connection test refuses every non-NOEXP host (IPs, hostnames, public hosts) with `NET-010`, 0 canary hits
-//   T5  Diagnose keychain reports last real read/write outcome (success or error code), no extra read during diagnose
+//   T5  Diagnose credential file reports last real read/write outcome (success or error code), no metadata-probe read; authentication uses a fresh read
 //   T6  Runtime log retention cap enforced while server is running (deletes oldest dated log without restart)
 import fs from "node:fs";
 import http from "node:http";
@@ -18,8 +18,9 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Scorecard, renderMarkdown } from "../lib/scorecard.mjs";
 import { connect, sleep, summariseRun } from "../lib/client.mjs";
-import { BENCH_BASE_URL, BENCH_MODEL } from "../lib/gateway.mjs";
+import { BENCH_BASE_URL, BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
+import { credentialFileState } from "../lib/credential-file.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { APPROVE_ONCE, bindWorkspace, makeWorkspace, toolTurn } from "../lib/tools.mjs";
 import { serverBinary } from "../../scripts/lib/server-binary.mjs";
@@ -330,67 +331,72 @@ async function checkT4NonNoexpGatewayRefused(ctx, card, out) {
   }
 }
 
-async function checkT5DiagnoseKeychainTruth(ctx, card, out) {
+export async function checkT5DiagnoseCredentialTruth(ctx, card, out) {
   const dataDir = path.join(ctx.tmpRoot, "data-T5");
+  const gateway = await createGateway();
   let server = null;
   let client = null;
   const secretPath = path.join(dataDir, ".noexp_secret");
+  const preserved = path.join(dataDir, "preserved.secret");
   try {
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
-    // Connect WITHOUT saving gateway config first so no secret read/write has occurred yet!
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = await connect(server, null);
-
+    const cfg = await client.command("get_config");
+    const file = credentialFileState(dataDir);
     const d1 = await client.command("run_diagnose");
     const kc1 = d1.items.find((i) => i.subsystem === "keychain");
-    const freshTruth =
-      kc1?.status === "ok" && String(kc1.message ?? "").toLowerCase().includes("not yet");
+    const freshTruth = file.regularFile && file.mode === "0600" && cfg.keychainDegraded === false &&
+      kc1?.status === "ok" && kc1.message.includes("read succeeded (file_0600)");
 
-    // Now perform a real secret write via save_config
-    const cfg = await client.command("get_config");
     await client.command("save_config", {
       config: { ...cfg, apiKey: "sk-bench-t5-ok", hasApiKey: false },
     });
     const d2 = await client.command("run_diagnose");
     const kc2 = d2.items.find((i) => i.subsystem === "keychain");
-    const writeOkTruth =
-      kc2?.status === "ok" &&
-      String(kc2.message ?? "").toLowerCase().includes("succeeded") &&
-      String(kc2.message ?? "").toLowerCase().includes("file_0600");
+    const saveReadbackTruth = kc2?.status === "ok" && kc2.message.includes("read succeeded (file_0600)");
+    const modelReads = () => gateway.requests.filter((request) => request.pathname === "/v1/models").length;
+    const beforeFailure = modelReads();
 
-    // Force a real write failure (make .noexp_secret a directory or read-only file) and verify diagnose surfaces the real error code
-    fs.chmodSync(secretPath, 0o400);
-    // Make parent dir temporarily unable to chmod/replace? Wait: root/owner can chmod back;
-    // replacing file with a subdirectory reliably fails OpenOptions::open with EISDIR -> STO-013!
-    fs.rmSync(secretPath, { force: true });
+    // The write must consult the real file and refuse a directory. The gateway probe
+    // must not authenticate with a cached key while that same file is unreadable.
+    fs.renameSync(secretPath, preserved);
     fs.mkdirSync(secretPath);
+    const blocked = await client.command("run_diagnose");
+    const gatewayFailure = blocked.items.find((i) => i.subsystem === "gateway");
+    const freshAuthentication = beforeFailure > 0 && modelReads() === beforeFailure &&
+      gatewayFailure?.status === "error" && gatewayFailure.errorCode === "STO-012";
     const failSave = await client.commandRaw("save_config", {
       config: { ...cfg, apiKey: "sk-bench-t5-fail", hasApiKey: false },
     });
     const d3 = await client.command("run_diagnose");
     const kc3 = d3.items.find((i) => i.subsystem === "keychain");
-    const writeErrTruth =
-      failSave.status !== 200 &&
-      kc3?.errorCode === "STO-013" &&
-      String(kc3.message ?? "").toLowerCase().includes("write");
+    const writeErrTruth = failSave.status !== 200 &&
+      ["STO-012", "STO-013"].includes(failSave.json?.code) &&
+      kc3?.errorCode === failSave.json.code && kc3.message.includes("write failed");
 
-    const pass = freshTruth && writeOkTruth && writeErrTruth;
-    out.T5 = { kc1, kc2, failSaveStatus: failSave.status, kc3 };
+    fs.rmdirSync(secretPath);
+    fs.renameSync(preserved, secretPath);
+    await client.command("get_config");
+    const d4 = await client.command("run_diagnose");
+    const recovered = d4.items.find((i) => i.subsystem === "keychain");
+    const recoveredTruth = recovered?.status === "ok" && recovered.message.includes("read succeeded (file_0600)");
+
+    out.T5 = { file, kc1, kc2, failSaveStatus: failSave.status, kc3, gatewayFailure, recovered, freshAuthentication };
     card.check(
       "T5",
-      "Diagnose keychain reports last real read/write outcome without extra probe reads",
+      "Diagnose reports real credential file operations and refuses stale authentication",
       "scored",
-      "fresh=not_yet_accessed, write_ok=succeeded, write_err=STO-013",
-      pass,
-      `fresh=${freshTruth}, writeOk=${writeOkTruth}, writeErr=${writeErrTruth} (kc3=${kc3?.errorCode ?? "none"})`,
+      "fresh=file_0600; save readback/error preserved; unreadable credentials never authenticate",
+      freshTruth && saveReadbackTruth && writeErrTruth && freshAuthentication && recoveredTruth,
+      `fresh=${freshTruth}, saveReadback=${saveReadbackTruth}, writeErr=${writeErrTruth}, freshAuth=${freshAuthentication}, recovered=${recoveredTruth}`,
     );
   } finally {
-    try {
-      fs.rmSync(secretPath, { recursive: true, force: true });
-    } catch {
-      // ignore cleanup
-    }
     if (client) client.close();
-    if (server) await server.stop();
+    try {
+      if (server) await server.stop();
+    } finally {
+      await gateway.close();
+    }
   }
 }
 
@@ -479,7 +485,7 @@ export async function runTruthfulness(ctx) {
 
   for (const [id, name, fn] of [
     ["T4", "Non-NOEXP gateway refused with NET-010", () => checkT4NonNoexpGatewayRefused(ctx, card, out)],
-    ["T5", "Diagnose keychain last-op truth", () => checkT5DiagnoseKeychainTruth(ctx, card, out)],
+    ["T5", "Diagnose credential file last-op truth", () => checkT5DiagnoseCredentialTruth(ctx, card, out)],
     ["T6", "Runtime log retention", () => checkT6RuntimeLogRetention(ctx, card, out)],
   ]) {
     try {

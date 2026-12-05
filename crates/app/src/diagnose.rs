@@ -1,6 +1,6 @@
-//! 职责：执行全子系统 `HealthProbe` 自检（SQLite、钥匙串、网关、记忆宫殿、浏览器、SSH 与 `pi`/MCP 插件）并汇总 `DiagnoseReport`。
+//! 职责：执行全子系统 HealthProbe 自检，汇总存储、本地凭据、网关与工具状态。
 //! 边界与依赖：归属 `crates/app`，编排 `kernel::HealthProbe`、`store::SqliteStore`、`PiRuntime` 与各驱动端口。
-//! 核心不变量/约束：钥匙串探针只读取最近一次真实访问结果（不触发额外钥匙串弹窗）；文件篡改插件以 `PLG-050` 报告。
+//! 核心不变量：凭据探针只报告最近真实操作；网关认证读取最新文件，篡改插件报 PLG-050。
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -107,11 +107,11 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
             async move {
                 match store.last_secret_op() {
                     SecretLastOp::NotYetAccessed => Ok(
-                        "Keychain not yet accessed in this session (no extra probe read performed)"
+                        "Local credentials not yet accessed in this session (no extra probe read performed)"
                             .to_string(),
                     ),
                     SecretLastOp::Succeeded { op, backend } => {
-                        Ok(format!("Last secret {op} succeeded ({backend})"))
+                        Ok(format!("Last credential {op} succeeded ({backend})"))
                     }
                     SecretLastOp::Failed {
                         op,
@@ -119,13 +119,12 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                         detail,
                     } => {
                         let static_code = match error_code.as_str() {
-                            "STO-010" => "STO-010",
                             "STO-012" => "STO-012",
                             "STO-013" => "STO-013",
                             "STO-014" => "STO-014",
-                            "STO-017" => "STO-017",
                             "STO-025" => "STO-025",
                             "STO-026" => "STO-026",
+                            "STO-028" => "STO-028",
                             other => {
                                 tracing::warn!(code = "STO-020", original_code = %other, "Reporting unmapped secret error code under STO-020");
                                 "STO-020"
@@ -134,7 +133,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                         Err(AppError::coded(
                             static_code,
                             ErrorClass::UserFixable,
-                            format!("Last keychain {op} failed ({error_code}): {detail}"),
+                            format!("Last credential {op} failed ({error_code}): {detail}"),
                         ))
                     }
                 }
@@ -144,7 +143,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
             let store = Arc::clone(&store_g);
             let client = Arc::clone(&model_client);
             async move {
-                let cfg = store.get_config_without_secret()?;
+                let cfg = store.get_config()?;
                 let raw_url = cfg.gateway_base_url.trim();
                 if raw_url.is_empty() {
                     return Err(AppError::coded(
@@ -311,12 +310,11 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
             }),
             Err(err) => {
                 let code = err.code().to_string();
-                let status =
-                    if matches!(code.as_str(), "STO-010" | "STO-020" | "NET-021" | "BRW-050") {
-                        HealthCheckStatus::Warn
-                    } else {
-                        HealthCheckStatus::Error
-                    };
+                let status = if matches!(code.as_str(), "STO-020" | "NET-021" | "BRW-050") {
+                    HealthCheckStatus::Warn
+                } else {
+                    HealthCheckStatus::Error
+                };
                 items.push(HealthCheckItem {
                     subsystem,
                     status,

@@ -1,3 +1,6 @@
+// 职责：验证设置、审批和外壳控件的交互与用户文案。
+// 边界与依赖：加载真实组件、状态和三语目录，通过既有渲染工具观察结果。
+// 核心不变量：设置依据实际配置显示，凭据说明与本地文件策略一致。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
@@ -106,7 +109,7 @@ test("[U-11][U-09] 7.1 three-part error translator localizes structured errors &
   assert.equal(describedGrd.nextStep, tZh("error.grd.next"));
 });
 
-test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer marks editable changes and displays the profile credential storage and Terra model", async () => {
+test("[STO-NO-KEYCHAIN-01][D-04][U-06][S-04][T-09][U-13] SettingsDrawer always describes local credential storage in all locales", async () => {
   const settingsHarness = await bundleHarness(
     outDir,
     "settings-ux-harness",
@@ -167,34 +170,40 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer marks editable changes and d
     true,
   );
 
-  const tEn = settingsHarness.createTranslator("en");
-  const html = renderToStaticMarkup(
-    React.createElement(
-      settingsHarness.I18nProvider,
-      null,
-      React.createElement(settingsHarness.SettingsDrawer, {
-        open: true,
-        onClose: () => {},
-        config: { ...baseConfig, keychainDegraded: true },
-        models: [],
-        theme: "system",
-        onThemeChange: () => {},
-        onSaveConfig: async () => true,
-        onSyncModels: async () => {},
-        onTestConnection: async () => ({
-          ok: true,
-          statusCode: 200,
-          latencyMs: 12,
-          modelCount: 1,
-          errorCode: null,
-          message: "ok",
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const translate = settingsHarness.createTranslator(locale);
+    const html = renderToStaticMarkup(
+      React.createElement(
+        settingsHarness.I18nProvider,
+        { initialLocale: locale },
+        React.createElement(settingsHarness.SettingsDrawer, {
+          open: true,
+          onClose: () => {},
+          config: baseConfig,
+          models: [],
+          theme: "system",
+          onThemeChange: () => {},
+          onSaveConfig: async () => true,
+          onSyncModels: async () => {},
+          onTestConnection: async () => ({
+            ok: true,
+            statusCode: 200,
+            latencyMs: 12,
+            modelCount: 1,
+            errorCode: null,
+            message: "ok",
+          }),
+          isSyncingModels: false,
         }),
-        isSyncingModels: false,
-      }),
-    ),
-  );
-  assert.ok(html.includes(">gpt-6.1-terra<"));
-  assert.ok(html.includes(tEn("settings.keychainDegraded")));
+      ),
+    );
+    assert.ok(html.includes(">gpt-6.1-terra<"));
+    assert.ok(html.includes("0600"), `${locale}: file storage must be visible without a degraded flag`);
+    const storageNotice = renderToStaticMarkup(
+      React.createElement(React.Fragment, null, translate("settings.localCredentialStorage")),
+    );
+    assert.ok(html.includes(storageNotice));
+  }
 });
 
 test("[D-07][U-09][U-10] useRunEvents responsive preview split threshold", async () => {

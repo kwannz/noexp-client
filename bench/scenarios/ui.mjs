@@ -1,3 +1,6 @@
+// 职责：验证前端状态、错误呈现与网关凭据说明。
+// 边界与依赖：执行实际前端模块并连接真实服务端及本机协议网关，不替换被测实现。
+// 核心不变量：断言以真实响应和渲染结果为准，用户文案来自三语目录。
 // K · Frontend UX & M4 error display checks (docs/benchmark.md@34ff896 K-group + 401 UI wording).
 // Bundles and executes real TypeScript frontend modules against real server responses
 // (including a live HTTP 401 gateway run for K4).
@@ -94,7 +97,7 @@ export async function runUi(ctx) {
       "guided to Settings, draft preserved, auto-sends on valid save",
       k3Ok,
       k3Ok ? "draft preserved & auto-send resolved on valid save" : "guide invariant failed",
-      `Guide banner (zh-CN): "${guideText}". Pending send blocked on invalid save and consumed once on keychain-backed save.`,
+      `Guide banner (zh-CN): "${guideText}". Pending send blocked on invalid save and consumed once on local credential save.`,
     );
 
     // K2: the composer settles a send through settleDraftSend. An accepted send clears what it

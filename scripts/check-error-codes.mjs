@@ -1,3 +1,6 @@
+// 职责：检查生产错误码是否被不同文件赋予冲突含义。
+// 边界与依赖：读取 Rust 源码和明确共享的代码清单，不改变运行时错误。
+// 核心不变量：共享记录不能过期，已删除的钥匙串降级错误不继续占用例外。
 /**
  * Static check #13 (GOV-023): one meaning per error code.
  *
@@ -45,13 +48,12 @@ export const SHARED_ERROR_CODES = new Map([
   ["RUN-027", "the conversation could not be read while scheduling a turn's tool calls (logged by the batch, raised by desktop control)"],
   ["RUN-056", "run interrupted by process restart"],
   ["RUN-499", "run cancelled (kernel Cancelled variant)"],
-  ["STO-010", "secret store fell back to the local file"],
   ["STO-012", "reading the local secret file failed"],
   ["STO-013", "writing the local secret file failed"],
   ["STO-014", "removing the local secret file failed"],
-  ["STO-017", "keychain read more than once"],
   ["STO-025", "saved key entry written by a newer noexp, left unchanged"],
   ["STO-026", "saved key entry unreadable, left unchanged"],
+  ["STO-028", "saved credential version cannot advance, left unchanged"],
   ["TRC-002", "recording a run trace failed"],
   ["TRM-020", "OS sandbox unavailable"],
   ["WKS-010", "workspace host driver not attached"],

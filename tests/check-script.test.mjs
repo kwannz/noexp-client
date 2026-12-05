@@ -1,3 +1,6 @@
+// 职责：验证静态检查入口和各阻断规则的检测行为。
+// 边界与依赖：将临时源码工作区交给正式检查器，不把源码字面匹配当作产品行为测试。
+// 核心不变量：有效仓库通过，构造违规被对应规则拒绝，原有阈值保持不变。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -795,7 +798,7 @@ test("[FE-STATE-03] check rejects a promise .catch callback that only yields a l
 test("[PALACE-KEY-01] crate-deps lets only the single secret store and the palace key store build secret files (ADR-017)", async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-secret-files-"));
   try {
-    const call = 'fn key() { let _s = KeyringSecretStore::for_file_backend(dir.join(".k")); }\n';
+    const call = 'fn key() { let _s = SecretStore::for_file_backend(dir.join(".k")); }\n';
     await writeCargoWorkspace(tmp, { store: "", app: "" });
     for (const crate of ["store", "app"]) {
       await mkdir(path.join(tmp, "crates", crate, "src", "memory"), { recursive: true });
@@ -881,7 +884,7 @@ test("[CRATE-05] crate-deps reads the real cargo metadata: target, dev and build
   // The current policy on a workspace shaped like this repository: no findings.
   const workspace = {
     kernel: "",
-    store: `\n[dependencies]\nkernel = { path = "../kernel" }\nrusqlite = "0.32"\nkeyring = "3"\n`,
+    store: `\n[dependencies]\nkernel = { path = "../kernel" }\nrusqlite = "0.32"\n`,
     net: `\n[dependencies]\nkernel = { path = "../kernel" }\nreqwest = "0.12"\nupdater-http = { package = "reqwest", version = "0.13", optional = true }\ntokio-tungstenite = "0.30"\n`,
     drivers: `\n[dependencies]\nkernel = { path = "../kernel" }\n\n[target.'cfg(unix)'.dependencies]\nrustix = "1"\n`,
     core: `\n[dependencies]\nkernel = { path = "../kernel" }\n\n[dev-dependencies]\ndrivers = { path = "../drivers" }\nnet = { path = "../net" }\nstore = { path = "../store" }\n`,

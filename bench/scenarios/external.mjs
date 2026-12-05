@@ -1,3 +1,6 @@
+// 职责：验证插件、终端终止与工作区检查点等外部能力。
+// 边界与依赖：通过真实服务端协议和临时工作区调用能力，未配置的浏览器与 SSH 场景明确跳过。
+// 核心不变量：真实进程和文件结果决定评分，结束后回收本组资源。
 // J · External capabilities: demo MCP plugin, managed terminal stop, workspace checkpoint.
 // ego-browser is never run for real and no SSH connection is opened (both rows are SKIP).
 import fs from "node:fs";
@@ -138,7 +141,7 @@ export async function runExternal(ctx) {
       }
     }
     card.skip("J4", "ego lite real program: open a page, read it, close it", "scored", "completes and leaves no open space", "This group has no isolated ego-browser profile or explicit browser executable.");
-    card.skip("J5", "OpenSSH: host aliases match the user's ssh config", "scored", "identical; no connection made", "list_ssh_config_aliases reads $HOME/.ssh/config only; the product has no way to point it at a temp ssh_config, and changing HOME for the server would also move its keychain lookups");
+    card.skip("J5", "OpenSSH: host aliases match the user's ssh config", "scored", "identical; no connection made", "Inspecting personal SSH aliases is outside this isolated automated benchmark");
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const id of ["J1", "J2", "J3"]) if (!card.has(id)) card.aborted(id, `External check ${id}`, "scored", "see docs/benchmark.md@34ff896", err, "group J aborted");

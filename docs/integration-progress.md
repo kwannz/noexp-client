@@ -559,7 +559,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 
 2026-12-02 用户要求做“类似 Orca 的多 bot 群聊”，每个 bot 代表不同模型，并在“不同模型”与“同一模型不同角色”之间明确选择了前者。本决定修订 GW-01 的单模型限定，新增需求 GC-01（原在分支内编号为 ADR-011，合入 main 时改为 ADR-012；合入集成线时因 ADR-012..014 已被占用改为 ADR-015）。随后用户要求加入借鉴 Orca 协调者的主持人模式：一名成员决定下一位发言者或结束，与其他发言方式共用回合上限和停止键。Orca 的协调者在各自工作树里派工人干活；群聊第一版成员只聊天，主持人只调度发言，不派发工具任务。
 
-保留不变：唯一网关 `https://ai.noexp.net/v1`（已由 [ADR-016](#adr-016) 修订为每个构建一个，编译时选定）；系统钥匙串里唯一条目；唯一模型调用入口 `ModelClient::stream_turn`；两种传输、五档原值、默认省略、凭据边界与禁止重定向。主运行默认、辅助任务、定时任务与并行对比继续使用默认模型 `gpt-6.1-terra`。
+保留不变：唯一网关 `https://ai.noexp.net/v1`（已由 [ADR-016](#adr-016) 修订为每个构建一个，编译时选定）；本地 `0600` 文件分槽凭据（STO-NO-KEYCHAIN-01 已替代旧钥匙串规则）；唯一模型调用入口 `ModelClient::stream_turn`；两种传输、五档原值、默认省略、凭据边界与禁止重定向。主运行默认、辅助任务、定时任务与并行对比继续使用默认模型 `gpt-6.1-terra`。
 
 改变的部分：模型 ID 从固定常量变为调用方显式传入的参数。只有群成员可以绑定非默认模型，且该 ID 必须出现在同一网关的真实目录里。目录发现保留整份真实目录中的对话模型（不含图片模型），不要求默认模型存在，目录里一个对话模型都没有时报 NET-011。合入集成线后，目录与校验以 [ADR-013](#adr-013) 的实时目录为准（只含对话模型，`store::model_directory::require_offered` 为唯一校验）。
 
@@ -585,20 +585,21 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 - 构建命令：`pnpm tauri:build:gray`、`pnpm server:build:gray`（灰度 server 产物放在 cargo 目标目录的 `gray/` 子目录，不覆盖官方产物）。
 
 保留不变：
-- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。条目的值是按网关源分槽的 v1 文档（`crates/store/src/secret_document.rs`）；同槽保存 Key 及其 `manual`/`app` 来源、持久设备号和 OAuth 刷新凭据（NC-CL-05/06），每个构建只读写键名等于 `kernel::GATEWAY_ORIGIN` 的槽，官方 Key 不会发到灰度网关，反之亦然；保存、删除只改本构建的槽，其他槽和不认识的字段原样保留。分槽前存的原始 Key 只可能是官方的（GW-01），首次读取时放进官方槽并写回一次；写回失败时原值不动、本次用读到的值、设置显示 `keychainDegraded`。两种构建可以同时运行，所以每次写入前先重读条目，只改本构建的槽；重读失败时不写也不删条目。钥匙串可用时不写任何密钥文件；只在钥匙串不可用时用该条目自身的 0600 降级文件（AGENTS 允许的那一个），文件里只存本构建的槽（没有该槽的空文档表示一次未到达钥匙串的删除），每次写入都是写临时文件、同步后改名覆盖，删除文件时连同临时文件一起删（[STO-DOC-01](fix-ledger.md#sto-doc-01) 及其 NC-CL-03 评审修正）；钥匙串恢复后把文件里本构建的槽（含其缺失）并入条目再删文件，文件里的其他槽不采用。版本号高于 1 的文档报 STO-025、无法解析的报 STO-026，都不覆盖。
+- **历史条款，已由 2026-12-05 STO-NO-KEYCHAIN-01 替代：** 原系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目；现每个数据目录使用一个本地 `0600` `.noexp_secret`，系统条目不再读写。条目的值是按网关源分槽的 v1 文档（`crates/store/src/secret_document.rs`）；同槽保存 Key 及其 `manual`/`app` 来源、持久设备号和 OAuth 刷新凭据（NC-CL-05/06），每个构建只读写键名等于 `kernel::GATEWAY_ORIGIN` 的槽，官方 Key 不会发到灰度网关，反之亦然；保存、删除只改本构建的槽，其他槽和不认识的字段原样保留。分槽前存的原始 Key 只可能是官方的（GW-01），首次读取时放进官方槽并写回一次；写回失败时原值不动、本次用读到的值、设置显示 `keychainDegraded`。两种构建可以同时运行，所以每次写入前先重读条目，只改本构建的槽；重读失败时不写也不删条目。钥匙串可用时不写任何密钥文件；只在钥匙串不可用时用该条目自身的 0600 降级文件（AGENTS 允许的那一个），文件里只存本构建的槽（没有该槽的空文档表示一次未到达钥匙串的删除），每次写入都是写临时文件、同步后改名覆盖，删除文件时连同临时文件一起删（[STO-DOC-01](fix-ledger.md#sto-doc-01) 及其 NC-CL-03 评审修正）；钥匙串恢复后把文件里本构建的槽（含其缺失）并入条目再删文件，文件里的其他槽不采用。版本号高于 1 的文档报 STO-025、无法解析的报 STO-026，都不覆盖。
 - 带凭据的请求不跟随重定向。
 - 配置字段不变：Key、传输方式、默认模型、默认推理强度。
 
 网关一侧的灰度部署（独立数据库、Stripe 测试模式、`MCP_PUBLIC_URL`、App 分组）属于 sub2api stage 4，不在客户端范围内。编号 [NC-CL-01](fix-ledger.md#nc-cl-01)。
 
 <a id="adr-017"></a>
-#### ADR-017 记忆宫殿密钥按宫殿存 0600 文件（AGENTS 例外）
+#### ADR-017 记忆宫殿密钥按宫殿存 0600 文件
 
-2026-12-02 用户决定（D5 选 B）：记忆宫殿外部（Qdrant）后端的 API 密钥保持现状，每个宫殿一个文件，不并入系统钥匙串里的唯一条目。这是 AGENTS.md“整个应用在系统钥匙串里只占一个条目，里面存全部密钥”的唯一获准例外，例外原文写在 AGENTS.md 该条之下。
+2026-12-02 用户决定（D5 选 B）：每个外部 Qdrant 宫殿保留一个独立 `0600` 密钥文件。2026-12-05 的 STO-NO-KEYCHAIN-01 明确取消系统钥匙串后端：网关和账户凭据存入 `<data_dir>/.noexp_secret`，宫殿文件 `.noexp_palace_<宫殿 ID>.secret` 的路径、原始密钥格式及删除行为不变。旧钥匙串条目不读取、不迁移、不删除。
 
-现状（`crates/store/src/memory/embedded.rs` 的 `PalaceSecretStore`）：密钥写在应用数据目录下的 `.noexp_palace_<宫殿 ID>.secret`（宫殿 ID 中字母数字、`-`、`_` 以外的字符替换为 `_`），文件权限 `0600`，复用 `KeyringSecretStore::for_file_backend` 的文件读写，从不访问钥匙串；保存宫殿时密钥从配置中取出后才写 SQLite，返回给前端的配置只带 `has_external_api_key`；删除宫殿时删除该文件（失败记 `MEM-032`）。宫殿数据库在同一数据目录的 `palaces/` 下，密钥文件不在其中。用户选择的是 B 方案本身；下面的理由是我们的工程理由，随用户决定 D5=B 一并记录：密钥与宫殿同生同灭，删除宫殿即删除密钥，不需要在唯一条目里维护按宫殿的子键。
+`store::PalaceSecretStore` 复用 `SecretStore::for_file_backend` 的原子文件读写。保存宫殿时密钥先从配置取出，再写 SQLite；前端只收到 `has_external_api_key`。删除宫殿时删除密钥文件，失败记录 `MEM-032`。工程理由仍是密钥随宫殿创建和删除，不混入网关槽。
 
-边界：除这一例外与唯一条目在钥匙串不可用时自身的 `0600` 降级文件（`.noexp_secret`）外，任何密钥都不得用文件存放。`pnpm check` 的依赖与能力检查（`crate-deps`）只允许 `crates/store/src/secrets.rs` 与 `crates/store/src/memory/embedded.rs` 在产品代码中调用 `for_file_backend`。已知局限：该检查只匹配字面的 `for_file_backend(` 调用，不能发现绕开这个函数、直接用文件读写存放密钥的代码；更宽的密钥文件扫描记为后续项 PALACE-KEY-02，本次不实现。回归测试 `crates/app/tests/palace_key_file.rs` 经组合根同样的接线（`RoutedMemoryStore::open(store, 数据目录/palaces, 数据目录)`）创建 Qdrant 宫殿，断言密钥文件存在且为 `0600`、唯一条目未被读写且只含网关密钥、数据目录中其他文件不含该密钥，删除宫殿后文件消失。编号 [PALACE-KEY-01](fix-ledger.md#palace-key-01)。
+边界：正式代码仅允许 `crates/store/src/secrets.rs` 与 `crates/store/src/memory/embedded.rs` 调用 `for_file_backend`，禁止 `keyring::`。回归 `crates/app/tests/integration_cases/palace_key_file.rs` 通过真实 SQLite 和文件验证宫殿密钥独立、权限 `0600`、网关文件未变及删除清理。分槽 generation/HLC 和撤销墓碑保留；锁内重读磁盘，失败清除可用缓存。Windows 文件 ACL 仍需原生验收，Unix `0600` 不等同于跨平台 ACL 证明。见 [PALACE-KEY-01](fix-ledger.md#palace-key-01) 与 [STO-NO-KEYCHAIN-01](fix-ledger.md#sto-no-keychain-01)。
+
 <a id="adr-018"></a>
 #### ADR-018 上下文管理（已接受，按 pi 实施）
 

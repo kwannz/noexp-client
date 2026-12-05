@@ -1,11 +1,34 @@
-// 职责：验证完整测试套件（`pnpm test`）执行前后系统钥匙串 `ai.noexp.workspace` 条目数绝对不变（S1）。
-// 边界与依赖：归属 `bench/scenarios`，在文件密钥后端模式下运行全量 TS 与 Rust 测试并只读统计 macOS 钥匙串。
-// 核心不变量/约束：自动化测试严禁向真实系统钥匙串写入或泄漏任何条目（`before === after`）。
+// 职责：验证实际本地 0600 凭据文件及完整测试前后系统钥匙串条目数不变（S1）。
+// 边界与依赖：真实 server 使用独立数据目录，全量测试后仅保留 macOS 钥匙串条目计数。
+// 核心不变量：不读写旧系统凭据；文件类型、权限与诊断均来自实际运行结果。
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { connect } from "../lib/client.mjs";
+import { credentialFileState } from "../lib/credential-file.mjs";
+import { startServer } from "../lib/server.mjs";
 
 const TEST_SUITE_TIMEOUT_MS = 300_000;
+
+async function observeLocalCredentials(ctx) {
+  const dataDir = path.join(ctx.tmpRoot, "data-S1");
+  const server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
+  let client;
+  try {
+    client = await connect(server, null);
+    const config = await client.command("get_config");
+    const report = await client.command("run_diagnose");
+    const item = report.items.find((entry) => entry.subsystem === "keychain");
+    return {
+      ...credentialFileState(dataDir),
+      reportedFile: item?.status === "ok" && item.message.includes("file_0600"),
+      noDegradation: config.keychainDegraded === false,
+    };
+  } finally {
+    if (client) client.close();
+    await server.stop();
+  }
+}
 
 function keychainEntryCount() {
   const result = spawnSync("security", ["dump-keychain"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -18,13 +41,19 @@ function keychainEntryCount() {
 export async function runKeychain(ctx) {
   const { repo, card, raw } = ctx;
   const id = "S1";
-  const name = "Full test suite leaves system keychain entry count unchanged";
-  const threshold = "full suite passes; ai.noexp.workspace entry count unchanged";
+  const name = "Local credentials use a 0600 file and leave system keychain entries unchanged";
+  const threshold = "real file_0600 storage; full suite passes; ai.noexp.workspace entry count unchanged";
   if (process.platform !== "darwin") {
     card.skip(id, name, "must", threshold, "System keychain inventory is only implemented for macOS");
     return;
   }
   const before = keychainEntryCount();
+  let credentialBefore;
+  try {
+    credentialBefore = await observeLocalCredentials(ctx);
+  } catch (error) {
+    credentialBefore = { error: String(error?.message ?? error) };
+  }
   const result = spawnSync("pnpm", ["test"], {
     cwd: repo,
     env: {
@@ -38,13 +67,23 @@ export async function runKeychain(ctx) {
     timeout: TEST_SUITE_TIMEOUT_MS,
   });
   const after = keychainEntryCount();
+  let credentialAfter;
+  try {
+    credentialAfter = credentialFileState(path.join(ctx.tmpRoot, "data-S1"));
+  } catch (error) {
+    credentialAfter = { error: String(error?.message ?? error) };
+  }
   const logDir = path.join(repo, ".test-cache", "keychain");
   fs.mkdirSync(logDir, { recursive: true });
   const logPath = path.join(logDir, `${Date.now()}.log`);
   fs.writeFileSync(logPath, result.stdout + result.stderr);
-  raw.S = { before, after, testExitCode: result.status, testSignal: result.signal, log: path.relative(repo, logPath) };
+  const credentialFile = { before: credentialBefore, after: credentialAfter };
+  raw.S = { before, after, credentialFile, testExitCode: result.status, testSignal: result.signal, log: path.relative(repo, logPath) };
+  const filePassed = credentialBefore.regularFile && credentialBefore.mode === "0600" &&
+    credentialBefore.reportedFile && credentialBefore.noDegradation &&
+    credentialAfter.regularFile && credentialAfter.mode === "0600";
   card.check(id, name, "must", threshold,
-    !result.error && result.status === 0 && before === after,
-    `tests exit ${result.status}; entries ${before} -> ${after}`,
+    Boolean(filePassed) && !result.error && result.status === 0 && before === after,
+    `file=${JSON.stringify(credentialFile)}; tests exit ${result.status}; entries ${before} -> ${after}`,
     `Test configuration: NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file. Full output: ${raw.S.log}. Keychain inventory is read-only; only counts are retained.`);
 }

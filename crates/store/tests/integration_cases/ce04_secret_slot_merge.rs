@@ -1,126 +1,42 @@
-// 职责：复现并回归验证 CE-04（系统钥匙串解锁吸收 `.noexp_secret` 时按槽位单调代际号合并，杜绝抹除降级期登录态或复活已吊销/已消费令牌）。
-// 边界与依赖：仅通过 `store` 公共接口（`KeyringSecretStore`、`KeyringProvider`、`SecretBackend`、`SlotRecord`）与临时目录文件测试。
-// 核心不变量/约束：零真实系统钥匙串读写；合并严格取最高 `(generation, updated_at_ms)`，墓碑代际绝不回退，高并发随机交错状态机下永不复活已淘汰凭据。
-
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+//! 职责：验证 CE-04 在唯一文件后端的多实例代际、HLC、槽隔离与消费墓碑保证。
+//! 边界与依赖：只调用真实 SecretStore 并读写独立临时目录；并发线程分别创建自己的持久化实例。
+//! 核心不变量：写前重读磁盘，旧实例不能复活已吊销令牌；独立字段更新不丢失，其他构建槽保持原值。
 
 use kernel::{Secret, GATEWAY_ORIGIN};
-use store::{GatewaySignIn, KeyringProvider, KeyringSecretStore, SecretBackendMode};
+use std::collections::HashSet;
+use std::sync::{Arc, Barrier};
+use store::{GatewaySignIn, SecretBackendMode, SecretStore};
+
+#[path = "../support/secret_files.rs"]
+mod secret_files;
 
 struct SplitMix64(u64);
-
 impl SplitMix64 {
-    fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    fn next_u64(&mut self) -> u64 {
+    fn next(&mut self, limit: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn gen_range(&mut self, upper_exclusive: usize) -> usize {
-        (self.next_u64() as usize) % upper_exclusive
+        let mut value = self.0;
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((value ^ (value >> 31)) % limit as u64) as usize
     }
 }
 
-#[derive(Default)]
-struct ToggleKeychain {
-    entries: Mutex<HashMap<(String, String), String>>,
-    locked_reads: AtomicBool,
-    locked_writes: AtomicBool,
-    load_reads: AtomicUsize,
+fn open(path: &std::path::Path) -> SecretStore {
+    SecretStore::for_db_path_with_mode(path, SecretBackendMode::File).unwrap()
 }
-
-impl ToggleKeychain {
-    fn set_raw(&self, value: &str) {
-        self.entries.lock().unwrap().insert(
-            (
-                store::secrets::KEYRING_SERVICE.to_string(),
-                store::secrets::DEFAULT_KEYRING_ACCOUNT.to_string(),
-            ),
-            value.to_string(),
-        );
-    }
-
-    fn get_raw(&self) -> Option<String> {
-        self.entries
-            .lock()
-            .unwrap()
-            .get(&(
-                store::secrets::KEYRING_SERVICE.to_string(),
-                store::secrets::DEFAULT_KEYRING_ACCOUNT.to_string(),
-            ))
-            .cloned()
-    }
-}
-
-impl KeyringProvider for ToggleKeychain {
-    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-        self.load_reads.fetch_add(1, Ordering::SeqCst);
-        if self.locked_reads.load(Ordering::SeqCst) {
-            return Err("OS keychain locked".into());
-        }
-        Ok(self
-            .entries
-            .lock()
-            .unwrap()
-            .get(&(service.to_string(), account.to_string()))
-            .cloned())
-    }
-
-    fn get_password_before_write(
-        &self,
-        service: &str,
-        account: &str,
-    ) -> Result<Option<String>, String> {
-        if self.locked_reads.load(Ordering::SeqCst) {
-            return Err("OS keychain locked before write".into());
-        }
-        Ok(self
-            .entries
-            .lock()
-            .unwrap()
-            .get(&(service.to_string(), account.to_string()))
-            .cloned())
-    }
-
-    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-        if self.locked_writes.load(Ordering::SeqCst) {
-            return Err("OS keychain write locked".into());
-        }
-        self.entries.lock().unwrap().insert(
-            (service.to_string(), account.to_string()),
-            secret.to_string(),
-        );
-        Ok(())
-    }
-
-    fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-        if self.locked_writes.load(Ordering::SeqCst) {
-            return Err("OS keychain delete locked".into());
-        }
-        self.entries
-            .lock()
-            .unwrap()
-            .remove(&(service.to_string(), account.to_string()));
-        Ok(())
-    }
-}
-
 fn sign_in(token: &str) -> GatewaySignIn {
     GatewaySignIn {
-        client_id: "noexp-desktop-client".into(),
+        client_id: "ce04-file-client".into(),
         refresh_token: Secret::new(token),
     }
 }
-
-fn other_gateway_origin() -> &'static str {
+fn refresh_token(store: &SecretStore) -> Option<String> {
+    store
+        .get_sign_in()
+        .unwrap()
+        .map(|value| value.refresh_token.expose().to_owned())
+}
+fn other_origin() -> &'static str {
     if kernel::GATEWAY_IS_GRAY {
         kernel::OFFICIAL_GATEWAY_ORIGIN
     } else {
@@ -128,482 +44,201 @@ fn other_gateway_origin() -> &'static str {
     }
 }
 
-/// CE-04 Reproduction A: When OS keychain starts locked, user signs in during degraded mode
-/// (persisted in `.noexp_secret`), and OS keychain subsequently unlocks during the same run,
-/// `update_slot` (e.g. `ensure_device_id` or `set_api_key`) MUST absorb `.noexp_secret` by slot
-/// generation instead of overwriting from the stale keychain snapshot and deleting `.noexp_secret`.
 #[test]
-fn ce04_unlock_during_update_slot_preserves_degraded_sign_in_and_never_wipes_credentials() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fallback_path = dir.path().join(store::secrets::FALLBACK_SECRET_FILE_NAME);
-    let keychain = Arc::new(ToggleKeychain::default());
-    keychain.set_raw(
-        &serde_json::json!({
-            "v": 1,
-            "gateways": {
-                GATEWAY_ORIGIN: {"api_key": "sk-stale-keychain", "key_source": "manual"}
-            }
-        })
-        .to_string(),
-    );
-    keychain.locked_reads.store(true, Ordering::SeqCst);
-
-    let store = KeyringSecretStore::with_provider(
-        store::secrets::KEYRING_SERVICE,
-        store::secrets::DEFAULT_KEYRING_ACCOUNT,
-        fallback_path.clone(),
-        Arc::clone(&keychain) as Arc<dyn KeyringProvider>,
-    );
-
-    // 1. Degraded mode: user signs in and rotates App Key -> saved to `.noexp_secret`.
-    store
-        .set_sign_in(&sign_in("app_rt_degraded_fresh"))
-        .unwrap();
-    store
-        .set_app_key(&Secret::new("sk-degraded-app-key"))
-        .unwrap();
-    assert!(store.is_degraded());
-    assert!(fallback_path.exists());
-
-    // 2. OS keychain unlocks in the same session, and `ensure_device_id()` triggers `update_slot`.
-    keychain.locked_reads.store(false, Ordering::SeqCst);
-    let device_id = store.ensure_device_id().unwrap();
-    assert!(!device_id.is_empty());
-    assert!(!store.is_degraded());
-    assert!(!fallback_path.exists(), "fallback retired into keychain");
-
-    // 3. Degraded sign-in and App Key MUST survive both in memory and on a fresh restart!
-    let live_signin = store
-        .get_sign_in()
-        .unwrap()
-        .expect("CE-04: degraded sign-in was wiped on keychain unlock!");
-    assert_eq!(live_signin.refresh_token.expose(), "app_rt_degraded_fresh");
-    assert_eq!(
-        store.get_api_key().unwrap().as_deref(),
-        Some("sk-degraded-app-key")
-    );
-    assert_eq!(store.key_source().unwrap().as_deref(), Some("app"));
-    let rec = store
-        .slot_record(GATEWAY_ORIGIN)
-        .unwrap()
-        .expect("slot record");
-    assert!(rec.generation >= 3);
-    assert!(rec.updated_at_ms > 0);
-
-    let restarted = KeyringSecretStore::with_provider(
-        store::secrets::KEYRING_SERVICE,
-        store::secrets::DEFAULT_KEYRING_ACCOUNT,
-        fallback_path,
-        Arc::clone(&keychain) as Arc<dyn KeyringProvider>,
-    );
-    let persisted_signin = restarted
-        .get_sign_in()
-        .unwrap()
-        .expect("CE-04: degraded sign-in missing from keychain after restart!");
-    assert_eq!(
-        persisted_signin.refresh_token.expose(),
-        "app_rt_degraded_fresh"
-    );
-    assert_eq!(
-        restarted.get_api_key().unwrap().as_deref(),
-        Some("sk-degraded-app-key")
-    );
+fn ce04_other_instance_update_preserves_new_sign_in_and_never_wipes_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("state.db");
+    let old = open(&db);
+    old.set_sign_in(&sign_in("old-refresh")).unwrap();
+    old.set_api_key("old-key").unwrap();
+    let writer = open(&db);
+    writer.set_sign_in(&sign_in("new-refresh")).unwrap();
+    writer.set_app_key(&Secret::new("new-app-key")).unwrap();
+    let before = writer.slot_record(GATEWAY_ORIGIN).unwrap().unwrap();
+    assert!(!old.ensure_device_id().unwrap().is_empty());
+    for instance in [&old, &writer, &open(&db)] {
+        assert_eq!(refresh_token(instance).as_deref(), Some("new-refresh"));
+        assert_eq!(
+            instance.get_api_key().unwrap().as_deref(),
+            Some("new-app-key")
+        );
+        assert_eq!(instance.key_source().unwrap().as_deref(), Some("app"));
+        let record = instance.slot_record(GATEWAY_ORIGIN).unwrap().unwrap();
+        assert!(record.generation > before.generation);
+        assert!(record.updated_at_ms > before.updated_at_ms);
+    }
 }
 
-/// CE-04 Reproduction B: Revoked / consumed refresh tokens in a stale keychain snapshot OR a stale
-/// `.noexp_secret` file MUST NEVER be resurrected when merging.
 #[test]
-fn ce04_revoked_or_consumed_refresh_token_is_never_resurrected_on_unlock_or_restart() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fallback_path = dir.path().join(store::secrets::FALLBACK_SECRET_FILE_NAME);
-    let keychain = Arc::new(ToggleKeychain::default());
-    {
-        let initial = KeyringSecretStore::with_provider(
-            store::secrets::KEYRING_SERVICE,
-            store::secrets::DEFAULT_KEYRING_ACCOUNT,
-            fallback_path.clone(),
-            Arc::clone(&keychain) as Arc<dyn KeyringProvider>,
-        );
-        initial.set_sign_in(&sign_in("app_rt_revoked_v1")).unwrap();
-        initial.set_app_key(&Secret::new("sk-revoked-app")).unwrap();
-    }
-
-    keychain.locked_reads.store(true, Ordering::SeqCst);
-    let session = KeyringSecretStore::with_provider(
-        store::secrets::KEYRING_SERVICE,
-        store::secrets::DEFAULT_KEYRING_ACCOUNT,
-        fallback_path.clone(),
-        Arc::clone(&keychain) as Arc<dyn KeyringProvider>,
-    );
-    session.clear_account(true).unwrap();
-    assert!(session.get_sign_in().unwrap().is_none());
-    assert_eq!(session.get_api_key().unwrap(), None);
-
-    keychain.locked_reads.store(false, Ordering::SeqCst);
-    let _device = session.ensure_device_id().unwrap();
+fn ce04_revoked_or_consumed_refresh_token_is_never_resurrected_by_stale_instance_or_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("state.db");
+    let stale = open(&db);
+    stale.set_sign_in(&sign_in("consumed-v1")).unwrap();
+    assert_eq!(refresh_token(&stale).as_deref(), Some("consumed-v1"));
+    let writer = open(&db);
+    writer.clear_account(true).unwrap();
+    let tombstone = writer.slot_record(GATEWAY_ORIGIN).unwrap().unwrap();
+    assert!(tombstone.value.is_none());
+    stale.set_api_key("new-manual-key").unwrap();
+    stale.ensure_device_id().unwrap();
+    assert_eq!(refresh_token(&stale), None);
+    assert_eq!(refresh_token(&open(&db)), None);
     assert!(
-        session.get_sign_in().unwrap().is_none(),
-        "CE-04: revoked refresh token resurrected from stale keychain on unlock!"
-    );
-    assert_eq!(
-        session.get_api_key().unwrap(),
-        None,
-        "CE-04: cleared app key resurrected from stale keychain on unlock!"
+        stale
+            .slot_record(GATEWAY_ORIGIN)
+            .unwrap()
+            .unwrap()
+            .generation
+            > tombstone.generation
     );
 
-    let dir2 = tempfile::tempdir().expect("tempdir2");
-    let db2 = dir2.path().join("state.db");
-    let fallback2 = dir2.path().join(store::secrets::FALLBACK_SECRET_FILE_NAME);
-    let file_store =
-        KeyringSecretStore::for_db_path_with_mode(&db2, SecretBackendMode::File).unwrap();
-    file_store
-        .set_sign_in(&sign_in("app_rt_consumed_gen1"))
-        .unwrap();
-    let stale_fallback_bytes = std::fs::read_to_string(&fallback2).unwrap();
-
-    let keychain2 = Arc::new(ToggleKeychain::default());
-    keychain2.set_raw(&stale_fallback_bytes);
-    {
-        std::fs::remove_file(&fallback2).unwrap();
-        let writer = KeyringSecretStore::with_provider(
-            store::secrets::KEYRING_SERVICE,
-            store::secrets::DEFAULT_KEYRING_ACCOUNT,
-            fallback2.clone(),
-            Arc::clone(&keychain2) as Arc<dyn KeyringProvider>,
-        );
-        writer.set_sign_in(&sign_in("app_rt_rotated_gen2")).unwrap();
-    }
-    std::fs::write(&fallback2, &stale_fallback_bytes).unwrap();
-
-    let reopened = KeyringSecretStore::with_provider(
-        store::secrets::KEYRING_SERVICE,
-        store::secrets::DEFAULT_KEYRING_ACCOUNT,
-        fallback2.clone(),
-        Arc::clone(&keychain2) as Arc<dyn KeyringProvider>,
-    );
-    let current = reopened.get_sign_in().unwrap().expect("signed in");
-    assert_eq!(
-        current.refresh_token.expose(),
-        "app_rt_rotated_gen2",
-        "CE-04: stale fallback file resurrected consumed refresh token over newer keychain generation!"
-    );
-    assert!(
-        !fallback2.exists(),
-        "stale fallback file cleaned up after merge"
-    );
-    assert!(keychain2.get_raw().unwrap().contains("app_rt_rotated_gen2"));
+    stale.set_sign_in(&sign_in("rotated-v2")).unwrap();
+    assert_eq!(refresh_token(&writer).as_deref(), Some("rotated-v2"));
+    stale.set_sign_in(&sign_in("rotated-v3")).unwrap();
+    writer.set_api_key("other-key-update").unwrap();
+    assert_eq!(refresh_token(&open(&db)).as_deref(), Some("rotated-v3"));
 }
 
-#[derive(Default, Clone)]
-struct ReferenceModel {
-    api_key: Option<String>,
-    key_source: Option<String>,
-    refresh_token: Option<String>,
-}
-
-/// Property 1: Explicit `SecretBackendMode::File` in isolated temp dirs (ZERO OS keychain touches)
-/// maintains strictly monotonic `(generation, updated_at_ms)`, exact reference state, `0600` permissions,
-/// and non-resurrection across arbitrary operation sequences and process restarts.
 #[test]
 fn property_file_backend_monotonic_generations_and_non_resurrection() {
-    for seed in 0..64_u64 {
-        let mut rng = SplitMix64::new(seed.wrapping_mul(0x94D0_49BB_1331_11EB) ^ 0xCE04_F11E);
-        let dir = tempfile::tempdir().expect("tempdir");
-        let db_path = dir.path().join("profile.db");
-        let fallback_path = dir.path().join(store::secrets::FALLBACK_SECRET_FILE_NAME);
-        let mut store =
-            KeyringSecretStore::for_db_path_with_mode(&db_path, SecretBackendMode::File).unwrap();
-        let mut model = ReferenceModel::default();
-        let mut retired_tokens: HashSet<String> = HashSet::new();
-        let mut last_gen: u64 = 0;
-        let mut last_ts: i64 = 0;
-
-        for step in 0..32_usize {
-            match rng.gen_range(7) {
+    for seed in 0..64 {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.db");
+        let mut store = open(&db);
+        let mut rng = SplitMix64(seed ^ 0xCE04_F11E);
+        let mut key = None;
+        let mut source = None;
+        let mut token = None;
+        let mut retired = HashSet::new();
+        let mut generation = 0;
+        let mut timestamp = 0;
+        for step in 0..32 {
+            match rng.next(7) {
                 0 => {
-                    let k = format!("sk-manual-{seed}-{step}");
-                    store.set_api_key(&k).unwrap();
-                    model.api_key = Some(k);
-                    model.key_source = Some("manual".into());
+                    let value = format!("manual-{seed}-{step}");
+                    store.set_api_key(&value).unwrap();
+                    key = Some(value);
+                    source = Some("manual");
                 }
                 1 => {
-                    let k = format!("sk-app-{seed}-{step}");
-                    store.set_app_key(&Secret::new(&k)).unwrap();
-                    model.api_key = Some(k);
-                    model.key_source = Some("app".into());
+                    let value = format!("app-{seed}-{step}");
+                    store.set_app_key(&Secret::new(&value)).unwrap();
+                    key = Some(value);
+                    source = Some("app");
                 }
                 2 => {
                     store.delete_api_key().unwrap();
-                    model.api_key = None;
-                    model.key_source = None;
+                    key = None;
+                    source = None;
                 }
                 3 => {
-                    if let Some(prev) = model.refresh_token.take() {
-                        retired_tokens.insert(prev);
+                    if let Some(old) = token.take() {
+                        retired.insert(old);
                     }
-                    let tok = format!("app_rt_{seed}_{step}");
-                    store.set_sign_in(&sign_in(&tok)).unwrap();
-                    model.refresh_token = Some(tok);
+                    let value = format!("refresh-{seed}-{step}");
+                    store.set_sign_in(&sign_in(&value)).unwrap();
+                    token = Some(value);
                 }
                 4 => {
-                    let clear_app = rng.gen_range(2) == 1;
-                    if let Some(prev) = model.refresh_token.take() {
-                        retired_tokens.insert(prev);
-                    }
-                    if clear_app && model.key_source.as_deref() == Some("app") {
-                        model.api_key = None;
-                        model.key_source = None;
+                    let clear_app = rng.next(2) == 1;
+                    if let Some(old) = token.take() {
+                        retired.insert(old);
                     }
                     store.clear_account(clear_app).unwrap();
+                    if clear_app && source == Some("app") {
+                        key = None;
+                        source = None;
+                    }
                 }
                 5 => {
-                    let id = store.ensure_device_id().unwrap();
-                    assert!(id.len() >= 16);
+                    assert!(!store.ensure_device_id().unwrap().is_empty());
                 }
-                _ => {
-                    store = KeyringSecretStore::for_db_path_with_mode(
-                        &db_path,
-                        SecretBackendMode::File,
-                    )
-                    .unwrap();
-                }
+                _ => store = open(&db),
             }
-
-            assert_eq!(
-                store.get_api_key().unwrap(),
-                model.api_key,
-                "seed {seed} step {step}"
-            );
-            assert_eq!(
-                store.key_source().unwrap(),
-                model.key_source,
-                "seed {seed} step {step}"
-            );
-            let actual_rt = store
-                .get_sign_in()
-                .unwrap()
-                .map(|s| s.refresh_token.expose().to_string());
-            assert_eq!(actual_rt, model.refresh_token, "seed {seed} step {step}");
-            if let Some(rt) = &actual_rt {
-                assert!(
-                    !retired_tokens.contains(rt),
-                    "seed {seed} step {step}: retired refresh token resurrected"
-                );
+            assert_eq!(store.get_api_key().unwrap(), key);
+            assert_eq!(store.key_source().unwrap().as_deref(), source);
+            let actual = refresh_token(&store);
+            assert_eq!(actual, token);
+            if let Some(value) = actual {
+                assert!(!retired.contains(&value));
             }
-
-            if let Some(rec) = store.slot_record(GATEWAY_ORIGIN).unwrap() {
-                assert!(
-                    rec.generation >= last_gen,
-                    "seed {seed} step {step}: generation regressed ({} < {last_gen})",
-                    rec.generation
-                );
-                assert!(
-                    rec.updated_at_ms >= last_ts,
-                    "seed {seed} step {step}: timestamp regressed ({} < {last_ts})",
-                    rec.updated_at_ms
-                );
-                last_gen = rec.generation;
-                last_ts = rec.updated_at_ms;
+            if let Some(record) = store.slot_record(GATEWAY_ORIGIN).unwrap() {
+                assert!(record.generation >= generation);
+                assert!(record.updated_at_ms >= timestamp);
+                generation = record.generation;
+                timestamp = record.updated_at_ms;
             }
-
             #[cfg(unix)]
-            if fallback_path.exists() {
+            if store.secret_path().exists() {
                 use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::metadata(&fallback_path)
-                    .unwrap()
-                    .permissions()
-                    .mode();
-                assert_eq!(mode & 0o777, 0o600);
+                assert_eq!(
+                    std::fs::metadata(store.secret_path())
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600
+                );
             }
         }
     }
 }
 
-/// Property 2: Randomized state-interleaving across controlled `ToggleKeychain` + `.noexp_secret`
-/// fallback file (128 seeds × 25 steps = 3,200 interleaved transitions; ZERO real OS keychain access).
-/// Exercises arbitrary interleavings of read-locks, write-locks, unlocks, sign-in rotations, revocations,
-/// concurrent other-build slot updates, stale fallback replay attempts, and process restarts.
 #[test]
-fn property_randomized_keychain_and_fallback_interleavings_preserve_latest_state_and_never_resurrect(
-) {
-    let other = other_gateway_origin();
-
-    for seed in 0..128_u64 {
-        let mut rng = SplitMix64::new(seed.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ 0xCE04_A11C);
-        let dir = tempfile::tempdir().expect("tempdir");
-        let fallback_path = dir.path().join(store::secrets::FALLBACK_SECRET_FILE_NAME);
-        let keychain = Arc::new(ToggleKeychain::default());
-        let mut expected_other_key: Option<String> = None;
-
-        let make_store = |kc: &Arc<ToggleKeychain>| {
-            kc.load_reads.store(0, Ordering::SeqCst);
-            KeyringSecretStore::with_provider(
-                store::secrets::KEYRING_SERVICE,
-                store::secrets::DEFAULT_KEYRING_ACCOUNT,
-                fallback_path.clone(),
-                Arc::clone(kc) as Arc<dyn KeyringProvider>,
-            )
-        };
-
-        let mut store = make_store(&keychain);
-        let mut model = ReferenceModel::default();
-        let mut retired_tokens: HashSet<String> = HashSet::new();
-        let mut stale_fallback_snapshots: Vec<(u64, String)> = Vec::new();
-
-        for step in 0..25_usize {
-            match rng.gen_range(11) {
-                0 => {
-                    let lock = rng.gen_range(2) == 1;
-                    keychain.locked_reads.store(lock, Ordering::SeqCst);
+fn property_randomized_file_instances_preserve_independent_fields_and_slots() {
+    for seed in 0..64 {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.db");
+        let file = dir.path().join(".noexp_secret");
+        let peer =
+            serde_json::json!({"api_key": "peer-build-key", "generation": 19, "updated_at_ms": 23});
+        secret_files::write_document(
+            &file,
+            &serde_json::json!({"v": 1, "gateways": {other_origin(): peer.clone()}}),
+        );
+        let rounds = 1 + SplitMix64(seed ^ 0xCE04_A11C).next(8);
+        let start = Arc::new(Barrier::new(2));
+        std::thread::scope(|scope| {
+            let gate = Arc::clone(&start);
+            let db_ref = &db;
+            scope.spawn(move || {
+                let writer = open(db_ref);
+                gate.wait();
+                for n in 0..rounds {
+                    writer.set_api_key(&format!("key-{seed}-{n}")).unwrap();
                 }
-                1 => {
-                    let lock = rng.gen_range(2) == 1;
-                    keychain.locked_writes.store(lock, Ordering::SeqCst);
-                }
-                2 => {
-                    let k = format!("sk-man-{seed}-{step}");
-                    store.set_api_key(&k).unwrap();
-                    model.api_key = Some(k);
-                    model.key_source = Some("manual".into());
-                }
-                3 => {
-                    let k = format!("sk-app-{seed}-{step}");
-                    store.set_app_key(&Secret::new(&k)).unwrap();
-                    model.api_key = Some(k);
-                    model.key_source = Some("app".into());
-                }
-                4 => {
-                    store.delete_api_key().unwrap();
-                    model.api_key = None;
-                    model.key_source = None;
-                }
-                5 => {
-                    if let Some(prev) = model.refresh_token.take() {
-                        retired_tokens.insert(prev);
-                    }
-                    let tok = format!("app_rt_{seed}_{step}");
-                    store.set_sign_in(&sign_in(&tok)).unwrap();
-                    model.refresh_token = Some(tok);
-                }
-                6 => {
-                    let clear_app = rng.gen_range(2) == 1;
-                    if let Some(prev) = model.refresh_token.take() {
-                        retired_tokens.insert(prev);
-                    }
-                    if clear_app && model.key_source.as_deref() == Some("app") {
-                        model.api_key = None;
-                        model.key_source = None;
-                    }
-                    store.clear_account(clear_app).unwrap();
-                }
-                7 => {
-                    let id = store.ensure_device_id().unwrap();
-                    assert!(id.len() >= 16);
-                }
-                8 => {
-                    // Concurrent update to `other` build's slot in the shared keychain entry.
-                    let other_k = format!("sk-other-{seed}-{step}");
-                    let mut root: serde_json::Value = match keychain.get_raw() {
-                        Some(raw) => serde_json::from_str(&raw).unwrap(),
-                        None => serde_json::json!({"v": 1, "gateways": {}}),
-                    };
-                    root["gateways"][other] = serde_json::json!({
-                        "api_key": other_k,
-                        "key_source": "manual",
-                        "generation": (step + 1) as u64,
-                        "updated_at_ms": 1_700_000_000_000_i64 + (step as i64)
-                    });
-                    keychain.set_raw(&root.to_string());
-                    expected_other_key = Some(other_k);
-                }
-                9 => {
-                    // Simulate process restart. If keychain is currently read-locked AND `.noexp_secret`
-                    // has not been written yet (because earlier writes went strictly to keychain while
-                    // unlocked), unlock reads before restart so the causal state remains observable.
-                    if keychain.locked_reads.load(Ordering::SeqCst) && !fallback_path.exists() {
-                        keychain.locked_reads.store(false, Ordering::SeqCst);
-                    }
-                    store = make_store(&keychain);
-                }
-                _ => {
-                    // Replay a genuinely older `.noexp_secret` snapshot when keychain already holds
-                    // the current higher generation (simulating failed `remove_fallback_file` earlier).
-                    if !keychain.locked_reads.load(Ordering::SeqCst)
-                        && !keychain.locked_writes.load(Ordering::SeqCst)
-                        && !fallback_path.exists()
-                    {
-                        if let (Some(kc_raw), Some((snap_gen, snap_bytes))) =
-                            (keychain.get_raw(), stale_fallback_snapshots.first())
-                        {
-                            let kc_json: serde_json::Value = serde_json::from_str(&kc_raw).unwrap();
-                            let kc_gen = kc_json["gateways"][GATEWAY_ORIGIN]["generation"]
-                                .as_u64()
-                                .unwrap_or(0);
-                            if kc_gen > *snap_gen {
-                                std::fs::write(&fallback_path, snap_bytes).unwrap();
-                                store = make_store(&keychain);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if fallback_path.exists() {
-                let raw_fb = std::fs::read_to_string(&fallback_path).unwrap();
-                let fb_val: serde_json::Value = serde_json::from_str(&raw_fb).unwrap();
-                assert!(
-                    fb_val["gateways"].get(other).is_none(),
-                    "seed {seed} step {step}: other build's slot leaked into .noexp_secret"
-                );
-                let is_blind = fb_val["gateways"][GATEWAY_ORIGIN]["blind_degraded"]
-                    .as_bool()
-                    .unwrap_or(false);
-                if !is_blind {
-                    if let Some(g) = fb_val["gateways"][GATEWAY_ORIGIN]["generation"].as_u64() {
-                        stale_fallback_snapshots.push((g, raw_fb));
-                    }
-                }
-            }
-
-            assert_eq!(
-                store.get_api_key().unwrap(),
-                model.api_key,
-                "seed {seed} step {step}: api_key mismatch"
-            );
-            assert_eq!(
-                store.key_source().unwrap(),
-                model.key_source,
-                "seed {seed} step {step}: key_source mismatch"
-            );
-            let actual_rt = store
-                .get_sign_in()
-                .unwrap()
-                .map(|s| s.refresh_token.expose().to_string());
-            assert_eq!(
-                actual_rt, model.refresh_token,
-                "seed {seed} step {step}: sign_in mismatch"
-            );
-            if let Some(rt) = &actual_rt {
-                assert!(
-                    !retired_tokens.contains(rt),
-                    "seed {seed} step {step}: consumed/revoked token {rt} resurrected!"
-                );
-            }
-            assert!(
-                keychain.load_reads.load(Ordering::SeqCst) <= 1,
-                "seed {seed} step {step}: STO-017 single-read invariant violated"
-            );
-
-            if let Some(expected_other) = &expected_other_key {
-                let kc_val: serde_json::Value =
-                    serde_json::from_str(&keychain.get_raw().expect("other entry present"))
+            });
+            scope.spawn(|| {
+                let writer = open(&db);
+                start.wait();
+                for n in 0..rounds {
+                    writer
+                        .set_sign_in(&sign_in(&format!("token-{seed}-{n}")))
                         .unwrap();
-                assert_eq!(
-                    kc_val["gateways"][other]["api_key"].as_str(),
-                    Some(expected_other.as_str()),
-                    "seed {seed} step {step}: other build's slot overwritten"
-                );
-            }
-        }
+                }
+            });
+        });
+        let final_store = open(&db);
+        assert_eq!(
+            final_store.get_api_key().unwrap(),
+            Some(format!("key-{seed}-{}", rounds - 1))
+        );
+        assert_eq!(
+            refresh_token(&final_store),
+            Some(format!("token-{seed}-{}", rounds - 1))
+        );
+        assert_eq!(
+            final_store
+                .slot_record(GATEWAY_ORIGIN)
+                .unwrap()
+                .unwrap()
+                .generation,
+            2 * rounds as u64
+        );
+        assert_eq!(
+            secret_files::read_document(&file)["gateways"][other_origin()],
+            peer
+        );
     }
 }

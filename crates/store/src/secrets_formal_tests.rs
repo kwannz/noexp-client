@@ -1,6 +1,6 @@
-//! 职责：`CompactSecretStore`（`KeyringSecretStore`）`SlotRecord` 代际合并核心的 Kani 形式化证明与穷举镜像测试。
-//! 边界与依赖：仅在 `#[cfg(test)]` 与 `#[cfg(kani)]` 下作为 `store::secrets` 子模块编译，零外部 I/O 与零钥匙串访问。
-//! 核心不变量/约束：输出代际严格 `>= max(lhs.gen, rhs.gen)`；非盲降级场景下高代际墓碑严格击败低代际令牌，绝不复活已吊销或已消费凭据。
+//! 职责：`SecretStore` 文件文档`SlotRecord` 代际合并核心的 Kani 形式化证明与穷举镜像测试。
+//! 边界与依赖：仅在 `#[cfg(test)]` 与 `#[cfg(kani)]` 下作为 `store::secrets` 子模块编译，零外部 I/O 与零外部存储访问。
+//! 核心不变量/约束：输出代际严格 `>= max(lhs.gen, rhs.gen)`；非历史盲写标记场景下高代际墓碑严格击败低代际令牌，绝不复活已吊销或已消费凭据。
 
 #![allow(unexpected_cfgs)]
 
@@ -18,7 +18,7 @@ fn verify_slot_generation_merge_invariants(l: SlotMergeMeta, r: SlotMergeMeta, f
         assert_eq!(out.generation, lose.generation + 1);
     }
 
-    // Invariant 2: Without newer blind-degraded override, higher generation strictly wins,
+    // Invariant 2: Without newer legacy blind-write override, higher generation strictly wins,
     // so a higher-generation tombstone (`has_payload == false`) NEVER resurrects a lower-gen token!
     if !l.blind_degraded && !r.blind_degraded {
         if l.generation > r.generation {
@@ -37,7 +37,7 @@ fn verify_slot_generation_merge_invariants(l: SlotMergeMeta, r: SlotMergeMeta, f
         }
     }
 
-    // Invariant 3: Even a blind_degraded fallback slot NEVER resurrects if its timestamp <= revocation timestamp.
+    // Invariant 3: Even a legacy blind_degraded slot NEVER resurrects if its timestamp <= revocation timestamp.
     if !l.blind_degraded
         && !l.has_payload
         && l.generation > r.generation

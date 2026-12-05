@@ -1,61 +1,14 @@
-//! 职责：`crates/app` 集成测试用例模块 `palace_key_file`，验证对应产品契约与边界行为。
-//! 边界与依赖：由 `tests/integration.rs` 挂载，仅使用独立临时目录与环回测试夹具。
-//! 核心不变量/约束：禁止修改进程全局环境变量、当前工作目录或真实系统钥匙串。
+//! 职责：验证 PALACE-KEY-01 / STO-NO-KEYCHAIN-01 的宫殿密钥文件与主凭据文档隔离。
+//! 边界与依赖：驱动真实 RoutedMemoryStore、SecretStore 与临时 SQLite，不使用存储替身。
+//! 核心不变量：宫殿密钥仅进入独立 0600 原始文件，创建和删除均不修改主凭据文件。
 
-//! PALACE-KEY-01 / ADR-017: the one approved exception to "one keychain entry holds all keys".
-//!
-//! A memory palace's external (Qdrant) API key is stored as its own `0600` file,
-//! `.noexp_palace_<id>.secret`, in the app data directory next to `palaces/`, never in the
-//! single secret store and never in SQLite. This drives the real router the composition root
-//! wires (`RoutedMemoryStore::open(store, data_dir/palaces, data_dir)`) and checks both sides
-//! of the boundary. The OS keychain behind the single secret store is replaced by a counting
-//! provider only because tests may never touch the user's real keychain.
-
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use app::memory_router::RoutedMemoryStore;
 use kernel::{MemoryBackendKind, PalaceConfig};
-use store::{KeyringProvider, KeyringSecretStore, SqliteStore};
+use store::{SecretBackendMode, SecretStore, SqliteStore};
 use tempfile::tempdir;
-
-#[derive(Default)]
-struct CountingKeyringProvider {
-    entries: Mutex<HashMap<(String, String), String>>,
-    calls: AtomicUsize,
-}
-
-impl KeyringProvider for CountingKeyringProvider {
-    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(self
-            .entries
-            .lock()
-            .expect("lock")
-            .get(&(service.into(), account.into()))
-            .cloned())
-    }
-
-    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.entries
-            .lock()
-            .expect("lock")
-            .insert((service.into(), account.into()), secret.into());
-        Ok(())
-    }
-
-    fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.entries
-            .lock()
-            .expect("lock")
-            .remove(&(service.to_string(), account.to_string()));
-        Ok(())
-    }
-}
 
 fn all_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("read dir") {
@@ -73,22 +26,16 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
     const PALACE_KEY: &str = "qdr-palace-key-01-boundary";
     const GATEWAY_KEY: &str = "gateway-key-palace-key-01";
     let data_dir = tempdir().expect("tempdir");
-    let provider = Arc::new(CountingKeyringProvider::default());
-    let secrets = Arc::new(KeyringSecretStore::with_provider(
-        "ai.noexp.workspace",
-        "gateway_api_key",
-        data_dir.path().join(".noexp_secret"),
-        Arc::clone(&provider) as Arc<dyn KeyringProvider>,
-    ));
+    let db_path = data_dir.path().join("noexp.db");
+    let secrets = Arc::new(
+        SecretStore::for_db_path_with_mode(&db_path, SecretBackendMode::File)
+            .expect("open file secret store"),
+    );
     secrets
         .set_api_key(GATEWAY_KEY)
-        .expect("store the gateway key in the single entry");
+        .expect("store the gateway key in the main credential file");
     let store = Arc::new(
-        SqliteStore::open_with_secret_backend(
-            data_dir.path().join("noexp.db"),
-            Arc::clone(&secrets),
-        )
-        .expect("open store"),
+        SqliteStore::open_with_secret_backend(db_path, Arc::clone(&secrets)).expect("open store"),
     );
     let router = RoutedMemoryStore::open(
         Arc::clone(&store),
@@ -96,7 +43,7 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         data_dir.path(),
     )
     .expect("open router");
-    let calls_before = provider.calls.load(Ordering::SeqCst);
+    let main_secret_before = std::fs::read(secrets.secret_path()).expect("main credential file");
 
     let saved = router
         .save_palace(&PalaceConfig {
@@ -123,10 +70,7 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
     // The palace key lives in its own 0600 file in the data directory.
     let key_file = data_dir.path().join(".noexp_palace_palace-key-01.secret");
     let contents = std::fs::read_to_string(&key_file).expect("palace key file exists");
-    assert!(
-        contents.contains(PALACE_KEY),
-        "the key file holds the palace key"
-    );
+    assert_eq!(contents, PALACE_KEY, "the palace file keeps the raw format");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -141,21 +85,14 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         );
     }
 
-    // The single secret store was not touched and still holds only the gateway key.
+    // The actual main document remains byte-for-byte unchanged and contains only the gateway key.
     assert_eq!(
-        provider.calls.load(Ordering::SeqCst),
-        calls_before,
-        "saving a palace key must not reach the single keychain entry"
-    );
-    let entries = provider.entries.lock().expect("lock").clone();
-    assert_eq!(
-        entries.len(),
-        1,
-        "the keychain holds exactly one entry: {:?}",
-        entries.keys()
+        std::fs::read(secrets.secret_path()).expect("main credential file"),
+        main_secret_before,
+        "saving a palace key must not rewrite the main credential document"
     );
     let document: serde_json::Value =
-        serde_json::from_str(entries.values().next().expect("the entry")).expect("slot document");
+        serde_json::from_slice(&main_secret_before).expect("slot document");
     assert_eq!(document["v"], 1);
     let gateways = document["gateways"].as_object().expect("gateways object");
     assert_eq!(gateways.len(), 1);
@@ -172,7 +109,7 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
     assert_eq!(slot["generation"], 1);
     assert!(slot["updated_at_ms"].as_i64().unwrap() > 0);
 
-    // No other file in the data directory (SQLite, WAL, shared fallback, palace DBs) holds the key.
+    // No other file in the data directory, including SQLite, WAL and the main document, holds the key.
     let mut files = Vec::new();
     all_files(data_dir.path(), &mut files);
     for file in files.iter().filter(|f| **f != key_file) {
@@ -186,7 +123,7 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         );
     }
 
-    // Deleting the palace removes its key file, again without touching the keychain.
+    // Deleting the palace removes its key file and preserves the main credential document.
     assert!(router
         .delete_palace("palace-key-01")
         .expect("delete palace"));
@@ -194,5 +131,15 @@ fn creating_a_qdrant_palace_writes_a_0600_key_file_and_nothing_into_the_single_s
         !key_file.exists(),
         "deleting the palace removes its key file"
     );
-    assert_eq!(provider.calls.load(Ordering::SeqCst), calls_before);
+    assert_eq!(
+        std::fs::read(secrets.secret_path()).expect("main credential file after palace deletion"),
+        main_secret_before
+    );
+    assert_eq!(
+        secrets
+            .get_api_key()
+            .expect("read the real main credential file")
+            .as_deref(),
+        Some(GATEWAY_KEY)
+    );
 }

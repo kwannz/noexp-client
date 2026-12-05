@@ -1,4 +1,4 @@
-//! 职责：组织 `crates/store` 持久化子系统，统一导出 `SqliteStore`、单系统钥匙串 `KeyringSecretStore`、内嵌记忆库与 `pi` JSONL v3 投影接口。
+//! 职责：组织 `crates/store` 持久化子系统，统一导出 `SqliteStore`、受限本地文件 `SecretStore`、内嵌记忆库与 `pi` JSONL v3 投影接口。
 //! 边界与依赖：位于 `crates/store` 根模块，仅依赖 `kernel` 与底层存储库，不横向引用业务或宿主 crate。
 //! 核心不变量/约束：Tier 1 对话真源为 `pi` JSONL v3 + 增量投影；Tier 2 权威为单基线 SQLite；密钥仅由 `secrets.rs` 与 `memory/embedded.rs` 管理。
 
@@ -48,8 +48,7 @@ pub use schedules::{
     ScheduleDefinition, ScheduleRunRecord, ScheduleVersion, ScheduleVersionHistory,
 };
 pub use secrets::{
-    GatewaySignIn, GatewaySlot, KeyringProvider, KeyringSecretStore, SecretBackendMode,
-    SecretLastOp, SlotRecord,
+    GatewaySignIn, GatewaySlot, SecretBackendMode, SecretLastOp, SecretStore, SlotRecord,
 };
 pub use sqlite::{SqliteStore, StartupRecoveryReport};
 

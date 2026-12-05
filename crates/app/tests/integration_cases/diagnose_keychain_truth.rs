@@ -1,209 +1,148 @@
-//! 职责：`crates/app` 集成测试用例模块 `diagnose_keychain_truth`，验证对应产品契约与边界行为。
-//! 边界与依赖：由 `tests/integration.rs` 挂载，仅使用独立临时目录与环回测试夹具。
-//! 核心不变量/约束：禁止修改进程全局环境变量、当前工作目录或真实系统钥匙串。
+//! 职责：验证凭据诊断保留最近一次真实文件操作及其失败原因。
+//! 边界与依赖：真实 SQLite、临时凭据文件与闭合环回网关，不使用凭据 provider 替身。
+//! 核心不变量：诊断元数据探针不重读文件；网关认证使用最新文件，错误不被伪装成成功。
 
-//! Item 2.5.4e tests:
-//! `diagnose` keychain item reports the last real keychain read/write outcome
-//! (success or error code) without reading a stale config flag or performing
-//! any extra OS keychain read during `diagnose`.
-
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use app::diagnose::DiagnoseReport;
-use app::Command;
-use kernel::{HealthCheckStatus, RunEvent};
-use store::{KeyringProvider, KeyringSecretStore, SqliteStore};
+use app::{Command, SecretBackendMode};
+use kernel::{HealthCheckItem, HealthCheckStatus, RunEvent};
+use store::SqliteStore;
 use tempfile::tempdir;
 
 use crate::support;
 
-#[derive(Default)]
-struct CountingKeyringProvider {
-    entries: Mutex<HashMap<(String, String), String>>,
-    get_calls: AtomicUsize,
-    set_calls: AtomicUsize,
-    fail_writes: AtomicBool,
-}
-
-impl CountingKeyringProvider {
-    fn stored(&self, service: &str, account: &str) -> Option<String> {
-        let guard = self.entries.lock().expect("lock entries");
-        guard
-            .get(&(service.to_string(), account.to_string()))
-            .cloned()
-    }
-}
-
-impl KeyringProvider for CountingKeyringProvider {
-    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-        self.get_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(self.stored(service, account))
-    }
-
-    /// A save reads the entry right before replacing it; that is part of the save, not a
-    /// keychain read made by `diagnose`, so it is not counted in `get_calls`.
-    fn get_password_before_write(
-        &self,
-        service: &str,
-        account: &str,
-    ) -> Result<Option<String>, String> {
-        Ok(self.stored(service, account))
-    }
-
-    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-        self.set_calls.fetch_add(1, Ordering::SeqCst);
-        if self.fail_writes.load(Ordering::SeqCst) {
-            return Err("Simulated OS keychain locked (errSecInteractionNotAllowed)".to_string());
-        }
-        let mut guard = self.entries.lock().expect("lock entries");
-        guard.insert(
-            (service.to_string(), account.to_string()),
-            secret.to_string(),
-        );
-        Ok(())
-    }
-
-    fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-        let mut guard = self.entries.lock().expect("lock entries");
-        guard.remove(&(service.to_string(), account.to_string()));
-        Ok(())
-    }
+async fn credential_item(ctx: &app::AppContext) -> HealthCheckItem {
+    let sink: Arc<dyn kernel::EventSink> = Arc::new(|_event: RunEvent| {});
+    let report: DiagnoseReport = serde_json::from_value(
+        ctx.dispatch(Command::RunDiagnose, sink)
+            .await
+            .expect("run actual probes"),
+    )
+    .expect("diagnose report");
+    report
+        .items
+        .into_iter()
+        .find(|item| item.subsystem == "keychain")
+        .expect("legacy wire ID remains available")
 }
 
 #[test]
-fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
-    let rt = tokio::runtime::Builder::new_current_thread()
+fn diagnose_credentials_report_real_file_failures_without_probe_io() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .expect("tokio runtime");
-
-    rt.block_on(async {
+        .unwrap();
+    runtime.block_on(async {
         let dir = tempdir().expect("tempdir");
-        let db_path = dir.path().join("diag-keychain.db");
-        let provider = Arc::new(CountingKeyringProvider::default());
-        let secret_store = Arc::new(KeyringSecretStore::with_provider(
-            "ai.noexp.workspace",
-            "gateway_api_key",
-            dir.path().join(".noexp_secret"),
-            Arc::clone(&provider) as Arc<dyn KeyringProvider>,
-        ));
-        let sqlite = SqliteStore::open_with_secret_backend(&db_path, secret_store)
-            .expect("open sqlite with counting keyring");
-        let store = Arc::new(sqlite);
-
-        // The gateway probe must never reach the real NOEXP gateway: the shared fixture points the
-        // real HTTP client at a closed loopback port and keeps the SSH probe isolated; only the
-        // store carries the counting keyring.
+        let sqlite = SqliteStore::open_with_secret_mode(
+            dir.path().join("diagnose.db"),
+            SecretBackendMode::File,
+        )
+        .expect("real file credential backend");
         let closed_gateway = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
-            .expect("reserve a closed loopback port");
+            .expect("closed loopback gateway");
         let ctx = support::open_with(
             dir.path(),
             closed_gateway,
             support::Ports {
-                store: Some(store),
+                store: Some(Arc::new(sqlite)),
                 ..support::Ports::default()
             },
         );
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
+        let secret = dir.path().join(".noexp_secret");
+        let preserved = dir.path().join("preserved.secret");
+        let mut config = ctx.store.get_config().expect("read empty credentials");
+        let first = credential_item(&ctx).await;
+        assert_eq!(first.status, HealthCheckStatus::Ok);
+        assert!(first.message.contains("file_0600"));
+        assert!(first.message.contains("credential read succeeded"));
+        assert!(secret.is_file(), "empty document must exist on disk");
 
-        // 1. Fresh start: zero keychain reads performed so far.
-        //    Running `diagnose` MUST NOT perform an extra OS keychain read!
-        let report1: DiagnoseReport = serde_json::from_value(
-            ctx.dispatch(Command::RunDiagnose, Arc::clone(&sink))
-                .await
-                .expect("diagnose #1"),
-        )
-        .expect("parse report1");
-        assert_eq!(
-            provider.get_calls.load(Ordering::SeqCst),
-            0,
-            "diagnose must NEVER trigger an extra OS keychain read"
-        );
-        let kc1 = report1
-            .items
-            .iter()
-            .find(|i| i.subsystem == "keychain")
-            .expect("keychain item present");
-        assert_eq!(kc1.status, HealthCheckStatus::Ok);
-        assert!(
-            kc1.message.to_ascii_lowercase().contains("not yet"),
-            "before any real keychain op, diagnose must report not yet accessed, got: {}",
-            kc1.message
-        );
-
-        // 2. Real keychain write FAILS (falls back to 0600 file with STO-010).
-        provider.fail_writes.store(true, Ordering::SeqCst);
-        let mut cfg = ctx.store.get_config().expect("get config before write");
-        let reads_after_get_config = provider.get_calls.load(Ordering::SeqCst);
-        assert_eq!(
-            reads_after_get_config, 1,
-            "first real get_config reads keychain once"
-        );
-        cfg.api_key = "sk-keychain-fail-probe".to_string();
+        config.api_key = "sk-diagnose-file-test".into();
         ctx.store
-            .save_config(&cfg)
-            .expect("save config degrades cleanly");
+            .save_config(&config)
+            .expect("real credential write");
+        std::fs::rename(&secret, &preserved).unwrap();
+        std::fs::create_dir(&secret).unwrap();
+        config.api_key = "sk-diagnose-refused-write".into();
+        let failure = ctx
+            .store
+            .save_config(&config)
+            .expect_err("directory is not a credential file");
+        let failed_code = failure.code().to_owned();
+        std::fs::remove_dir(&secret).unwrap();
+        std::fs::rename(&preserved, &secret).unwrap();
 
-        let report2: DiagnoseReport = serde_json::from_value(
-            ctx.dispatch(Command::RunDiagnose, Arc::clone(&sink))
-                .await
-                .expect("diagnose #2"),
-        )
-        .expect("parse report2");
+        // The file is readable again. The metadata probe must still report the failed write;
+        // the subsequent gateway probe independently reads the repaired file for authentication.
+        let failed_write = credential_item(&ctx).await;
+        assert_eq!(failed_write.status, HealthCheckStatus::Error);
         assert_eq!(
-            provider.get_calls.load(Ordering::SeqCst),
-            reads_after_get_config,
-            "diagnose #2 must NOT trigger any extra OS keychain read"
+            failed_write.error_code.as_deref(),
+            Some(failed_code.as_str())
         );
-        let kc2 = report2
-            .items
-            .iter()
-            .find(|i| i.subsystem == "keychain")
-            .expect("keychain item present");
-        assert_ne!(kc2.status, HealthCheckStatus::Ok);
-        assert_eq!(
-            kc2.error_code.as_deref(),
-            Some("STO-010"),
-            "diagnose must surface real keychain failure error code STO-010, got: {:?}",
-            kc2
-        );
-        assert!(
-            kc2.message.to_ascii_lowercase().contains("write"),
-            "diagnose must report that the last real keychain write failed, got: {}",
-            kc2.message
-        );
+        assert!(failed_write.message.contains("credential write failed"));
+        assert!(!failed_write.message.contains(&config.api_key));
 
-        // 3. Keychain recovers and a real write SUCCEEDS.
-        provider.fail_writes.store(false, Ordering::SeqCst);
-        cfg.api_key = "sk-keychain-recovered-probe".to_string();
-        ctx.store.save_config(&cfg).expect("save config succeeds");
-
-        let report3: DiagnoseReport = serde_json::from_value(
-            ctx.dispatch(Command::RunDiagnose, Arc::clone(&sink))
-                .await
-                .expect("diagnose #3"),
-        )
-        .expect("parse report3");
+        std::fs::rename(&secret, &preserved).unwrap();
+        std::fs::write(&secret, "{invalid document}").unwrap();
+        let failure = ctx
+            .store
+            .get_config()
+            .expect_err("a real read must reject the invalid document");
+        let failed_code = failure.code().to_owned();
+        assert!(ctx
+            .store
+            .get_config_without_secret()
+            .unwrap()
+            .api_key
+            .is_empty());
+        std::fs::remove_file(&secret).unwrap();
+        std::fs::rename(&preserved, &secret).unwrap();
+        let failed_read = credential_item(&ctx).await;
+        assert_eq!(failed_read.status, HealthCheckStatus::Error);
         assert_eq!(
-            provider.get_calls.load(Ordering::SeqCst),
-            reads_after_get_config,
-            "diagnose #3 must NOT trigger any extra OS keychain read"
+            failed_read.error_code.as_deref(),
+            Some(failed_code.as_str())
         );
-        let kc3 = report3
-            .items
-            .iter()
-            .find(|i| i.subsystem == "keychain")
-            .expect("keychain item present");
-        assert_eq!(kc3.status, HealthCheckStatus::Ok);
-        assert_eq!(kc3.error_code, None);
-        assert!(
-            kc3.message.to_ascii_lowercase().contains("write")
-                && kc3.message.to_ascii_lowercase().contains("succeeded"),
-            "diagnose must report that the last real keychain write succeeded, got: {}",
-            kc3.message
-        );
+        assert!(failed_read.message.contains("credential read failed"));
+
+        config.api_key = "sk-diagnose-recovered-file".into();
+        ctx.store
+            .save_config(&config)
+            .expect("real write after repair");
+        let recovered = credential_item(&ctx).await;
+        assert_eq!(recovered.status, HealthCheckStatus::Ok);
+        assert_eq!(recovered.error_code, None);
+        assert!(recovered
+            .message
+            .contains("credential read succeeded (file_0600)"));
+        assert_eq!(ctx.store.get_config().unwrap().api_key, config.api_key);
+        for (generation, timestamp) in [(u64::MAX, 1), (1, i64::MAX)] {
+            let document = serde_json::json!({
+                "v": 1,
+                "gateways": {
+                    kernel::GATEWAY_ORIGIN: {
+                        "api_key": "sk-kept-at-version-limit",
+                        "generation": generation,
+                        "updated_at_ms": timestamp,
+                    },
+                },
+            });
+            std::fs::write(&secret, document.to_string()).unwrap();
+            let before = std::fs::read(&secret).unwrap();
+            let error = ctx
+                .store
+                .save_config(&config)
+                .expect_err("exhausted metadata must not wrap");
+            assert_eq!(error.code(), "STO-028");
+            assert_eq!(std::fs::read(&secret).unwrap(), before);
+            let exhausted = credential_item(&ctx).await;
+            assert_eq!(exhausted.status, HealthCheckStatus::Error);
+            assert_eq!(exhausted.error_code.as_deref(), Some("STO-028"));
+        }
+        ctx.shutdown().await.unwrap();
     });
 }

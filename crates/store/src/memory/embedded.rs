@@ -1,5 +1,5 @@
 //! 职责：实现内嵌按宫殿物理隔离 SQLite 记忆库（`EmbeddedSqliteMemoryStore`，FTS5 `trigram` + `<3` 字回退 + 独立读写并发）与宫殿 `0600` 密钥库。
-//! 边界与依赖：位于 `crates/store/src/memory`，复用 `crate::repo`、`crate::sqlite::ReadConnPool`、`crate::secrets::KeyringSecretStore` 与 `kernel::MemoryStore`。
+//! 边界与依赖：位于 `crates/store/src/memory`，复用 `crate::repo`、`crate::sqlite::ReadConnPool`、`crate::secrets::SecretStore` 与 `kernel::MemoryStore`。
 //! 核心不变量/约束：每宫殿独占随机 UUID `.db`、独立写信号与只读池；删除对话仅级联清理 `auto_distill` 记忆。
 
 use std::collections::{HashMap, HashSet};
@@ -22,7 +22,7 @@ use crate::conversations::fts5_trigram_phrase;
 use crate::repo::{
     id_or_new, now_iso, opt_trimmed, query_vec, require_non_empty, str_enum, ts_or_now, RowExt,
 };
-use crate::secrets::KeyringSecretStore;
+use crate::secrets::SecretStore;
 use crate::sqlite::ReadConnPool;
 use crate::DbResultExt;
 
@@ -686,9 +686,9 @@ impl PalaceSecretStore {
         }
     }
 
-    fn backend_for_palace(&self, palace_id: &str) -> AppResult<KeyringSecretStore> {
+    fn backend_for_palace(&self, palace_id: &str) -> AppResult<SecretStore> {
         let stem = sanitize_palace_file_stem(palace_id)?;
-        Ok(KeyringSecretStore::for_file_backend(
+        Ok(SecretStore::for_file_backend(
             self.secrets_dir
                 .join(format!(".noexp_palace_{stem}.secret")),
         ))

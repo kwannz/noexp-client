@@ -1,166 +1,75 @@
-use std::process::{Command, Output};
+//! 职责：通过独立测试进程验证密钥后端环境配置与真实 SQLite/文件边界。
+//! 边界与依赖：调用公开 SecretStore/SqliteStore，所有数据均在独立临时目录。
+//! 核心不变量：默认仅用本地文件；无效配置先拒绝，测试内存不落盘，密钥不进入 SQLite。
 
-use store::SqliteStore;
+use std::process::Command;
+use store::{SecretBackendMode, SecretStore, SqliteStore};
 
-#[test]
-fn unknown_secret_backend_is_rejected_before_opening_storage() {
-    let output = run_child("invalid", "invalid");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-}
-
-fn run_child(mode: &str, backend: &str) -> Output {
-    Command::new(std::env::current_exe().unwrap())
+fn run_child(mode: &str, backend: Option<&str>, test_mode: bool) {
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
         .args(["--exact", "secret_configuration_child", "--nocapture"])
         .env("NOEXP_SECRET_CONFIGURATION_CHILD", mode)
-        .env("NOEXP_SECRET_BACKEND", backend)
-        .env("NOEXP_TEST_MODE", "1")
-        .output()
-        .unwrap()
-}
-
-#[test]
-fn file_configuration_persists_credentials_outside_sqlite() {
-    let output = run_child("file", "file");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-}
-
-#[test]
-fn test_configuration_panics_before_every_os_keychain_operation() {
-    for operation in ["os-read", "os-write", "os-delete"] {
-        let output = run_child(operation, "os");
-        assert!(!output.status.success(), "{operation} must panic");
-        assert!(String::from_utf8_lossy(&output.stderr).contains(
-            "STO-016 run=none conversation=none: test configuration reached the OS keychain"
-        ));
-    }
-}
-
-#[test]
-fn plain_cargo_test_without_env_vars_never_selects_os_keychain() {
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "secret_configuration_child", "--nocapture"])
-        .env("NOEXP_SECRET_CONFIGURATION_CHILD", "plain-default")
-        .env_remove("NOEXP_TEST_MODE")
         .env_remove("NOEXP_SECRET_BACKEND")
-        .output()
-        .unwrap();
+        .env_remove("NOEXP_TEST_MODE");
+    if let Some(backend) = backend {
+        child.env("NOEXP_SECRET_BACKEND", backend);
+    }
+    if test_mode {
+        child.env("NOEXP_TEST_MODE", "1");
+    }
+    let output = child.output().unwrap();
     assert!(
         output.status.success(),
-        "plain default must use file backend and never touch OS keychain.\nstdout: {}\nstderr: {}",
+        "case {mode}/{backend:?}:\n{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
 }
 
 #[test]
-fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
-    use std::collections::HashMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-    use store::{KeyringProvider, KeyringSecretStore};
-
-    #[derive(Default)]
-    struct CountingKeyring {
-        entries: Mutex<HashMap<(String, String), String>>,
-        get_calls: AtomicUsize,
-        reads_before_write: AtomicUsize,
+fn unsupported_secret_backends_are_rejected_before_opening_storage() {
+    for backend in ["invalid", "os", "keychain"] {
+        run_child("invalid", Some(backend), false);
+        run_child("invalid", Some(backend), true);
     }
+}
 
-    impl CountingKeyring {
-        fn stored(&self, service: &str, account: &str) -> Option<String> {
-            self.entries
-                .lock()
-                .unwrap()
-                .get(&(service.to_string(), account.to_string()))
-                .cloned()
-        }
-    }
+#[test]
+fn file_configuration_persists_credentials_outside_sqlite() {
+    run_child("file", Some("file"), false);
+}
 
-    impl KeyringProvider for CountingKeyring {
-        fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-            self.get_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(self.stored(service, account))
-        }
+#[test]
+fn plain_cargo_test_without_env_vars_uses_local_secret_files() {
+    run_child("file", None, false);
+}
 
-        fn get_password_before_write(
-            &self,
-            service: &str,
-            account: &str,
-        ) -> Result<Option<String>, String> {
-            self.reads_before_write.fetch_add(1, Ordering::SeqCst);
-            Ok(self.stored(service, account))
-        }
+#[test]
+fn memory_backend_requires_test_mode_and_does_not_persist_credentials() {
+    run_child("invalid", Some("memory"), false);
+    run_child("memory", Some("memory"), true);
+}
 
-        fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-            self.entries.lock().unwrap().insert(
-                (service.to_string(), account.to_string()),
-                secret.to_string(),
-            );
-            Ok(())
-        }
-
-        fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-            self.entries
-                .lock()
-                .unwrap()
-                .remove(&(service.to_string(), account.to_string()));
-            Ok(())
-        }
-    }
-
+#[test]
+fn separate_instances_read_current_disk_state_and_never_reuse_a_deleted_key() {
     let dir = tempfile::tempdir().unwrap();
-    let provider = Arc::new(CountingKeyring::default());
-    provider
-        .set_password(
-            "ai.noexp.workspace",
-            "gateway_api_key",
-            &serde_json::json!({"v": 1, "gateways": {kernel::GATEWAY_ORIGIN: {"api_key": "sk-cached-1111"}}})
-                .to_string(),
-        )
-        .unwrap();
-    let backend = KeyringSecretStore::with_provider(
-        "ai.noexp.workspace",
-        "gateway_api_key",
-        dir.path().join(".noexp_secret"),
-        Arc::clone(&provider) as Arc<dyn KeyringProvider>,
-    );
-
-    // 5 consecutive reads must issue at most 1 provider read.
-    for _ in 0..5 {
-        assert_eq!(
-            backend.get_api_key().unwrap().as_deref(),
-            Some("sk-cached-1111")
-        );
-    }
+    let path = dir.path().join("test.db");
+    let first = SecretStore::for_db_path_with_mode(&path, SecretBackendMode::File).unwrap();
+    let second = SecretStore::for_db_path_with_mode(&path, SecretBackendMode::File).unwrap();
+    first.set_api_key("first-value").unwrap();
     assert_eq!(
-        provider.get_calls.load(Ordering::SeqCst),
-        1,
-        "KeyringSecretStore must read underlying provider at most once"
+        second.get_api_key().unwrap().as_deref(),
+        Some("first-value")
     );
-
-    // Write reads the entry once right before replacing it (the other build may have saved
-    // since) and updates the cache; subsequent reads must NOT hit provider again.
-    backend.set_api_key("sk-updated-2222").unwrap();
+    first.set_api_key("updated-value").unwrap();
     assert_eq!(
-        backend.get_api_key().unwrap().as_deref(),
-        Some("sk-updated-2222")
+        second.get_api_key().unwrap().as_deref(),
+        Some("updated-value")
     );
-    assert_eq!(provider.get_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(provider.reads_before_write.load(Ordering::SeqCst), 1);
-
-    // Delete updates cache directly; subsequent reads must NOT hit provider again.
-    backend.delete_api_key().unwrap();
-    assert_eq!(backend.get_api_key().unwrap(), None);
-    assert_eq!(provider.get_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(provider.reads_before_write.load(Ordering::SeqCst), 2);
+    first.delete_api_key().unwrap();
+    assert_eq!(second.get_api_key().unwrap(), None);
+    assert_eq!(second.get_cached_api_key(), None);
 }
 
 #[test]
@@ -169,69 +78,67 @@ fn secret_configuration_child() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("test.db");
-    if mode == "plain-default" {
-        let store = SqliteStore::open(&db_path).unwrap();
-        let cfg = store.get_config().unwrap();
-        assert!(
-            cfg.keychain_degraded,
-            "plain SqliteStore::open outside desktop/server entrypoint must default to local file backend, not OS keychain"
-        );
-        return;
-    }
+    let data_dir = dir.path().join("data");
+    let db_path = data_dir.join("test.db");
     if mode == "invalid" {
-        assert!(
-            SqliteStore::open(&db_path).is_err(),
-            "unknown secret backend must be rejected"
-        );
+        let error = SecretBackendMode::from_entrypoint_env().unwrap_err();
+        assert_eq!(error.class(), kernel::ErrorClass::UserFixable);
+        assert!(SqliteStore::open(&db_path).is_err());
+        assert!(!data_dir.exists());
         return;
     }
-    use store::KeyringSecretStore;
-    let backend = KeyringSecretStore::for_db_path(&db_path).unwrap();
-    match mode.as_str() {
-        "os-read" => {
-            backend.get_api_key().unwrap();
-        }
-        "os-write" => {
-            backend.set_api_key("test-only").unwrap();
-        }
-        "os-delete" => {
-            backend.delete_api_key().unwrap();
-        }
-        "file" => {
-            let store = SqliteStore::open(&db_path).unwrap();
-            let mut config = store.get_config().unwrap();
-            assert!(!config.has_api_key);
-            assert!(config.keychain_degraded);
-            config.api_key = "temporary-credential".into();
-            store.save_config(&config).unwrap();
-            drop(store);
-            let reopened = SqliteStore::open(&db_path).unwrap();
-            assert_eq!(reopened.get_config().unwrap().api_key, config.api_key);
-            let db = rusqlite::Connection::open(&db_path).unwrap();
-            let persisted: String = db
-                .query_row(
-                    "SELECT api_key FROM global_config WHERE id = 1",
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert!(persisted.is_empty());
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                assert_eq!(
-                    std::fs::metadata(backend.fallback_path())
-                        .unwrap()
-                        .permissions()
-                        .mode()
-                        & 0o777,
-                    0o600
-                );
-            }
-            backend.delete_api_key().unwrap();
-            assert!(!reopened.get_config().unwrap().has_api_key);
-        }
-        other => panic!("unknown test case: {other}"),
+    if mode == "memory" {
+        assert_eq!(
+            SecretBackendMode::from_entrypoint_env().unwrap(),
+            SecretBackendMode::Memory
+        );
+        let backend = SecretStore::for_db_path(&db_path).unwrap();
+        backend.set_api_key("memory-only").unwrap();
+        assert_eq!(
+            backend.get_api_key().unwrap().as_deref(),
+            Some("memory-only")
+        );
+        let reopened = SecretStore::for_db_path(&db_path).unwrap();
+        assert_eq!(reopened.get_api_key().unwrap(), None);
+        assert!(!data_dir.exists());
+        return;
     }
+    assert_eq!(mode, "file");
+    assert_eq!(
+        SecretBackendMode::from_entrypoint_env().unwrap(),
+        SecretBackendMode::File
+    );
+    let store = SqliteStore::open(&db_path).unwrap();
+    let mut config = store.get_config().unwrap();
+    assert!(!config.has_api_key);
+    assert!(!config.keychain_degraded);
+    config.api_key = "temporary-credential".into();
+    store.save_config(&config).unwrap();
+    drop(store);
+    let reopened = SqliteStore::open(&db_path).unwrap();
+    assert_eq!(reopened.get_config().unwrap().api_key, config.api_key);
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let persisted: String = db
+        .query_row(
+            "SELECT api_key FROM global_config WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(persisted.is_empty());
+    let backend = SecretStore::for_db_path(&db_path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(backend.secret_path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    backend.delete_api_key().unwrap();
+    assert!(!reopened.get_config().unwrap().has_api_key);
 }

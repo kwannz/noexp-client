@@ -8,17 +8,22 @@ const OFFICIAL: &str = "https://ai.noexp.net";
 const GRAY: &str = "https://pro.noexp.net";
 
 impl GatewayDocument {
+    fn is_empty(&self) -> bool {
+        self.gateways.is_empty() && self.extra.is_empty()
+    }
     fn key_source(&self, origin: &str) -> Option<String> {
         self.gateways.get(origin)?.key_source.clone()
     }
     fn set_api_key(&mut self, origin: &str, key: Option<&str>) {
-        SlotChange::Key(key).apply(self, origin, false);
+        SlotChange::Key(key).apply(self, origin, false).unwrap();
     }
     fn clear_account(&mut self, origin: &str, clear_app_key: bool) {
-        SlotChange::ClearAccount(clear_app_key).apply(self, origin, false);
+        SlotChange::ClearAccount(clear_app_key)
+            .apply(self, origin, false)
+            .unwrap();
     }
     fn absorb_fallback(&mut self, fallback: &GatewayDocument, own: &str) {
-        self.merge_slot_from(fallback, own, true);
+        self.merge_slot_from(fallback, own, true).unwrap();
     }
 }
 

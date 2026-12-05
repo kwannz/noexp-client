@@ -1,3 +1,6 @@
+//! 职责：选择桌面应用的数据目录、凭据后端与实例锁。
+//! 边界与依赖：组合 AppContext、store 实例锁和隔离电脑驱动目录，不直接读写凭据。
+//! 核心不变量：系统目录与隔离目录均先验证配置，再取得同目录唯一实例锁。
 use crate::AppContext;
 use kernel::{AppError, AppResult};
 use std::ffi::OsString;
@@ -42,20 +45,17 @@ impl DesktopProfile {
 
     pub fn open(
         self,
-        system_secret_mode: impl FnOnce() -> AppResult<SecretBackendMode>,
+        secret_mode: impl FnOnce() -> AppResult<SecretBackendMode>,
     ) -> AppResult<(InstanceLock, AppContext)> {
+        let secret_mode = secret_mode()?;
         let lock = InstanceLock::acquire_in_dir(self.root())?;
         let db = self.root().join(DEFAULT_DB_FILE_NAME);
         let ctx = if self.isolated {
             let driver = drivers::computer::CuaDriver::default()
                 .with_state_root(self.root.join("cua-driver"));
-            AppContext::open_with_computer(
-                db,
-                SecretBackendMode::File,
-                Some(std::sync::Arc::new(driver)),
-            )?
+            AppContext::open_with_computer(db, secret_mode, Some(std::sync::Arc::new(driver)))?
         } else {
-            AppContext::open_desktop(db, system_secret_mode()?)?
+            AppContext::open_desktop(db, secret_mode)?
         };
         Ok((lock, ctx))
     }

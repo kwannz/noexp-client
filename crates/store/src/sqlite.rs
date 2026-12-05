@@ -10,7 +10,7 @@ use rusqlite::{params, params_from_iter, types::Value as SqlVal, Connection, Ope
 
 use crate::migrations::LegacyArchiveNotice;
 use crate::repo::{decode_or, decode_strict, now_iso, opt_trimmed, query_vec, RowExt};
-use crate::secrets::{KeyringSecretStore, SecretBackendMode};
+use crate::secrets::{SecretBackendMode, SecretStore};
 use crate::DbResultExt;
 use kernel::{
     AppError, AppResult, ErrorClass, FanoutSessionView, GlobalConfig, InterruptedRunInfo,
@@ -135,7 +135,7 @@ impl ReadConnPool {
 pub struct SqliteStore {
     conn: Arc<Mutex<Connection>>,
     read_pool: Option<Arc<ReadConnPool>>,
-    secrets: Arc<KeyringSecretStore>,
+    secrets: Arc<SecretStore>,
     legacy_archive_notice: Option<Arc<LegacyArchiveNotice>>,
 }
 
@@ -200,8 +200,8 @@ fn ensure_parent_dir(path: &Path) -> AppResult<()> {
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> AppResult<Self> {
         let p = path.as_ref();
-        ensure_parent_dir(p)?;
-        Self::open_with_secret_backend(p, Arc::new(KeyringSecretStore::for_db_path(p)?))
+        let secrets = Arc::new(SecretStore::for_db_path(p)?);
+        Self::open_with_secret_backend(p, secrets)
     }
 
     pub fn open_with_secret_mode(
@@ -210,15 +210,12 @@ impl SqliteStore {
     ) -> AppResult<Self> {
         let p = path.as_ref();
         ensure_parent_dir(p)?;
-        Self::open_with_secret_backend(
-            p,
-            Arc::new(KeyringSecretStore::for_db_path_with_mode(p, mode)?),
-        )
+        Self::open_with_secret_backend(p, Arc::new(SecretStore::for_db_path_with_mode(p, mode)?))
     }
 
     pub fn open_with_secret_backend(
         path: impl AsRef<Path>,
-        secrets: Arc<KeyringSecretStore>,
+        secrets: Arc<SecretStore>,
     ) -> AppResult<Self> {
         let p = path.as_ref();
         ensure_parent_dir(p)?;
@@ -239,7 +236,7 @@ impl SqliteStore {
         let store = Self {
             conn: Arc::new(Mutex::new(Connection::open_in_memory().db()?)),
             read_pool: None,
-            secrets: Arc::new(KeyringSecretStore::in_memory()),
+            secrets: Arc::new(SecretStore::in_memory()),
             legacy_archive_notice: None,
         };
         store.configure_pragmas(true)?;
@@ -429,11 +426,7 @@ impl SqliteStore {
 
     fn load_config_row(&self, stored_key: String) -> AppResult<GlobalConfig> {
         let secret = kernel::Secret::new(stored_key.clone());
-        let (has_api_key, api_key_hint, keychain_degraded) = (
-            !secret.is_empty(),
-            secret.masked_hint(),
-            self.secrets.is_degraded(),
-        );
+        let (has_api_key, api_key_hint) = (!secret.is_empty(), secret.masked_hint());
         self.with_read(|c| {
             c.query_row(
                 "SELECT NULL, global_user_rules, default_model, max_self_heal_retries, default_permission_mode,
@@ -472,7 +465,8 @@ impl SqliteStore {
                         api_key: if needs_key { String::new() } else { stored_key.clone() },
                         has_api_key: has_api_key && !needs_key,
                         api_key_hint: if needs_key { None } else { api_key_hint.clone() },
-                        keychain_degraded,
+                        // Legacy wire field: file storage is primary, never a fallback.
+                        keychain_degraded: false,
                         global_user_rules: row.get(1)?,
                         default_model: row.get(2)?,
                         max_self_heal_retries: row.get(3)?,

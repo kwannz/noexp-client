@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **STO-NO-KEYCHAIN-01, 2026-12-05.** Desktop, server and CLI now persist credentials only in the app directory's `0600` `.noexp_secret` file. OS keychain access and the keyring dependency are removed. Fresh reads under a process-shared file lock preserve gateway slots, generations and revocation tombstones; atomic writes sync the file and directory. Failed reads invalidate usable cached credentials. Settings and diagnostics describe local storage; palace key files retain their existing format. Old keychain-only credentials require a new sign-in or manual entry. [Ledger](fix-ledger.md#sto-no-keychain-01)
+
 - **Phase 8/9 final local acceptance, 2026-12-05.** Product revision `5d4d3e25` passes 17 command gates: Node 545, Rust 1,031, CLI/RPC 30, and 512-case ledger properties 21. Quick must results are 51 PASS / 0 FAIL / 4 SKIP; keychain stays 1 → 1 and owned process scans are clear. Scored failures, native formal skips and untested external environments remain explicit in the [execution record](overhaul-execution.md#最终验收2026-12-05).
 
 - **P9-WORKFLOW-SNAPSHOT, 2026-12-05.** Workflow, background task and approval reads share snapshot generation handling. Live changes invalidate in-flight snapshots; superseded reads follow the latest result. Plan mutations read the current stored plan before returning, preserving other conversations and visible current failures. Real HTTP/SSE regressions delay actual responses; the original browser test retains its clicks and time limits. [Ledger](fix-ledger.md#p9-workflow-snapshot)

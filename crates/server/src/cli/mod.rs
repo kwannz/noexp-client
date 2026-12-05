@@ -63,6 +63,7 @@ async fn execute(args: Args, rpc_started: &mut bool) -> AppResult<u8> {
         write!(std::io::stdout(), "{text}")?;
         return Ok(0);
     }
+    let secret_mode = SecretBackendMode::from_entrypoint_env()?;
     let _lock = InstanceLock::acquire_for_db(&args.db)?;
     let parent = args
         .db
@@ -70,7 +71,7 @@ async fn execute(args: Args, rpc_started: &mut bool) -> AppResult<u8> {
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     app::init_logging(parent)?;
-    let ctx = AppContext::open_desktop(&args.db, SecretBackendMode::from_entrypoint_env()?)?;
+    let ctx = AppContext::open_desktop(&args.db, secret_mode)?;
     let result = async {
         match args.action {
             Action::Rpc => {

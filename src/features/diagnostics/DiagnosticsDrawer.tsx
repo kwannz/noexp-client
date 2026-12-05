@@ -204,7 +204,7 @@ export function DiagnosticsDrawer({ open, onClose, embedded = false, onReportIss
                 return (
                   <li key={item.subsystem} className="flex items-start justify-between gap-2 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-[11px]">
                     <div className="min-w-0">
-                      <span className="font-mono font-medium text-ink-primary">{item.subsystem}</span>
+                      <span className="font-mono font-medium text-ink-primary">{item.subsystem === "keychain" ? t("diagnose.localCredentials") : item.subsystem}</span>
                       <div className="text-ink-secondary break-words">
                         {failure ? (
                           <>

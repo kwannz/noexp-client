@@ -1,3 +1,6 @@
+// 职责：通过 Cargo 实际元数据检查 crate 分层与外部能力边界。
+// 边界与依赖：只读工作区清单，识别依赖别名、构建依赖与平台条件。
+// 核心不变量：系统钥匙串依赖一律禁止，数据库、网络和外壳仍受原 allowlist 约束。
 /**
  * Static check #3, manifest half (CRATE-05): crate dependency policy on cargo's own data.
  *
@@ -43,7 +46,7 @@ export const CRATE_INTERNAL_ALLOWLIST = {
 /** External crates that carry a capability, matched by real package name (exact or prefix). */
 export const CRATE_CAPABILITY_RULES = [
   { capability: "database", crates: ["rusqlite", "sqlx", "diesel"], allowedIn: ["store"] },
-  { capability: "keychain", crates: ["keyring"], allowedIn: ["store"] },
+  { capability: "OS credential storage", crates: ["keyring"], allowedIn: [] },
   {
     capability: "network",
     crates: ["reqwest", "hyper", "axum", "tonic", "tokio-tungstenite", "tungstenite"],
@@ -209,9 +212,12 @@ export async function checkCrateManifests(rootDir, snapshot = null) {
       }
       const cap = capabilityOf(dep.name);
       if (cap && !cap.allowedIn.includes(pkg.name)) {
+        const restriction = cap.allowedIn.length > 0
+          ? `is only allowed in [${cap.allowedIn.join(", ")}]`
+          : "is forbidden in this workspace";
         findings.push({
           ...at,
-          message: `capability '${cap.capability}' ('${dep.name}'${alias}, ${section}) is only allowed in [${cap.allowedIn.join(", ")}], found in '${pkg.name}'`,
+          message: `capability '${cap.capability}' ('${dep.name}'${alias}, ${section}) ${restriction}, found in '${pkg.name}'`,
         });
       }
     }

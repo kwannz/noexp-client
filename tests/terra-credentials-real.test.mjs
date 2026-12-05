@@ -1,7 +1,10 @@
+// 职责：验证真实凭据保存路径与设置面板的三语显示。
+// 边界与依赖：启动隔离服务端并使用临时 SQLite 和密钥文件，执行生产设置组件。
+// 核心不变量：凭据仅保留脱敏提示，文件为受限普通文件，非法输入不能保存。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import React from "react";
@@ -27,7 +30,10 @@ test("settings describes a real file-backed gateway credential in all three loca
   await client.command("save_config", { config: { ...original, apiKey: marker } });
   const config = await client.command("get_config");
   assert.equal(config.hasApiKey, true);
-  assert.equal(config.keychainDegraded, true);
+  assert.equal(config.keychainDegraded, false);
+  const secret = await lstat(path.join(scratch, "data/.noexp_secret"));
+  assert.equal(secret.isFile(), true);
+  assert.equal(secret.mode & 0o7777, 0o600);
   assert.ok(config.apiKeyHint);
   assert.equal(config.apiKey, "");
 
@@ -39,9 +45,9 @@ test("settings describes a real file-backed gateway credential in all three loca
     'export { SettingsDrawer } from "@/features/settings/SettingsDrawer";',
   ]);
   for (const [locale, saved, file] of [
-    ["en", "Saved securely", "restricted local file"],
-    ["zh-CN", "已安全保存", "受限本地文件"],
-    ["zh-TW", "已安全儲存", "受限本機檔案"],
+    ["en", "Saved securely", "On Unix, permissions are 0600 (owner-only)"],
+    ["zh-CN", "已安全保存", "Unix 系统上仅文件所有者可读写（0600）"],
+    ["zh-TW", "已安全儲存", "Unix 系統上僅檔案擁有者可讀寫（0600）"],
   ]) {
     const html = renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: locale }, React.createElement(SettingsDrawer, {
       open: true, config, models: [], theme: "dark",

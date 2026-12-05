@@ -217,42 +217,16 @@ const EventReplayJsMirror = {
 };
 
 const ZERO_SLOT = { tok: 0, gen: 0, ts: 0 };
-const ZERO_FB = { tok: 0, gen: 0, ts: 0, blind: false };
-const stripBlind = (fb) => ({ tok: fb.tok, gen: fb.gen, ts: fb.ts });
 
-function rhsWins(l, r, lBlind, rBlind, fromFb) {
-  if (!lBlind && rBlind && r.ts > l.ts) return true;
-  if (lBlind && !rBlind && l.ts > r.ts) return false;
-  if (r.gen !== l.gen) return r.gen > l.gen;
-  if (r.ts !== l.ts) return r.ts > l.ts;
-  if ((l.tok > 0) !== (r.tok > 0)) return r.tok === 0;
-  return fromFb;
-}
-
-function mergeSlots(l, r, lBlind, rBlind, fromFb, nextTs) {
-  const winR = rhsWins(l, r, lBlind, rBlind, fromFb);
-  const [win, lose] = winR ? [r, l] : [l, r];
-  const rebased = win.gen < lose.gen;
-  return { tok: win.tok, gen: rebased ? lose.gen + 1 : win.gen, ts: rebased ? nextTs : win.ts };
-}
-
-function effectivePersistedSlot(s) {
-  return s.fbPresent
-    ? mergeSlots(s.kcSlot, stripBlind(s.fbSlot), false, s.fbSlot.blind, true, s.clock + 1)
-    : s.kcSlot;
-}
-
-// Hand-written JS mirror of formal/tla/OAuthRefreshAndKeychain.tla (not TLC/SANY).
+// Legacy protocol name; this mirror models one authoritative atomic file, not an OS keyring.
+// InstanceLock/AccountService serialize refresh attempts; the file lock covers one storage operation.
 const OAuthJsMirror = {
   initState: () => ({
     serverGrantGen: 1,
     consumedTokens: [],
-    keychainLocked: false,
-    kcSlot: { tok: 1, gen: 1, ts: 1 },
-    fbPresent: false,
-    fbSlot: { ...ZERO_FB },
+    fileSlot: { tok: 1, gen: 1, ts: 1 },
+    tmpPresent: false,
     memLoaded: true,
-    memObservedKc: true,
     memSlot: { tok: 1, gen: 1, ts: 1 },
     rotPhase: "idle",
     inflightOldTok: 0,
@@ -261,268 +235,210 @@ const OAuthJsMirror = {
     staleReplayDetected: false,
   }),
   checkInit(s, C) {
-    assertCond(
-      s.serverGrantGen === 1 &&
-        s.consumedTokens.length === 0 &&
-        !s.keychainLocked &&
-        s.kcSlot.tok === 1 &&
-        s.kcSlot.gen === 1 &&
-        s.kcSlot.ts >= 1 &&
-        !s.fbPresent &&
-        s.memLoaded &&
-        s.memObservedKc &&
-        deepEqual(s.memSlot, s.kcSlot) &&
-        s.rotPhase === "idle" &&
-        s.inflightOldTok === 0 &&
-        s.inflightNewTok === 0 &&
-        !s.staleReplayDetected,
-      "OAuthRefreshAndKeychain Init violated",
-    );
+    const expected = this.initState();
+    expected.fileSlot.ts = s.fileSlot.ts;
+    expected.memSlot.ts = s.fileSlot.ts;
+    expected.clock = s.fileSlot.ts;
+    assertCond(s.fileSlot.ts >= 1 && deepEqual(s, expected), "OAuthRefreshAndKeychain Init violated");
     this.checkInvariants(s, C);
   },
   checkInvariants(s, C) {
+    const boundedToken = (value) => Number.isInteger(value) && value >= 0 && value <= C.MaxRotations + 1;
+    const slot = (value) => boundedToken(value.tok)
+      && Number.isSafeInteger(value.gen) && value.gen >= 0
+      && Number.isSafeInteger(value.ts) && value.ts >= 0;
     assertCond(
-      s.serverGrantGen >= 0 &&
-        s.serverGrantGen <= C.MaxRotations + 1 &&
-        s.consumedTokens.every((t) => t >= 1 && t <= C.MaxRotations + 1) &&
-        typeof s.keychainLocked === "boolean" &&
-        s.kcSlot.tok >= 0 &&
-        s.kcSlot.tok <= C.MaxRotations + 1 &&
-        typeof s.fbPresent === "boolean" &&
-        s.fbSlot.tok >= 0 &&
-        s.fbSlot.tok <= C.MaxRotations + 1 &&
-        typeof s.fbSlot.blind === "boolean" &&
-        typeof s.memLoaded === "boolean" &&
-        typeof s.memObservedKc === "boolean" &&
-        s.memSlot.tok >= 0 &&
-        s.memSlot.tok <= C.MaxRotations + 1 &&
-        ["idle", "read_saved", "cleared_before_send", "received_new"].includes(s.rotPhase),
+      boundedToken(s.serverGrantGen)
+        && s.consumedTokens.every((t) => boundedToken(t) && t > 0)
+        && slot(s.fileSlot) && slot(s.memSlot)
+        && typeof s.tmpPresent === "boolean"
+        && typeof s.memLoaded === "boolean"
+        && typeof s.staleReplayDetected === "boolean"
+        && boundedToken(s.inflightOldTok) && boundedToken(s.inflightNewTok)
+        && Number.isSafeInteger(s.clock) && s.clock >= Math.max(s.fileSlot.ts, s.memSlot.ts)
+        && ["idle", "read_saved", "cleared_before_send", "received_new"].includes(s.rotPhase),
       "OAuthRefreshAndKeychain TypeOK violated",
     );
     assertCond(!s.staleReplayDetected, "OAuthRefreshAndKeychain InvZeroStaleRefreshReplay violated");
-    const eff = effectivePersistedSlot(s);
     assertCond(
-      !s.consumedTokens.includes(eff.tok) && (!s.memLoaded || !s.consumedTokens.includes(s.memSlot.tok)),
-      `OAuthRefreshAndKeychain InvNoRevokedTokenResurrection violated (eff=${eff.tok})`,
+      !s.consumedTokens.includes(s.fileSlot.tok)
+        && (!s.memLoaded || !s.consumedTokens.includes(s.memSlot.tok)),
+      "OAuthRefreshAndKeychain InvNoRevokedTokenResurrection violated",
     );
     assertCond(
-      eff.tok === 0 || eff.tok === s.serverGrantGen,
+      s.fileSlot.tok === 0 || s.fileSlot.tok === s.serverGrantGen,
       "OAuthRefreshAndKeychain InvActiveTokenMatchesServerOrCleared violated",
     );
+    assertCond(
+      !s.memLoaded || deepEqual(s.memSlot, s.fileSlot),
+      "OAuthRefreshAndKeychain InvCommittedRead violated",
+    );
+    assertCond(
+      !["cleared_before_send", "received_new"].includes(s.rotPhase) || s.fileSlot.tok === 0,
+      "OAuthRefreshAndKeychain InvDurableConsumeBeforeSend violated",
+    );
   },
-  writeStoreBfs(s, newTok) {
-    const nextTs = s.clock + 1;
-    if (s.keychainLocked) {
-      const base = s.fbPresent
-        ? mergeSlots(s.memSlot, stripBlind(s.fbSlot), false, s.fbSlot.blind, true, nextTs)
-        : s.memSlot;
-      const upd = { tok: newTok, gen: base.gen + 1, ts: nextTs + 1 };
-      return {
-        ...s,
-        fbPresent: true,
-        fbSlot: { ...upd, blind: !s.memObservedKc },
-        memLoaded: true,
-        memSlot: upd,
-        clock: nextTs + 1,
-      };
-    }
-    const base1 = mergeSlots(s.kcSlot, s.memSlot, false, false, false, nextTs);
-    const base2 = s.fbPresent
-      ? mergeSlots(base1, stripBlind(s.fbSlot), false, s.fbSlot.blind, true, nextTs + 1)
-      : base1;
-    const upd = { tok: newTok, gen: base2.gen + 1, ts: nextTs + 2 };
+  writeStoreBfs(s, token) {
+    const updated = { tok: token, gen: s.fileSlot.gen + 1, ts: s.clock + 1 };
     return {
-      ...s,
-      kcSlot: upd,
-      fbPresent: false,
-      fbSlot: { ...ZERO_FB },
-      memLoaded: true,
-      memObservedKc: true,
-      memSlot: upd,
-      clock: nextTs + 2,
+      ...s, fileSlot: updated, tmpPresent: false,
+      memLoaded: true, memSlot: updated, clock: s.clock + 1,
     };
   },
   successors(s, C) {
-    const maxClock = (C.MaxRotations + 2) * 4;
+    const maxClock = (C.MaxRotations + 2) * 6;
     const out = [];
-    if (s.clock < maxClock) {
-      out.push({ action: "ToggleKeychainLock", state: { ...s, keychainLocked: !s.keychainLocked } });
+    if (!s.tmpPresent && s.clock < maxClock) {
+      out.push({ action: "CreateStaleTemp", state: { ...s, tmpPresent: true, clock: s.clock + 1 } });
     }
-    if (!s.memLoaded && s.clock < maxClock) {
-      if (s.keychainLocked) {
-        const loaded = s.fbPresent ? stripBlind(s.fbSlot) : { ...ZERO_SLOT };
-        out.push({ action: "ReloadStore", state: { ...s, memLoaded: true, memObservedKc: false, memSlot: loaded } });
-      } else {
-        const nextTs = s.clock + 1;
-        const merged = s.fbPresent
-          ? mergeSlots(s.kcSlot, stripBlind(s.fbSlot), false, s.fbSlot.blind, true, nextTs)
-          : s.kcSlot;
-        out.push({
-          action: "ReloadStore",
-          state: { ...s, memLoaded: true, memObservedKc: true, memSlot: merged, kcSlot: merged, fbPresent: false, fbSlot: { ...ZERO_FB }, clock: nextTs },
-        });
-      }
+    if (!s.memLoaded) {
+      out.push({
+        action: "ReloadStore",
+        state: { ...s, memLoaded: true, memSlot: s.fileSlot, tmpPresent: false },
+      });
     }
-    if (s.rotPhase === "idle" && s.clock + 6 <= maxClock && s.memLoaded && s.memSlot.tok > 0 && s.serverGrantGen > 0 && s.serverGrantGen <= C.MaxRotations) {
-      out.push({ action: "BeginRefreshRead", state: { ...s, inflightOldTok: s.memSlot.tok, rotPhase: "read_saved" } });
+    if (
+      s.rotPhase === "idle" && s.clock + 4 <= maxClock && s.memLoaded && s.fileSlot.tok > 0
+        && s.serverGrantGen > 0 && s.serverGrantGen <= C.MaxRotations
+    ) {
+      out.push({
+        action: "BeginRefreshRead",
+        state: {
+          ...s, inflightOldTok: s.fileSlot.tok, memSlot: s.fileSlot,
+          tmpPresent: false, rotPhase: "read_saved",
+        },
+      });
     }
     if (s.rotPhase === "read_saved" && s.clock < maxClock) {
-      out.push({ action: "ConsumeLocalBeforeSend", state: { ...this.writeStoreBfs(s, 0), rotPhase: "cleared_before_send" } });
+      out.push({
+        action: "ConsumeLocalBeforeSend",
+        state: { ...this.writeStoreBfs(s, 0), rotPhase: "cleared_before_send" },
+      });
     }
     if (s.rotPhase === "cleared_before_send" && s.clock < maxClock) {
-      out.push({ action: "NetworkFailBeforeSend", state: { ...this.writeStoreBfs(s, s.inflightOldTok), rotPhase: "idle", inflightOldTok: 0 } });
+      out.push({
+        action: "NetworkFailBeforeSend",
+        state: { ...this.writeStoreBfs(s, s.inflightOldTok), rotPhase: "idle", inflightOldTok: 0 },
+      });
     }
     if (s.rotPhase === "cleared_before_send") {
       if (s.consumedTokens.includes(s.inflightOldTok)) {
-        out.push({ action: "SendRefreshToGateway", state: { ...s, staleReplayDetected: true, serverGrantGen: 0, rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0 } });
+        out.push({
+          action: "SendRefreshToGateway",
+          state: {
+            ...s, staleReplayDetected: true, serverGrantGen: 0,
+            rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0,
+          },
+        });
       } else {
-        const nextTok = s.serverGrantGen + 1;
         const consumed = [...new Set([...s.consumedTokens, s.inflightOldTok])].sort((a, b) => a - b);
-        out.push({ action: "SendRefreshToGateway", state: { ...s, consumedTokens: consumed, serverGrantGen: nextTok, inflightNewTok: nextTok, rotPhase: "received_new" } });
+        out.push({
+          action: "SendRefreshToGateway",
+          state: {
+            ...s, consumedTokens: consumed, serverGrantGen: s.serverGrantGen + 1,
+            inflightNewTok: s.serverGrantGen + 1, rotPhase: "received_new",
+          },
+        });
       }
     }
     if (s.rotPhase === "received_new" && s.clock < maxClock) {
-      out.push({ action: "SaveRenewedToken", state: { ...this.writeStoreBfs(s, s.inflightNewTok), rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0 } });
+      out.push({
+        action: "SaveRenewedToken",
+        state: {
+          ...this.writeStoreBfs(s, s.inflightNewTok),
+          rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0,
+        },
+      });
     }
     if (s.clock < maxClock) {
-      out.push({ action: "CrashAndRestart", state: { ...s, memLoaded: false, memObservedKc: false, memSlot: { ...ZERO_SLOT }, rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0, clock: s.clock + 1 } });
+      out.push({
+        action: "CrashAndRestart",
+        state: {
+          ...s, memLoaded: false, memSlot: { ...ZERO_SLOT }, rotPhase: "idle",
+          inflightOldTok: 0, inflightNewTok: 0, clock: s.clock + 1,
+        },
+      });
     }
-    if (s.rotPhase === "idle") {
-      out.push({ action: "IdleStutter", state: { ...s } });
-    }
+    if (s.rotPhase === "idle") out.push({ action: "IdleStutter", state: { ...s } });
     return out;
   },
-  validateWriteTransition(prev, next, expectedTok) {
-    if (prev.keychainLocked) {
-      const base = prev.fbPresent
-        ? mergeSlots(prev.memSlot, stripBlind(prev.fbSlot), false, prev.fbSlot.blind, true, next.fbSlot.ts)
-        : prev.memSlot;
-      assertCond(
-        next.fbPresent &&
-          next.fbSlot.tok === expectedTok &&
-          next.fbSlot.gen === base.gen + 1 &&
-          next.fbSlot.ts > base.ts &&
-          next.fbSlot.blind === !prev.memObservedKc &&
-          next.memLoaded &&
-          next.memSlot.tok === expectedTok &&
-          next.memSlot.gen === next.fbSlot.gen &&
-          next.memSlot.ts === next.fbSlot.ts &&
-          deepEqual(next.kcSlot, prev.kcSlot) &&
-          next.memObservedKc === prev.memObservedKc,
-        `OAuthRefreshAndKeychain locked WriteStoreValue(${expectedTok}) mismatch`,
-      );
-    } else {
-      const base1 = mergeSlots(prev.kcSlot, prev.memSlot, false, false, false, next.kcSlot.ts);
-      const base2 = prev.fbPresent
-        ? mergeSlots(base1, stripBlind(prev.fbSlot), false, prev.fbSlot.blind, true, next.kcSlot.ts)
-        : base1;
-      assertCond(
-        next.kcSlot.tok === expectedTok &&
-          next.kcSlot.gen === base2.gen + 1 &&
-          next.kcSlot.ts > base2.ts &&
-          !next.fbPresent &&
-          next.memLoaded &&
-          next.memObservedKc &&
-          deepEqual(next.memSlot, next.kcSlot),
-        `OAuthRefreshAndKeychain unlocked WriteStoreValue(${expectedTok}) mismatch`,
-      );
-    }
+  validateWrite(prev, next, expectedToken) {
+    assertCond(
+      next.fileSlot.tok === expectedToken && next.fileSlot.gen === prev.fileSlot.gen + 1
+        && next.fileSlot.ts > prev.fileSlot.ts && !next.tmpPresent && next.memLoaded
+        && deepEqual(next.memSlot, next.fileSlot),
+      "OAuthRefreshAndKeychain atomic file commit mismatch",
+    );
+    return {
+      ...prev, fileSlot: next.fileSlot, memSlot: next.fileSlot, memLoaded: true,
+      tmpPresent: false, clock: Math.max(prev.clock, next.fileSlot.ts),
+    };
   },
   validateStep(prev, action, next, C) {
+    let expected;
     switch (action) {
-      case "ToggleKeychainLock":
-        assertCond(
-          next.keychainLocked === !prev.keychainLocked &&
-            deepEqual(next.kcSlot, prev.kcSlot) &&
-            next.fbPresent === prev.fbPresent &&
-            deepEqual(next.fbSlot, prev.fbSlot) &&
-            next.rotPhase === prev.rotPhase,
-          "ToggleKeychainLock mismatch",
-        );
+      case "CreateStaleTemp":
+        assertCond(!prev.tmpPresent, "CreateStaleTemp guard");
+        expected = { ...prev, tmpPresent: true, clock: prev.clock + 1 };
+        break;
+      case "ReloadStore":
+        assertCond(!prev.memLoaded, "ReloadStore guard");
+        expected = { ...prev, memLoaded: true, memSlot: prev.fileSlot, tmpPresent: false };
         break;
       case "BeginRefreshRead":
         assertCond(
-          prev.rotPhase === "idle" &&
-            prev.memLoaded &&
-            prev.memSlot.tok > 0 &&
-            next.inflightOldTok === prev.memSlot.tok &&
-            next.rotPhase === "read_saved",
-          "BeginRefreshRead mismatch",
+          prev.rotPhase === "idle" && prev.memLoaded && prev.fileSlot.tok > 0,
+          "BeginRefreshRead guard",
         );
+        expected = {
+          ...prev, inflightOldTok: prev.fileSlot.tok, memSlot: prev.fileSlot,
+          tmpPresent: false, rotPhase: "read_saved",
+        };
         break;
       case "ConsumeLocalBeforeSend":
-        assertCond(
-          prev.rotPhase === "read_saved" && next.rotPhase === "cleared_before_send",
-          "ConsumeLocalBeforeSend mismatch",
-        );
-        this.validateWriteTransition(prev, next, 0);
+        assertCond(prev.rotPhase === "read_saved", "ConsumeLocalBeforeSend guard");
+        expected = { ...this.validateWrite(prev, next, 0), rotPhase: "cleared_before_send" };
         break;
       case "NetworkFailBeforeSend":
-        assertCond(
-          prev.rotPhase === "cleared_before_send" && next.rotPhase === "idle" && next.inflightOldTok === 0,
-          "NetworkFailBeforeSend mismatch",
-        );
-        this.validateWriteTransition(prev, next, prev.inflightOldTok);
+        assertCond(prev.rotPhase === "cleared_before_send", "NetworkFailBeforeSend guard");
+        expected = {
+          ...this.validateWrite(prev, next, prev.inflightOldTok), rotPhase: "idle", inflightOldTok: 0,
+        };
         break;
-      case "SendRefreshToGateway": {
-        assertCond(prev.rotPhase === "cleared_before_send", "SendRefreshToGateway guard");
-        const expConsumed = [...new Set([...prev.consumedTokens, prev.inflightOldTok])].sort((a, b) => a - b);
+      case "SendRefreshToGateway":
         assertCond(
-          !prev.consumedTokens.includes(prev.inflightOldTok) &&
-            deepEqual(next.consumedTokens, expConsumed) &&
-            next.serverGrantGen === prev.serverGrantGen + 1 &&
-            next.inflightNewTok === prev.serverGrantGen + 1 &&
-            next.rotPhase === "received_new",
-          "SendRefreshToGateway mismatch",
+          prev.rotPhase === "cleared_before_send" && !prev.consumedTokens.includes(prev.inflightOldTok),
+          "SendRefreshToGateway guard",
         );
+        expected = {
+          ...prev,
+          consumedTokens: [...new Set([...prev.consumedTokens, prev.inflightOldTok])].sort((a, b) => a - b),
+          serverGrantGen: prev.serverGrantGen + 1,
+          inflightNewTok: prev.serverGrantGen + 1,
+          rotPhase: "received_new",
+        };
         break;
-      }
       case "SaveRenewedToken":
-        assertCond(
-          prev.rotPhase === "received_new" &&
-            next.rotPhase === "idle" &&
-            next.inflightOldTok === 0 &&
-            next.inflightNewTok === 0,
-          "SaveRenewedToken mismatch",
-        );
-        this.validateWriteTransition(prev, next, prev.inflightNewTok);
+        assertCond(prev.rotPhase === "received_new", "SaveRenewedToken guard");
+        expected = {
+          ...this.validateWrite(prev, next, prev.inflightNewTok),
+          rotPhase: "idle", inflightOldTok: 0, inflightNewTok: 0,
+        };
         break;
       case "CrashAndRestart":
-        assertCond(
-          !next.memLoaded &&
-            !next.memObservedKc &&
-            deepEqual(next.memSlot, ZERO_SLOT) &&
-            next.rotPhase === "idle" &&
-            next.inflightOldTok === 0 &&
-            next.inflightNewTok === 0 &&
-            deepEqual(next.kcSlot, prev.kcSlot) &&
-            next.fbPresent === prev.fbPresent &&
-            deepEqual(next.fbSlot, prev.fbSlot),
-          "CrashAndRestart mismatch",
-        );
+        expected = {
+          ...prev, memLoaded: false, memSlot: { ...ZERO_SLOT }, rotPhase: "idle",
+          inflightOldTok: 0, inflightNewTok: 0, clock: prev.clock + 1,
+        };
         break;
-      case "ReloadStore":
-        assertCond(!prev.memLoaded && next.memLoaded, "ReloadStore guard");
-        if (prev.keychainLocked) {
-          const exp = prev.fbPresent ? stripBlind(prev.fbSlot) : ZERO_SLOT;
-          assertCond(!next.memObservedKc && deepEqual(next.memSlot, exp), "ReloadStore locked mismatch");
-        } else {
-          const merged = prev.fbPresent
-            ? mergeSlots(prev.kcSlot, stripBlind(prev.fbSlot), false, prev.fbSlot.blind, true, next.kcSlot.ts)
-            : prev.kcSlot;
-          assertCond(
-            next.memObservedKc &&
-              !next.fbPresent &&
-              next.kcSlot.tok === merged.tok &&
-              next.kcSlot.gen === merged.gen &&
-              deepEqual(next.memSlot, next.kcSlot),
-            "ReloadStore unlocked mismatch",
-          );
-        }
+      case "IdleStutter":
+        assertCond(prev.rotPhase === "idle", "IdleStutter guard");
+        expected = prev;
         break;
       default:
         throw new Error(`Unknown OAuthRefreshAndKeychain action '${action}'`);
     }
+    assertCond(deepEqual(next, expected), `OAuthRefreshAndKeychain invalid transition '${action}'`);
     this.checkInvariants(next, C);
   },
 };
@@ -675,7 +591,7 @@ function bfsExploreJsMirror(specName, model, constants) {
   return { states: visited.size, transitions };
 }
 
-function validateTraceDoc(doc) {
+export function validateTraceDoc(doc) {
   const model = JS_PROTOCOL_MIRRORS[doc.protocol];
   assertCond(Boolean(model), `Unknown protocol '${doc.protocol}'`);
   assertCond(Array.isArray(doc.steps) && doc.steps.length >= 2, "Trace must contain >= 2 steps");
@@ -710,8 +626,7 @@ function verifyNegativeDetection(tracesByProtocol) {
 
   const oaTrace = structuredClone(tracesByProtocol.get("OAuthRefreshAndKeychain")[0]);
   const sendIdx = oaTrace.steps.findIndex((s) => s.action === "SendRefreshToGateway");
-  oaTrace.steps[sendIdx].state.kcSlot.tok = oaTrace.steps[sendIdx].state.consumedTokens[0];
-  oaTrace.steps[sendIdx].state.fbPresent = false;
+  oaTrace.steps[sendIdx].state.fileSlot.tok = oaTrace.steps[sendIdx].state.consumedTokens[0];
   expectRejected(oaTrace, "Validator failed to reject resurrected consumed token in OAuthRefreshAndKeychain");
 
   const cpTrace = structuredClone(
@@ -840,12 +755,7 @@ async function main() {
     const passedMirrors = [...mirrorOut.matchAll(/test\s+\S*formal_mirror_\S+\s+\.\.\.\s+ok/g)].length;
     assertCond(passedMirrors >= 9, `Expected >= 9 formal_mirror_* tests, saw ${passedMirrors}`);
 
-    const parsedSpecs = await Promise.all(TLA_SPECS.map(checkTlaHeadersAndReadCfg));
-    const jsMirrorStats = parsedSpecs.map((spec) => ({
-      spec: spec.specName,
-      ...bfsExploreJsMirror(spec.specName, JS_PROTOCOL_MIRRORS[spec.specName], spec.constants),
-      invariants: spec.invariants.length,
-    }));
+    const jsMirrorStats = await verifyJsMirrors();
 
     runCargoChecked(["test", "--locked", "-p", "store", "--test", "formal_trace_export"], {
       NOEXP_FORMAL_TRACE_DIR: traceDir,
@@ -967,7 +877,18 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("verify:formal failed:", err.message || err);
-  process.exitCode = 1;
-});
+export async function verifyJsMirrors() {
+  const parsedSpecs = await Promise.all(TLA_SPECS.map(checkTlaHeadersAndReadCfg));
+  return parsedSpecs.map((spec) => ({
+    spec: spec.specName,
+    ...bfsExploreJsMirror(spec.specName, JS_PROTOCOL_MIRRORS[spec.specName], spec.constants),
+    invariants: spec.invariants.length,
+  }));
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error("verify:formal failed:", err.message || err);
+    process.exitCode = 1;
+  });
+}

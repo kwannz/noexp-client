@@ -57,6 +57,38 @@ fn binary_help_and_invalid_arguments_do_not_open_storage() {
 }
 
 #[test]
+fn binary_rejects_secret_configuration_before_creating_profile_files() {
+    for (backend, code) in [
+        ("keychain", "CFG-001"),
+        ("os", "CFG-001"),
+        ("invalid", "CFG-001"),
+        ("memory", "STO-016"),
+    ] {
+        for action in ["status", "--rpc"] {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().join("unopened-profile");
+            let output = Command::new(env!("CARGO_BIN_EXE_noexp"))
+                .env_remove("NOEXP_TEST_MODE")
+                .env("NOEXP_SECRET_BACKEND", backend)
+                .arg("--db")
+                .arg(data.join("app.db"))
+                .arg(action)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(String::from_utf8_lossy(&output.stderr).contains(code));
+            if action == "--rpc" {
+                let frame: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(frame["type"], "error");
+                assert_eq!(frame["code"], code);
+            }
+            assert!(!data.exists(), "{backend}/{action} created profile files");
+        }
+    }
+}
+
+#[test]
 fn binary_status_and_rpc_empty_and_error_states_are_real_json() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();

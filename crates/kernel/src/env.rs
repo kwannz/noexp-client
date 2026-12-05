@@ -1,4 +1,6 @@
-//! The one registry of `NOEXP_*` environment variables (XC-10).
+//! 职责：集中登记和解析所有 NOEXP 环境配置（XC-10）。
+//! 边界与依赖：仅依赖标准环境读取与 kernel 错误类型，各产品入口复用同一注册表。
+//! 核心不变量：无效值明确报错，README 表与注册表同步，凭据默认使用本地文件。
 //!
 //! Every variable the Rust code reads is declared here exactly once, with its name, type,
 //! default, parse rule and a one-line description; nothing outside this file names a
@@ -170,14 +172,14 @@ impl BuildVar {
 pub const TEST_MODE: FlagVar = FlagVar {
     name: "NOEXP_TEST_MODE",
     default: false,
-    doc: "Marks a test run: the OS keychain is blocked, tool binaries are not auto-discovered and the loopback test gateway is allowed.",
+    doc: "Marks a test run: memory secret storage is allowed, tool binaries are not auto-discovered and the loopback test gateway is allowed.",
 };
 
 pub const SECRET_BACKEND: ChoiceVar = ChoiceVar {
     name: "NOEXP_SECRET_BACKEND",
-    choices: &["os", "file"],
-    default: "os (the desktop app and server); file for everything else",
-    doc: "Where the API key is stored: the OS keychain or an owner-only file beside the database.",
+    choices: &["file", "memory"],
+    default: "file",
+    doc: "Secret storage: an owner-only 0600 file beside the database; memory is available only in test mode.",
 };
 
 pub const DATA_DIR: PathVar = PathVar {

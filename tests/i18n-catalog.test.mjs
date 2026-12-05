@@ -1,3 +1,6 @@
+// 职责：验证三语目录拆分后的文本、键和占位符一致性。
+// 边界与依赖：执行真实目录合并及检查器，快照仅记录已经确认的翻译。
+// 核心不变量：各语言键完整，新增文本显式登记，删除能力不遗留误导文案。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -100,6 +103,7 @@ test.after(async () => {
 // minimumTopUpHint,signInHero} plus home.{readinessTitle,readinessRecheck,cap*,capState*,capGuide*,
 // filesCard*,workflowCard*,slashStudioHint,recipe*}.
 // P9 adds 42 keys for entity pages, notifications, mentions, history, hunks and PTY controls.
+// STO-NO-KEYCHAIN-01 replaces settings.keychainDegraded with localCredentialStorage and adds diagnose.localCredentials.
 // All previous keys and translations remain byte-for-byte unchanged.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(

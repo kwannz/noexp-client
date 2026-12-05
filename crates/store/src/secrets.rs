@@ -1,54 +1,45 @@
-//! 职责：管理应用单系统钥匙串条目（`ai.noexp.workspace`/`gateway_api_key`）、`0600` 降级文件与内存后端，内聚分槽文档与单调代际合并（`CE-04`）。
-//! 边界与依赖：位于 `crates/store`；仅依赖 `keyring`、`kernel`、`chrono`、`serde`、`serde_json`、`base64` 与 `getrandom`。
-//! 核心不变量/约束：单进程最多读取真实系统钥匙串主条目 1 次（测试模式 0 次）；按槽单调递增 `generation` 与 `updated_at_ms`，盲写降级对账自动变基，删除墓碑永不复活已吊销凭据。
+//! 职责：管理应用目录的受限密钥文件、分槽版本文档与测试内存后端。
+//! 边界与依赖：文件操作集中于本模块；依赖 kernel、serde、chrono 及标准文件锁，宫殿复用原始文件模式。
+//! 核心不变量：写锁内重读磁盘，按槽推进代际与逻辑时间；0600 临时文件同步并原子替换，失败不保留可用缓存。
 
 #![allow(unexpected_cfgs)]
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
-use kernel::{AppError, AppResult, ErrorClass, Secret, GATEWAY_ORIGIN, OFFICIAL_GATEWAY_ORIGIN};
+use kernel::{AppError, AppResult, ErrorClass, Secret, GATEWAY_ORIGIN};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub const KEYRING_SERVICE: &str = "ai.noexp.workspace";
-pub const DEFAULT_KEYRING_ACCOUNT: &str = "gateway_api_key";
-pub const FALLBACK_SECRET_FILE_NAME: &str = ".noexp_secret";
+pub const SECRET_FILE_NAME: &str = ".noexp_secret";
 pub(crate) const NEWER_DOCUMENT_CODE: &str = "STO-025";
 pub(crate) const UNREADABLE_DOCUMENT_CODE: &str = "STO-026";
 const VERSION: u64 = 1;
 const KEY_SOURCE_MANUAL: &str = "manual";
 const KEY_SOURCE_APP: &str = "app";
 
-static OS_KEYCHAIN_MAIN_READS: AtomicUsize = AtomicUsize::new(0);
-static LAST_SLOT_TIMESTAMP_MS: AtomicI64 = AtomicI64::new(0);
-
 type Doc = GatewayDocument;
-type Kp = dyn KeyringProvider;
-type St = StoreState;
 
 fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
-fn next_monotonic_ts(prev_ts: i64) -> i64 {
-    let wall = Utc::now().timestamp_millis().max(1);
-    let mut cur = LAST_SLOT_TIMESTAMP_MS.load(SeqCst);
-    loop {
-        let next = wall.max(cur + 1).max(prev_ts.saturating_add(1));
-        match LAST_SLOT_TIMESTAMP_MS.compare_exchange_weak(cur, next, SeqCst, SeqCst) {
-            Ok(_) => return next,
-            Err(actual) => cur = actual,
-        }
-    }
+fn next_monotonic_ts(prev_ts: i64) -> AppResult<i64> {
+    let logical = prev_ts.checked_add(1).ok_or_else(metadata_exhausted)?;
+    Ok(Utc::now().timestamp_millis().max(1).max(logical))
+}
+fn metadata_exhausted() -> AppError {
+    user_err(
+        "STO-028",
+        "The saved secret version cannot advance; restore a valid secret file",
+    )
 }
 fn user_err(code: &str, msg: impl Into<String>) -> AppError {
     AppError::coded(code, ErrorClass::UserFixable, msg)
@@ -120,37 +111,27 @@ pub struct GatewaySlot {
     pub oauth: Option<GatewaySignIn>,
 }
 
-pub trait KeyringProvider: Send + Sync {
-    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String>;
-    fn get_password_before_write(&self, s: &str, a: &str) -> Result<Option<String>, String> {
-        self.get_password(s, a)
-    }
-    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String>;
-    fn delete_password(&self, service: &str, account: &str) -> Result<(), String>;
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretBackendMode {
-    OsKeychain,
     File,
-    TestBlockedOsKeychain,
+    Memory,
 }
 
 impl SecretBackendMode {
     pub fn from_entrypoint_env() -> AppResult<Self> {
         let test_mode = kernel::env::TEST_MODE.get()? || cfg!(test);
-        Ok(match kernel::env::SECRET_BACKEND.get()? {
-            Some("file") => Self::File,
-            _ if test_mode => Self::TestBlockedOsKeychain,
-            _ => Self::OsKeychain,
-        })
-    }
-    pub fn from_non_entrypoint_env() -> AppResult<Self> {
-        kernel::env::TEST_MODE.get()?;
-        Ok(match kernel::env::SECRET_BACKEND.get()? {
-            Some("os") => Self::TestBlockedOsKeychain,
-            _ => Self::File,
-        })
+        match kernel::env::SECRET_BACKEND.get()? {
+            None | Some("file") => Ok(Self::File),
+            Some("memory") if test_mode => Ok(Self::Memory),
+            Some("memory") => Err(user_err(
+                "STO-016",
+                "Memory secret storage is available only in test mode",
+            )),
+            Some(_) => Err(user_err(
+                "STO-016",
+                "Use file secret storage; OS keychain storage is no longer supported",
+            )),
+        }
     }
 }
 
@@ -190,10 +171,16 @@ impl StoredSlot {
             || self.oauth.is_some();
         any_field || !self.extra.is_empty()
     }
-    fn bump(&mut self, blind: bool) {
-        self.generation = self.generation.saturating_add(1);
-        self.updated_at_ms = next_monotonic_ts(self.updated_at_ms);
+    fn bump(&mut self, blind: bool) -> AppResult<()> {
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(metadata_exhausted)?;
+        let timestamp = next_monotonic_ts(self.updated_at_ms)?;
+        self.generation = generation;
+        self.updated_at_ms = timestamp;
         self.blind_degraded = blind;
+        Ok(())
     }
     fn sign_in(&self) -> Option<GatewaySignIn> {
         self.oauth.as_ref().map(|o| GatewaySignIn {
@@ -340,7 +327,12 @@ impl GatewayDocument {
         let k = self.gateways.get(origin)?.api_key.as_deref()?.trim();
         (!k.is_empty()).then(|| k.to_string())
     }
-    pub(crate) fn merge_slot_from(&mut self, other: &Doc, own: &str, from_fb: bool) {
+    pub(crate) fn merge_slot_from(
+        &mut self,
+        other: &Doc,
+        own: &str,
+        from_fb: bool,
+    ) -> AppResult<()> {
         let Some(mut rhs) = other.gateways.get(own).cloned() else {
             let unver = self
                 .gateways
@@ -349,12 +341,12 @@ impl GatewayDocument {
             if from_fb && unver {
                 self.gateways.remove(own);
             }
-            return;
+            return Ok(());
         };
         let Some(mut lhs) = self.gateways.get(own).cloned() else {
             rhs.blind_degraded = false;
             self.gateways.insert(own.into(), rhs);
-            return;
+            return Ok(());
         };
         let plan = merge_slot_meta_core(lhs.merge_meta(), rhs.merge_meta(), from_fb);
         (lhs.blind_degraded, rhs.blind_degraded) = (false, false);
@@ -367,10 +359,14 @@ impl GatewayDocument {
             win.device_id = lose.device_id;
         }
         if plan.rebased_generation {
-            win.generation = plan.generation;
-            win.updated_at_ms = next_monotonic_ts(win.updated_at_ms.max(lose.updated_at_ms));
+            win.generation = lose
+                .generation
+                .checked_add(1)
+                .ok_or_else(metadata_exhausted)?;
+            win.updated_at_ms = next_monotonic_ts(win.updated_at_ms.max(lose.updated_at_ms))?;
         }
         self.gateways.insert(own.into(), win);
+        Ok(())
     }
     pub fn only_slot(&self, origin: &str) -> Doc {
         let mut d = Self::empty();
@@ -378,9 +374,6 @@ impl GatewayDocument {
             d.gateways.insert(origin.into(), s.clone());
         }
         d
-    }
-    pub fn is_empty(&self) -> bool {
-        self.gateways.is_empty() && self.extra.is_empty()
     }
     pub fn encode(&self) -> String {
         serde_json::to_value(self).expect("doc").to_string()
@@ -397,7 +390,7 @@ enum SlotChange<'a> {
 }
 
 impl SlotChange<'_> {
-    fn apply(self, doc: &mut Doc, origin: &str, blind: bool) {
+    fn apply(self, doc: &mut Doc, origin: &str, blind: bool) -> AppResult<()> {
         let cur = doc.gateways.get(origin);
         let is_app = cur.and_then(|s| s.key_source.as_deref()) == Some(KEY_SOURCE_APP);
         let can_clear = cur.is_some() || blind;
@@ -409,12 +402,12 @@ impl SlotChange<'_> {
                 };
                 let s = doc.slot_mut(origin);
                 (s.api_key, s.key_source) = (Some(k.trim().into()), Some(src.into()));
-                s.bump(blind);
+                s.bump(blind)?;
             }
             Self::Key(_) if can_clear => {
                 let s = doc.slot_mut(origin);
                 (s.api_key, s.key_source) = (None, None);
-                s.bump(blind);
+                s.bump(blind)?;
             }
             Self::SignIn(si) => {
                 let s = doc.slot_mut(origin);
@@ -423,13 +416,13 @@ impl SlotChange<'_> {
                     refresh_token: si.refresh_token.expose().into(),
                     extra: Map::new(),
                 });
-                s.bump(blind);
+                s.bump(blind)?;
             }
             Self::DeviceId(id) => {
                 let s = doc.slot_mut(origin);
                 if s.device_id.is_none() {
                     s.device_id = Some(id.into());
-                    s.bump(blind);
+                    s.bump(blind)?;
                 } else if blind {
                     s.blind_degraded = true;
                 }
@@ -440,15 +433,15 @@ impl SlotChange<'_> {
                 if clear_app && is_app {
                     (s.api_key, s.key_source) = (None, None);
                 }
-                s.bump(blind);
+                s.bump(blind)?;
             }
             _ => {}
         }
+        Ok(())
     }
 }
 
 enum SecretProvider {
-    Keyring(Arc<Kp>),
     File,
     RawFile,
     Memory,
@@ -460,135 +453,54 @@ enum SecretCache {
     Unloaded,
     Raw(Option<Secret>),
     Doc(Doc),
-    Unreadable(String, String),
 }
 
 #[derive(Default)]
 struct StoreState {
     cache: SecretCache,
     last_op: SecretLastOp,
-    degraded: bool,
-    observed: bool,
-    reads: usize,
 }
 
 impl StoreState {
-    fn ok(&mut self, op: &str, be: &str) {
-        let (op, backend) = (op.into(), be.into());
-        self.last_op = SecretLastOp::Succeeded { op, backend };
-    }
-    fn fail_raw(&mut self, op: &str, code: &str, detail: String) {
-        let (op, error_code) = (op.into(), code.into());
-        self.last_op = SecretLastOp::Failed {
-            op,
-            error_code,
-            detail,
-        };
-    }
-    fn fail(&mut self, op: &str, err: &AppError) {
-        if matches!(err.code(), NEWER_DOCUMENT_CODE | UNREADABLE_DOCUMENT_CODE) {
-            self.cache = SecretCache::Unreadable(err.code().into(), err.detail().into());
-        }
-        self.fail_raw(op, err.code(), err.to_string());
-    }
-    fn degrade(&mut self, fb: &Path, op: &str, detail: String) {
-        self.degraded = true;
-        tracing::warn!(code = "STO-010", fallback = %fb.display(), "{detail}");
-        self.fail_raw(op, "STO-010", detail);
-    }
-    fn parse_doc(&mut self, raw: &str, leg: &str, src: &str) -> AppResult<(Doc, bool)> {
-        Doc::parse(raw, leg).inspect_err(|err| {
-            tracing::error!(code = %err.code(), source = src, "{err}");
-            self.fail("read", err);
-        })
-    }
-    fn finish<T>(&mut self, op: &str, be: &str, res: AppResult<T>) -> AppResult<T> {
-        res.inspect(|_| self.ok(op, be))
-            .inspect_err(|e| self.fail(op, e))
-    }
-}
-
-struct OsKeyringProvider {
-    test_mode: bool,
-}
-
-impl OsKeyringProvider {
-    fn entry(&self, s: &str, a: &str) -> Result<keyring::Entry, String> {
-        assert!(
-            !self.test_mode,
-            "STO-016 run=none conversation=none: test configuration reached the OS keychain"
-        );
-        #[cfg(target_os = "linux")]
-        if std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty())
-            && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty())
-        {
-            return Err("Headless Linux session without DISPLAY/WAYLAND_DISPLAY".into());
-        }
-        keyring::Entry::new(s, a).map_err(|e| e.to_string())
-    }
-    fn read_pw(&self, s: &str, a: &str, count_main: bool) -> Result<Option<String>, String> {
-        let entry = self.entry(s, a)?;
-        if count_main && (s, a) == (KEYRING_SERVICE, DEFAULT_KEYRING_ACCOUNT) {
-            let n = OS_KEYCHAIN_MAIN_READS.fetch_add(1, SeqCst) + 1;
-            if n > 1 {
-                #[allow(unreachable_code)]
-                {
-                    let e: AppError = kernel::bug!(
-                        "STO-017",
-                        "run=none conversation=none: real OS keychain read >1 (count={n})"
-                    );
-                    return Err(e.to_string());
+    fn finish<T>(&mut self, op: &str, backend: &str, result: AppResult<T>) -> AppResult<T> {
+        match &result {
+            Ok(_) => {
+                self.last_op = SecretLastOp::Succeeded {
+                    op: op.into(),
+                    backend: backend.into(),
                 }
             }
+            Err(error) => {
+                self.cache = SecretCache::Unloaded;
+                self.last_op = SecretLastOp::Failed {
+                    op: op.into(),
+                    error_code: error.code().into(),
+                    detail: error.to_string(),
+                };
+            }
         }
-        match entry.get_password() {
-            Ok(pw) => Ok(Some(pw)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+        result
     }
 }
 
-impl KeyringProvider for OsKeyringProvider {
-    fn get_password(&self, s: &str, a: &str) -> Result<Option<String>, String> {
-        self.read_pw(s, a, true)
-    }
-    fn get_password_before_write(&self, s: &str, a: &str) -> Result<Option<String>, String> {
-        self.read_pw(s, a, false)
-    }
-    fn set_password(&self, s: &str, a: &str, secret: &str) -> Result<(), String> {
-        self.entry(s, a)?
-            .set_password(secret)
-            .map_err(|e| e.to_string())
-    }
-    fn delete_password(&self, s: &str, a: &str) -> Result<(), String> {
-        match self.entry(s, a)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-}
-
-pub struct KeyringSecretStore {
-    addr: (String, String),
-    fallback_path: PathBuf,
-    mutation: Mutex<()>,
+pub struct SecretStore {
+    secret_path: PathBuf,
     state: Mutex<StoreState>,
     provider: SecretProvider,
 }
 
-impl KeyringSecretStore {
-    fn new_with(fallback_path: PathBuf, provider: SecretProvider) -> Self {
-        let mut st = StoreState::default();
-        st.degraded = matches!(provider, SecretProvider::File | SecretProvider::RawFile);
-        if matches!(provider, SecretProvider::Memory) {
-            st.cache = SecretCache::Doc(Doc::empty());
-        }
+impl SecretStore {
+    fn new_with(secret_path: PathBuf, provider: SecretProvider) -> Self {
+        let cache = match provider {
+            SecretProvider::Memory => SecretCache::Doc(Doc::empty()),
+            _ => SecretCache::Unloaded,
+        };
         Self {
-            addr: (KEYRING_SERVICE.into(), DEFAULT_KEYRING_ACCOUNT.into()),
-            fallback_path,
-            mutation: Mutex::new(()),
-            state: Mutex::new(st),
+            secret_path,
+            state: Mutex::new(StoreState {
+                cache,
+                ..StoreState::default()
+            }),
             provider,
         }
     }
@@ -596,307 +508,249 @@ impl KeyringSecretStore {
         Self::new_with(PathBuf::new(), SecretProvider::Memory)
     }
     pub fn for_db_path(db_path: &Path) -> AppResult<Self> {
-        Self::for_db_path_with_mode(db_path, SecretBackendMode::from_non_entrypoint_env()?)
+        Self::for_db_path_with_mode(db_path, SecretBackendMode::from_entrypoint_env()?)
     }
     pub fn for_db_path_with_mode(db_path: &Path, mode: SecretBackendMode) -> AppResult<Self> {
         let dir = db_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let p = match mode {
-            SecretBackendMode::File => SecretProvider::File,
-            m => SecretProvider::Keyring(Arc::new(OsKeyringProvider {
-                test_mode: m == SecretBackendMode::TestBlockedOsKeychain,
-            })),
-        };
-        Ok(Self::new_with(dir.join(FALLBACK_SECRET_FILE_NAME), p))
+        Ok(match mode {
+            SecretBackendMode::File => {
+                Self::new_with(dir.join(SECRET_FILE_NAME), SecretProvider::File)
+            }
+            SecretBackendMode::Memory => Self::in_memory(),
+        })
     }
-    pub fn for_file_backend(fallback_path: PathBuf) -> Self {
-        tracing::debug!(code = "STO-010", fallback = %fallback_path.display(), "Configured local 0600 secret file backend");
-        Self::new_with(fallback_path, SecretProvider::RawFile)
+    pub fn for_file_backend(secret_path: PathBuf) -> Self {
+        Self::new_with(secret_path, SecretProvider::RawFile)
     }
-    // integration-test-hook: crates/store/tests/secret_configuration.rs and crates/app/tests/diagnose_keychain_truth.rs
-    pub fn with_provider(s: &str, a: &str, fb: PathBuf, p: Arc<Kp>) -> Self {
-        let mut store = Self::new_with(fb, SecretProvider::Keyring(p));
-        store.addr = (s.into(), a.into());
-        store
+    pub fn secret_path(&self) -> &Path {
+        &self.secret_path
     }
-    pub fn fallback_path(&self) -> &Path {
-        &self.fallback_path
-    }
-    // integration-test-hook: crates/store/tests/ce04_secret_slot_merge.rs
+    // integration-test-hook: crates/store/tests/ledger_secrets_props.rs
     pub fn slot_record(&self, origin: &str) -> AppResult<Option<SlotRecord<GatewaySlot>>> {
         Ok(self.read_doc()?.slot_record(origin))
     }
     fn st(&self) -> MutexGuard<'_, StoreState> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
-    fn tmp_path(&self) -> PathBuf {
-        let mut t = self.fallback_path.clone().into_os_string();
-        t.push(".tmp");
-        t.into()
+    fn sibling_path(&self, suffix: &str) -> PathBuf {
+        let mut path = self.secret_path.clone().into_os_string();
+        path.push(suffix);
+        path.into()
     }
-    fn read_fallback_file(&self) -> AppResult<Option<String>> {
-        match fs::read_to_string(&self.fallback_path) {
-            Ok(raw) => Ok(Some(raw.trim().to_string()).filter(|s| !s.is_empty())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(io_err("STO-012", "read", &self.fallback_path, e)),
+    fn parent_dir(&self) -> &Path {
+        self.secret_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    }
+    fn private_options() -> OpenOptions {
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options
+    }
+    fn restrict_file(file: &File) -> std::io::Result<()> {
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(std::io::Error::other(
+                "The secret path must be a regular file",
+            ));
         }
-    }
-    fn write_fallback(&self, val: Option<&str>) -> AppResult<()> {
-        let tmp = self.tmp_path();
-        rm_if_exists(&tmp)?;
-        let Some(key) = val else {
-            return rm_if_exists(&self.fallback_path);
-        };
-        let io = (|| -> std::io::Result<()> {
-            if let Some(p) = self
-                .fallback_path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-            {
-                fs::create_dir_all(p)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() != 1 {
+                return Err(std::io::Error::other(
+                    "The secret file must not have hard links",
+                ));
             }
-            let mut opts = OpenOptions::new();
-            opts.create_new(true).write(true);
-            #[cfg(unix)]
-            opts.mode(0o600);
-            let mut f = opts.open(&tmp)?;
-            #[cfg(unix)]
-            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-            f.write_all(key.as_bytes())?;
-            f.sync_all()?;
-            fs::rename(&tmp, &self.fallback_path)
-        })();
-        io.map_err(|e| {
-            if let Err(rm) = rm_if_exists(&tmp) {
-                tracing::warn!(code = "STO-014", error = %rm, "Failed to clean temporary secret copy");
-            }
-            io_err("STO-013", "write", &self.fallback_path, e)
-        })
-    }
-    fn read_opt_doc(&self, st: &mut St, rewrite: bool) -> AppResult<Option<Doc>> {
-        let Some(raw) = self.read_fallback_file()? else {
-            return Ok(None);
-        };
-        let (doc, legacy) = st.parse_doc(&raw, GATEWAY_ORIGIN, "fallback file")?;
-        if rewrite && legacy && !doc.is_empty() {
-            if let Err(e) = self.write_fallback(Some(&doc.encode())) {
-                tracing::warn!(code = %e.code(), error = %e, "Could not rewrite legacy fallback secret file");
-            }
-        }
-        Ok(Some(doc))
-    }
-    fn commit(&self, st: &mut St, p: &Kp, doc: &Doc, op: &str, fb: bool) -> AppResult<()> {
-        let (svc, acct) = (&self.addr.0, &self.addr.1);
-        let synced = if doc.is_empty() {
-            p.delete_password(svc, acct)
-        } else {
-            p.set_password(svc, acct, &doc.encode())
-        };
-        let Err(err) = synced else {
-            st.degraded = false;
-            st.ok(op, "os_keychain");
-            if let Err(e) = self.write_fallback(None) {
-                if fb
-                    && matches!(self.read_fallback_file(), Ok(Some(r)) if Doc::parse(&r, GATEWAY_ORIGIN).is_ok())
-                {
-                    st.cache = SecretCache::Doc(doc.clone());
-                    st.degraded = true;
-                    st.fail(op, &e);
-                    return Err(e);
-                }
-                tracing::warn!(code = "STO-014", error = %e, "Failed to retire fallback file after keychain write");
-                if !fb {
-                    st.fail("write", &e);
-                }
-            }
-            return Ok(());
-        };
-        let msg = format!("OS keychain {op} failed ({err})");
-        st.degrade(&self.fallback_path, op, msg);
-        if fb {
-            self.write_fallback(Some(&doc.only_slot(GATEWAY_ORIGIN).encode()))?;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
         Ok(())
     }
-    fn load_provider(&self, st: &mut St, p: &Kp) -> AppResult<Doc> {
-        st.reads += 1;
-        if st.reads > 1 {
-            #[allow(unreachable_code)]
-            return Err(kernel::bug!(
-                "STO-017",
-                "run=none conversation=none: keychain store read >1 (count={})",
-                st.reads
-            ));
-        }
-        if let Err(e) = rm_if_exists(&self.tmp_path()) {
-            tracing::warn!(code = %e.code(), error = %e, "{e}");
-        }
-        let Ok(stored) = p.get_password(&self.addr.0, &self.addr.1) else {
-            let msg = "OS keychain read failed; fell back to 0600 file".into();
-            st.degrade(&self.fallback_path, "read", msg);
-            return Ok(self.read_opt_doc(st, true)?.unwrap_or_else(Doc::empty));
+    fn lock_file(&self) -> AppResult<File> {
+        let lock_path = self.sibling_path(".lock");
+        let result = (|| -> std::io::Result<File> {
+            fs::create_dir_all(self.parent_dir())?;
+            let lock = Self::private_options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .open(&lock_path)?;
+            Self::restrict_file(&lock)?;
+            lock.lock()?;
+            Ok(lock)
+        })();
+        result.map_err(|error| io_err("STO-013", "lock", &lock_path, error))
+    }
+    fn sync_directory(&self) -> AppResult<()> {
+        #[cfg(unix)]
+        File::open(self.parent_dir())
+            .and_then(|dir| dir.sync_all())
+            .map_err(|error| io_err("STO-013", "sync directory for", &self.secret_path, error))?;
+        Ok(())
+    }
+    fn read_file(&self) -> AppResult<Option<String>> {
+        let mut file = match Self::private_options().read(true).open(&self.secret_path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_err("STO-012", "read", &self.secret_path, error)),
         };
-        st.observed = true;
-        let (mut doc, legacy) = match stored.as_deref() {
-            Some(r) => st.parse_doc(r, OFFICIAL_GATEWAY_ORIGIN, "keychain")?,
-            None => (Doc::empty(), false),
+        let result = (|| -> std::io::Result<String> {
+            Self::restrict_file(&file)?;
+            let mut raw = String::new();
+            file.read_to_string(&mut raw)?;
+            Ok(raw)
+        })();
+        result
+            .map(|raw| Some(raw.trim().to_owned()))
+            .map_err(|error| io_err("STO-012", "read", &self.secret_path, error))
+    }
+    // The caller holds the stable sibling lock across reading, merging, replacement and directory sync.
+    fn write_file(&self, value: Option<&str>) -> AppResult<()> {
+        let temporary = self.sibling_path(".tmp");
+        rm_if_exists(&temporary)?;
+        let Some(value) = value else {
+            rm_if_exists(&self.secret_path)?;
+            return self.sync_directory();
         };
-        let (had_fb, ignored) = match self.read_opt_doc(st, false) {
-            Ok(Some(fb)) => {
-                doc.merge_slot_from(&fb, GATEWAY_ORIGIN, true);
-                (true, None)
+        let result = (|| -> std::io::Result<()> {
+            let mut file = Self::private_options()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)?;
+            Self::restrict_file(&file)?;
+            file.write_all(value.as_bytes())?;
+            file.sync_all()?;
+            fs::rename(&temporary, &self.secret_path)
+        })();
+        if let Err(error) = result {
+            if let Err(cleanup) = rm_if_exists(&temporary) {
+                tracing::warn!(code = "STO-014", error = %cleanup, "Failed to remove temporary secret file");
             }
-            Ok(None) => (false, None),
-            Err(e) => (false, Some(e)),
-        };
-        if !legacy && !had_fb {
-            st.degraded = false;
-            match &ignored {
-                Some(e) => st.fail("read", e),
-                None => st.ok("read", "os_keychain"),
-            }
+            return Err(io_err("STO-013", "write", &self.secret_path, error));
+        }
+        self.sync_directory()
+    }
+    fn read_file_doc(&self) -> AppResult<Doc> {
+        rm_if_exists(&self.sibling_path(".tmp"))?;
+        let Some(raw) = self.read_file()? else {
+            let doc = Doc::empty();
+            self.write_file(Some(&doc.encode()))?;
             return Ok(doc);
-        }
-        self.commit(st, p, &doc, "write", false)?;
-        if let Some(e) = ignored.as_ref().filter(|_| !st.degraded) {
-            st.fail("read", e);
+        };
+        let (doc, legacy) = Doc::parse(&raw, GATEWAY_ORIGIN)?;
+        if legacy {
+            self.write_file(Some(&doc.encode()))?;
         }
         Ok(doc)
     }
-    fn loaded_doc(&self, st: &mut St, p: &Kp) -> AppResult<Doc> {
-        match &st.cache {
-            SecretCache::Doc(d) => Ok(d.clone()),
-            SecretCache::Unreadable(code, detail) => Err(user_err(code, detail.clone())),
-            _ => self
-                .load_provider(st, p)
-                .inspect(|d| st.cache = SecretCache::Doc(d.clone()))
-                .inspect_err(|e| {
-                    st.cache = SecretCache::Unreadable(e.code().into(), e.detail().into())
-                }),
-        }
-    }
     fn read_doc(&self) -> AppResult<Doc> {
-        let mut st = self.st();
-        match &self.provider {
-            SecretProvider::RawFile => Err(raw_entry_bug()),
-            SecretProvider::Memory => {
-                let d = match &st.cache {
-                    SecretCache::Doc(d) => d.clone(),
+        let mut state = self.st();
+        let backend = if matches!(self.provider, SecretProvider::Memory) {
+            "memory"
+        } else {
+            "file_0600"
+        };
+        let result = (|| {
+            let doc = match self.provider {
+                SecretProvider::RawFile => return Err(raw_entry_bug()),
+                SecretProvider::Memory => match &state.cache {
+                    SecretCache::Doc(doc) => doc.clone(),
                     _ => Doc::empty(),
-                };
-                st.ok("read", "memory");
-                Ok(d)
-            }
-            SecretProvider::File => {
-                let res = self
-                    .read_opt_doc(&mut st, true)
-                    .map(|d| d.unwrap_or_else(Doc::empty))
-                    .inspect(|d| st.cache = SecretCache::Doc(d.clone()));
-                st.finish("read", "file_0600", res)
-            }
-            SecretProvider::Keyring(p) => self.loaded_doc(&mut st, p.as_ref()),
-        }
+                },
+                SecretProvider::File => {
+                    let _lock = self.lock_file()?;
+                    self.read_file_doc()?
+                }
+            };
+            state.cache = SecretCache::Doc(doc.clone());
+            Ok(doc)
+        })();
+        state.finish("read", backend, result)
     }
-    fn with_own<T>(&self, f: impl FnOnce(&StoredSlot) -> Option<T>) -> AppResult<Option<T>> {
-        Ok(self.read_doc()?.gateways.get(GATEWAY_ORIGIN).and_then(f))
+    fn with_own<T>(&self, value: impl FnOnce(&StoredSlot) -> Option<T>) -> AppResult<Option<T>> {
+        Ok(self
+            .read_doc()?
+            .gateways
+            .get(GATEWAY_ORIGIN)
+            .and_then(value))
     }
-    fn update_kc(&self, st: &mut St, p: &Kp, ch: SlotChange<'_>, op: &str) -> AppResult<()> {
-        let mut doc = self.loaded_doc(st, p)?;
-        let Ok(stored) = p.get_password_before_write(&self.addr.0, &self.addr.1) else {
-            if !self.fallback_path.is_dir() {
-                let fb = self
-                    .read_opt_doc(st, false)
-                    .inspect_err(|e| st.fail(op, e))?;
-                if let Some(fb) = fb {
-                    doc.merge_slot_from(&fb, GATEWAY_ORIGIN, true);
+    fn changed_doc(mut doc: Doc, change: SlotChange<'_>) -> AppResult<Doc> {
+        let mut candidate = doc.only_slot(GATEWAY_ORIGIN);
+        change.apply(&mut candidate, GATEWAY_ORIGIN, false)?;
+        doc.merge_slot_from(&candidate, GATEWAY_ORIGIN, false)?;
+        Ok(doc)
+    }
+    fn update_slot(&self, change: SlotChange<'_>) -> AppResult<()> {
+        let op = if matches!(change, SlotChange::Key(None) | SlotChange::ClearAccount(_)) {
+            "delete"
+        } else {
+            "write"
+        };
+        let backend = if matches!(self.provider, SecretProvider::Memory) {
+            "memory"
+        } else {
+            "file_0600"
+        };
+        let mut state = self.st();
+        let result = (|| {
+            match self.provider {
+                SecretProvider::RawFile => {
+                    let SlotChange::Key(key) = change else {
+                        return Err(raw_entry_bug());
+                    };
+                    let _lock = self.lock_file()?;
+                    self.write_file(key)?;
+                    state.cache = SecretCache::Raw(key.map(Secret::new));
+                }
+                SecretProvider::Memory => {
+                    let doc = match &state.cache {
+                        SecretCache::Doc(doc) => doc.clone(),
+                        _ => Doc::empty(),
+                    };
+                    state.cache = SecretCache::Doc(Self::changed_doc(doc, change)?);
+                }
+                SecretProvider::File => {
+                    let _lock = self.lock_file()?;
+                    let doc = Self::changed_doc(self.read_file_doc()?, change)?;
+                    self.write_file(Some(&doc.encode()))?;
+                    state.cache = SecretCache::Doc(doc);
                 }
             }
-            ch.apply(&mut doc, GATEWAY_ORIGIN, !st.observed);
-            let msg = format!("OS keychain read before {op} failed; saved to 0600 file");
-            st.degrade(&self.fallback_path, op, msg);
-            let own = doc.only_slot(GATEWAY_ORIGIN);
-            self.write_fallback(Some(&own.encode()))
-                .inspect_err(|e| st.fail(op, e))?;
-            st.cache = SecretCache::Doc(own);
-            return Ok(());
-        };
-        st.observed = true;
-        let cached = doc;
-        doc = match stored.as_deref() {
-            Some(r) => st.parse_doc(r, OFFICIAL_GATEWAY_ORIGIN, "keychain")?.0,
-            None => Doc::empty(),
-        };
-        doc.merge_slot_from(&cached, GATEWAY_ORIGIN, false);
-        if let Ok(Some(fb)) = self.read_opt_doc(st, false) {
-            doc.merge_slot_from(&fb, GATEWAY_ORIGIN, true);
-        }
-        ch.apply(&mut doc, GATEWAY_ORIGIN, false);
-        self.commit(st, p, &doc, op, true)?;
-        st.cache = SecretCache::Doc(doc);
-        Ok(())
-    }
-    fn update_slot(&self, ch: SlotChange<'_>) -> AppResult<()> {
-        let _guard = self.mutation.lock().unwrap_or_else(|p| p.into_inner());
-        let is_del = matches!(ch, SlotChange::Key(None) | SlotChange::ClearAccount(_));
-        let op = if is_del { "delete" } else { "write" };
-        let mut st = self.st();
-        match &self.provider {
-            SecretProvider::RawFile => {
-                let SlotChange::Key(key) = ch else {
-                    return Err(raw_entry_bug());
-                };
-                let res = self
-                    .write_fallback(key)
-                    .inspect(|()| st.cache = SecretCache::Raw(key.map(Secret::new)));
-                st.finish(op, "file_0600", res)
-            }
-            SecretProvider::Memory => {
-                if let SecretCache::Doc(doc) = &mut st.cache {
-                    ch.apply(doc, GATEWAY_ORIGIN, false);
-                }
-                st.ok(op, "memory");
-                Ok(())
-            }
-            SecretProvider::File => {
-                let read = if self.fallback_path.is_dir() {
-                    Ok(None)
-                } else {
-                    self.read_opt_doc(&mut st, true)
-                };
-                let res = read.and_then(|opt| {
-                    let mut doc = opt.unwrap_or_else(Doc::empty);
-                    ch.apply(&mut doc, GATEWAY_ORIGIN, false);
-                    let enc = (!doc.is_empty()).then(|| doc.encode());
-                    self.write_fallback(enc.as_deref())
-                        .map(|()| st.cache = SecretCache::Doc(doc))
-                });
-                st.finish(op, "file_0600", res)
-            }
-            SecretProvider::Keyring(p) => self.update_kc(&mut st, p.as_ref(), ch, op),
-        }
+            Ok(())
+        })();
+        state.finish(op, backend, result)
     }
     pub fn get_api_key(&self) -> AppResult<Option<String>> {
         if matches!(self.provider, SecretProvider::RawFile) {
-            let mut st = self.st();
-            let res = self
-                .read_fallback_file()
-                .inspect(|v| st.cache = SecretCache::Raw(v.as_deref().map(Secret::new)));
-            return st.finish("read", "file_0600", res);
+            let mut state = self.st();
+            let result = (|| {
+                let _lock = self.lock_file()?;
+                rm_if_exists(&self.sibling_path(".tmp"))?;
+                let key = self.read_file()?.filter(|key| !key.is_empty());
+                state.cache = SecretCache::Raw(key.as_deref().map(Secret::new));
+                Ok(key)
+            })();
+            return state.finish("read", "file_0600", result);
         }
         Ok(self.read_doc()?.api_key(GATEWAY_ORIGIN))
     }
     pub fn get_cached_api_key(&self) -> Option<String> {
         match &self.st().cache {
-            SecretCache::Raw(c) => c.as_ref().map(|s| s.expose().to_string()),
-            SecretCache::Doc(d) => d.api_key(GATEWAY_ORIGIN),
-            SecretCache::Unloaded | SecretCache::Unreadable(..) => None,
+            SecretCache::Raw(key) => key.as_ref().map(|key| key.expose().to_owned()),
+            SecretCache::Doc(doc) => doc.api_key(GATEWAY_ORIGIN),
+            SecretCache::Unloaded => None,
         }
     }
     pub fn set_api_key(&self, key: &str) -> AppResult<()> {
-        let t = key.trim();
-        self.update_slot(SlotChange::Key((!t.is_empty()).then_some(t)))
+        let key = key.trim();
+        self.update_slot(SlotChange::Key((!key.is_empty()).then_some(key)))
     }
     pub fn delete_api_key(&self) -> AppResult<()> {
         self.update_slot(SlotChange::Key(None))
@@ -908,14 +762,14 @@ impl KeyringSecretStore {
         self.update_slot(SlotChange::SignIn(sign_in))
     }
     pub fn ensure_device_id(&self) -> AppResult<String> {
-        if let Some(id) = self.with_own(|s| s.device_id.clone())? {
+        if let Some(id) = self.with_own(|slot| slot.device_id.clone())? {
             return Ok(id);
         }
-        let mut b = [0_u8; 16];
-        getrandom::fill(&mut b).map_err(|e| AppError::Internal(e.to_string()))?;
-        let id = URL_SAFE_NO_PAD.encode(b);
-        self.update_slot(SlotChange::DeviceId(&id))?;
-        Ok(self.with_own(|s| s.device_id.clone())?.unwrap_or(id))
+        let mut bytes = [0_u8; 16];
+        getrandom::fill(&mut bytes).map_err(|error| AppError::Internal(error.to_string()))?;
+        self.update_slot(SlotChange::DeviceId(&URL_SAFE_NO_PAD.encode(bytes)))?;
+        self.with_own(|slot| slot.device_id.clone())?
+            .ok_or_else(|| bad_doc("Missing saved device identity"))
     }
     pub fn set_app_key(&self, key: &Secret) -> AppResult<()> {
         if key.is_empty() {
@@ -924,13 +778,10 @@ impl KeyringSecretStore {
         self.update_slot(SlotChange::AppKey(key.expose()))
     }
     pub fn key_source(&self) -> AppResult<Option<String>> {
-        self.with_own(|s| s.key_source.clone())
+        self.with_own(|slot| slot.key_source.clone())
     }
     pub fn clear_account(&self, clear_app_key: bool) -> AppResult<()> {
         self.update_slot(SlotChange::ClearAccount(clear_app_key))
-    }
-    pub fn is_degraded(&self) -> bool {
-        self.st().degraded
     }
     pub fn last_op(&self) -> SecretLastOp {
         self.st().last_op.clone()
@@ -940,15 +791,12 @@ impl KeyringSecretStore {
 #[cfg(test)]
 #[path = "secret_document_tests.rs"]
 mod doc_tests;
-
-#[cfg(test)]
-#[path = "secrets_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "secrets_formal_tests.rs"]
-mod formal_tests;
-
 #[cfg(kani)]
 #[path = "secrets_formal_tests.rs"]
 mod formal_kani;
+#[cfg(test)]
+#[path = "secrets_formal_tests.rs"]
+mod formal_tests;
+#[cfg(test)]
+#[path = "secrets_tests.rs"]
+mod tests;

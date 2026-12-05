@@ -1,27 +1,27 @@
 # 修复台账全量处置与属性测试映射表（Phase 8A + 后续整合）
 
-> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`358 / 358`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
+> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`359 / 359`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
 
 ## 1. 提取口径与双向对账说明
 
 - **基线演进对账（`269 -> 325`）：** 阶段 0 规划基线（`main @ 39cab433`）统计为 `269` 个编号（历史主表 `86` 条 + 历史集成块未拆分行 `20` 条 + 详细 H3 条目 `163` 条）。经阶段 2–7 落地新增 `45` 条台账（`STO-SQUASH-01` 至 `GIT-DIFF-01`），并将集成块复合单元格（`UI-Audit-1 / UI-Audit-7`、`B-Files-1/2`）、尾随集成项（`SEC-F4b-1`、`DESK-URL`）及具备独立锚点/四级标题的子编号（`CREAO-UI-01a..d`、`INFRA-01c`、`XC-07b`、`XC-07c`）全部逐一展开后，Phase 8A 交接时 `docs/fix-ledger.md` 唯一台账编号总数为 **`325` 条**（历史主表 `86` + 历史集成块 `22` + 详细 H3/H4/子条目 `217` = `325`）。文首 `GW-01..GATE-01` 共 `16` 个顶层需求分组索引号属于需求目录而非台账条目；同一编号的多轮修复小节（如 `#alias-del-01-desktop-model`、`#*-fix`、`#plat-update-01-regression`）均合并归入对应主编号并在说明列显式标注锚点。
 - **四桶诚实处置定义（`bucket`）：**
-  - `property`（**`80` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
+  - `property`（**`81` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
   - `contract`（**`207` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
   - `static`（**`36` 条**）：由 `node scripts/check.mjs --strict`（22 项阻断级静态门禁）、`scripts/metrics.mjs`、`rustfmt` 或编译期特性门禁在构建/提交前静态阻断的架构与治理约束。
   - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；表中指向当前磁盘上真实存在的相关契约或静态门禁，并逐项说明其覆盖范围。编号与载体映射完整不代表历史功能全部通过；当前未承接的自动压缩与超窗恢复能力见 `CTX-TRIG-01`、`CTX-OVF-01`。
 
-Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`、`P9-PTY-STREAM`、`P9-CLI-HARDEN`、`P9-GATE-MIGRATION`、`P9-CLI-INPUT`、`P9-HISTORY-ERROR`、`P9-HISTORY-UI-WAIT`、`P9-BINDINGS-VERIFY`、`P9-MEMORY-BENCH`、`P9-ASK-SNAPSHOT`、`P9-MEMORY-ISOLATION`、`P9-CONTEXT-ROLE`、`P9-UI-NAVIGATION`、`P9-WORKFLOW-SNAPSHOT`，整合另新增 `SSH-CLOSE-01`、`SSH-OWNED-01`、`SSH-SHUTDOWN-01`，当前合计 358 条。
+Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`、`P9-PTY-STREAM`、`P9-CLI-HARDEN`、`P9-GATE-MIGRATION`、`P9-CLI-INPUT`、`P9-HISTORY-ERROR`、`P9-HISTORY-UI-WAIT`、`P9-BINDINGS-VERIFY`、`P9-MEMORY-BENCH`、`P9-ASK-SNAPSHOT`、`P9-MEMORY-ISOLATION`、`P9-CONTEXT-ROLE`、`P9-UI-NAVIGATION`、`P9-WORKFLOW-SNAPSHOT`，整合另新增 `SSH-CLOSE-01`、`SSH-OWNED-01`、`SSH-SHUTDOWN-01`，本地密钥存储新增 `STO-NO-KEYCHAIN-01`，当前合计 359 条。
 
 ## 2. 分类汇总统计
 
 | 统计维度 | 桶 / 类别名称 | 条目数 |
 |---|---|---:|
-| 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 80 |
+| 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 81 |
 | 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 207 |
 | 处置桶 `static` | `pnpm check` 22 项阻断规则与代码预算门禁 | 36 |
 | 处置桶 `retired` | 随旧内核/旧迁移删除退役（保留现存相关验证载体） | 35 |
-| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **358** |
+| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **359** |
 
 | 类别编号 | 十大 Bug 类别 | 条目数 | Phase 8 核心属性测试套件 |
 |---|---|---:|---|
@@ -31,12 +31,12 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 4 | 类别 4：运行生命周期、取消与资源清理 | 26 | `crates/app/tests/kernel_contract.rs`、`tests/props/run-contract.test.mjs` |
 | 5 | 类别 5：并发、顺序与前端竞态 | 17 | `tests/props/run-store.prop.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 6 | 类别 6：安全、沙箱隔离、SSRF 与脱敏 | 38 | `crates/kernel/tests/ledger_redact_props.rs`、`crates/core/tests/ledger_security_props.rs` |
-| 7 | 类别 7：密钥、系统钥匙串与 OAuth 生命周期 | 14 | `crates/store/tests/ledger_secrets_props.rs` |
+| 7 | 类别 7：密钥文件与 OAuth 生命周期 | 15 | `crates/store/tests/ledger_secrets_props.rs` |
 | 8 | 类别 8：SSH、浏览器（Ego）、cua-driver、终端与 Git 驱动 | 43 | `crates/drivers/tests/ledger_drivers_props.rs`、`crates/net/tests/ledger_net_props.rs` |
 | 9 | 类别 9：UI 状态、GTM 恢复、斜杠命令、草稿、LAN 与三语 i18n | 98 | `tests/props/ledger-ui-props.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 10 | 类别 10：架构边界与治理规则 | 58 | `scripts/check.mjs`（22/22 阻断门禁）、`scripts/metrics.mjs` |
 
-## 3. 全量 358 条台账逐项处置映射表
+## 3. 全量 359 条台账逐项处置映射表
 
 | 台账编号 | 类别 | 处置桶 | 验证载体（磁盘实存文件 `::` 测试或门禁标识） | 处置与不变量说明 |
 |---|---:|---|---|---|
@@ -71,7 +71,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `S-01` | 6 | `contract` | `tests/artifact-sandbox.test.mjs::sandbox` | 预览 iframe 与新开视图严格同源隔离，禁止调用宿主特权命令 |
 | `S-02` | 6 | `contract` | `crates/server/tests/integration_cases/http_shell.rs::preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety` | 桌面与 Web 壳强制非空 CSP 安全响应头与静态资源路径安全 |
 | `S-03` | 6 | `property` | `crates/drivers/tests/ledger_drivers_props.rs::prop_browser_handed_off_zero_auto_action` | ego 驱动仅接受结构化受限动作模板，严禁向模型开放任意 eval |
-| `S-04` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_single_read_atomic_0600_and_monotonic_oauth_merge` | 网关密钥仅存系统钥匙串或原子 0600 降级文件，前端仅见脱敏摘要 |
+| `S-04` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_atomic_0600_and_monotonic_oauth_merge` | 网关密钥仅存原子 0600 本地文件，前端仅见脱敏摘要 |
 | `S-05` | 6 | `retired` | `crates/server/tests/integration_cases/server_lan_and_auth.rs::lan` | 随阶段 2 整删 vite.config.ts 开放网关代理退役；默认仅绑 127.0.0.1 |
 | `S-06` | 8 | `property` | `crates/drivers/tests/ledger_drivers_props.rs::prop_ssh_unknown_vs_changed_classification_and_untouched_known_hosts` | 全面切换本机 OpenSSH 受控连接态探测，禁止前端伪造已连接态 |
 | `S-07` | 8 | `property` | `crates/drivers/tests/ledger_drivers_props.rs::prop_ssh_unknown_vs_changed_classification_and_untouched_known_hosts` | 恒定 StrictHostKeyChecking=yes，未知指纹未获审批绝不写入 known_hosts |
@@ -179,7 +179,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `ACCT-PLAN-01` | 7 | `contract` | `crates/net/tests/account_oauth.rs::oauth` | NOEXP 账户 OAuth PKCE 登录与设备凭据生命周期契约 |
 | `ACCT-LIVE-01` | 7 | `contract` | `crates/net/tests/account_lifecycle.rs::account` | 现有网关 Key 与账户摘要、模型目录全链路打通 |
 | `ACCT-BAL-01` | 9 | `property` | `tests/props/gtm-and-streaming.prop.test.mjs::[PROP-GTM-ACCOUNT]` | 彻底移除写死 0 美元假字段，仅从网关真实账户接口渲染余额 |
-| `STO-DOC-01` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_single_read_atomic_0600_and_monotonic_oauth_merge` | 单一系统钥匙串条目 v1 结构化 JSON 文档读写与旧纯文本升级 |
+| `STO-DOC-01` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_atomic_0600_and_monotonic_oauth_merge` | 本地密钥文件 v1 结构化 JSON 文档读写与旧文件纯文本升级 |
 | `EXT-OPEN-01` | 8 | `contract` | `crates/drivers/tests/open_launcher.rs::open` | 外部链接启动统一收敛至 drivers 唯一安全启动器 |
 | `WS-CKPT-01` | 8 | `property` | `crates/app/tests/hotpath_speed_props.rs::proptest_lazy_checkpoint_materializes_at_most_once_strictly_before_first_mutating_tool` | Git 回合检查点异常只记运行诊断轨迹，不阻断纯问答主流程 |
 | `SRV-ISO-01` | 1 | `contract` | `crates/app/tests/integration_cases/isolated_desktop_profile.rs::relative_override_fails_before_selecting_a_system_profile` | 指定显式独立数据路径时严禁读取或导入真实用户旧目录 |
@@ -219,7 +219,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `HOTSPOT-I18N-02` | 9 | `contract` | `tests/i18n-catalog.test.mjs::catalog` | i18n 目录测试校验结构与命名空间完整性，不写死脆弱键总数 |
 | `LEGACY-DEL-01a` | 1 | `retired` | `crates/app/tests/integration_cases/isolated_desktop_profile.rs::profile` | 删除旧 Prism 应用目录自动迁移，仅认 ai.noexp.workspace 标准目录 |
 | `LEGACY-DEL-01b` | 9 | `retired` | `scripts/check.mjs::ui-internal-terms` | 删除 prism-* 本地存储键双写与读取，规则 8 阻断旧前缀回流 |
-| `LEGACY-DEL-01c` | 7 | `retired` | `crates/store/tests/secret_configuration.rs::gateway_api_key` | 删除按路径哈希钥匙串账户迁移，固定唯一 gateway_api_key 账户 |
+| `LEGACY-DEL-01c` | 7 | `retired` | `crates/store/tests/secret_configuration.rs::separate_instances_read_current_disk_state_and_never_reuse_a_deleted_key` | 历史按路径哈希钥匙串迁移已退役；现存验证覆盖同目录共享文件与撤销读取 |
 | `LEGACY-DEL-01d` | 1 | `retired` | `crates/store/src/migrations/tests.rs::fresh_open_initializes_canonical_baseline_and_roundtrips_all_domain_tables` | 删除 SQLite 明文 api_key 列迁移步骤，基线 DDL 零明文密钥列 |
 | `LEGACY-DEL-01e` | 8 | `retired` | `crates/drivers/tests/checkpoint_head_state.rs::checkpoint` | 删除旧 refs/noexp-checkpoints/* 引用迁移 |
 | `LEGACY-DEL-01f` | 8 | `retired` | `crates/app/tests/integration_cases/palace_key_file.rs::palace` | 删除旧版记忆宫殿散落文件自动迁移 |
@@ -302,7 +302,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `NC-CL-06` | 7 | `contract` | `crates/net/tests/account_bootstrap.rs::bootstrap` | OAuth 登录后自动为当前设备领取 App Key 并写入当前网关槽 |
 | `NC-CL-10` | 7 | `contract` | `crates/app/tests/noexp_sign_in.rs::sign_in` | NOEXP 账户登录、刷新与退出全生命周期验收归一 |
 | `NC-CL-10-BINDINGS` | 10 | `contract` | `crates/app/tests/export_bindings.rs::export_all_ts_bindings` | 账户返回结构纳入 ts-rs 单文件 bindings.ts 零漂移校验 |
-| `NC-CL-07/08` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_single_read_atomic_0600_and_monotonic_oauth_merge` | 账户摘要、refresh_token 单次轮换与退出清理共享单调槽位生命周期（#nc-cl-07-08） |
+| `NC-CL-07/08` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_atomic_0600_and_monotonic_oauth_merge` | 账户摘要、refresh_token 单次轮换与退出清理共享单调槽位生命周期（#nc-cl-07-08） |
 | `NC-CL-08-GRANT-01` | 7 | `contract` | `crates/app/tests/noexp_sign_in/refresh_failures.rs::refresh` | 瞬时网络失败保留本地登录态，仅已发送且作废授权清除本地令牌 |
 | `NC-CL-08-READ-01` | 7 | `contract` | `crates/app/tests/noexp_sign_in/storage_reads.rs::read` | 安全存储读取失败精确报读错码，绝不误报为凭据无法保存（ACC-037） |
 | `NC-CL-09` | 9 | `contract` | `tests/account-settings-transport.test.mjs::account` | 桌面与 Web 双壳账户设置展示及保存边界一致 |
@@ -320,7 +320,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `TEST-CLEANUP-01` | 4 | `contract` | `tests/cleanup-resources.test.mjs::cleanupResources` | 测试资源严格按 LIFO 逆序释放，单步抛错不中断其余资源回收 |
 | `REL-GH-01` | 10 | `contract` | `tests/update-release.test.mjs::release` | 签名安装包与更新清单发布至 GitHub Releases 工作流校验 |
 | `STO-SQUASH-01` | 1 | `property` | `crates/store/src/migrations/tests.rs::property_arbitrary_schema_mutations_always_archive_within_parent_and_rebuild_canonical` | 52 个历史迁移压平为单一基线 DDL，任意漂移旧库自动 .bak 归档重建（取代 CE-01） |
-| `STO-CE04-01` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_single_read_atomic_0600_and_monotonic_oauth_merge` | SlotRecord<T> 单调代际合并根除钥匙串解锁抹除与已吊销 refresh_token 复活（CE-04） |
+| `STO-CE04-01` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_atomic_0600_and_monotonic_oauth_merge` | SlotRecord<T> 单调代际合并保留；文件实例重读不复活已吊销 refresh_token（CE-04） |
 | `GWA-WS-02` | 2 | `property` | `crates/net/tests/ledger_net_props.rs::prop_ws_pool_key_strict_four_tuple_isolation` | WebSocket 跨回合续接严格绑定请求 model，模型切换绝不错用旧连接（CE-11a） |
 | `GWA-WS-03` | 2 | `property` | `crates/net/tests/ledger_net_props.rs::prop_ws_pool_key_strict_four_tuple_isolation` | WebSocket 连接池严格隔离 prompt_cache_key 与辅助请求通道（CE-11b） |
 | `OUT-CONT-02` | 2 | `retired` | `crates/app/tests/kernel_contract.rs::contract_c_compaction_and_attachments_proptest` | 阶段 2 修复旧 responses 续写 \|= 累积（CE-11c），阶段 3 随旧续写器退役并由 pi 压缩契约承接 |
@@ -336,7 +336,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `PI-CORE-01` | 10 | `static` | `scripts/check.mjs::pi-sidecar` | pnpm check 规则 22 锁定官方 pi v1.7.0 清单、SHA-256 摘要与许可证完整性 |
 | `PI-EXT-01` | 6 | `property` | `tests/pi-extension.test.mjs::property: tool_call and user_bash never fail-open` | 首方受控 sidecar/pi-extension/noexp.ts 扩展与 kernel::pi fail-closed 协议契约 |
 | `PI-DRV-01` | 6 | `contract` | `crates/drivers/tests/pi_driver_tests.rs::sha256` | drivers::pi 二进制 SHA-256 强校验、OS 双沙箱隔离、LF 分帧与温进程池 |
-| `PI-NET-01` | 2 | `contract` | `crates/net/tests/pi_gateway_proxy.rs::bearer` | PiGatewayProxy 单回合随机令牌鉴权、钥匙串凭据注入与旁路 usage 采集 |
+| `PI-NET-01` | 2 | `contract` | `crates/net/tests/pi_gateway_proxy.rs::bearer` | PiGatewayProxy 单回合随机令牌鉴权、Rust 内存凭据注入与旁路 usage 采集 |
 | `PI-STORE-01` | 3 | `property` | `crates/store/tests/integration_cases/pi_sessions_migration.rs::proptest_branching_export_chunked_incremental_and_rebuild_equivalence` | Tier-1 pi JSONL v3 真相源、Tier-2 SQLite 增量投影与存量分支会话无损迁移 |
 | `PI-APP-01` | 4 | `property` | `crates/app/tests/kernel_contract.rs::contract_d_secret_isolation_and_plan_mode_proptest` | crates/app/src/pi 混合运行时全量接线并通过四大黑盒运行契约 |
 | `PI-RETIRE-01` | 10 | `static` | `scripts/check.mjs::test-only-exports` | 退役逾 3.4 万行旧自研 Rust 运行循环与 McpStdioPluginHost，静态门禁防残留 |
@@ -398,3 +398,4 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `P9-UI-NAVIGATION` | 9 | `contract` | `tests/chromium-navigation.test.mjs::[P9-UI-NAVIGATION]`、`tests/ssh-environment-real.test.mjs::at 390px the real app switches` | 真实延迟 HTTP 证明导航确认不能代替新文档加载；保持 SSH 窄屏操作及持久化断言 |
 | `SSH-SHUTDOWN-01` | 8 | `contract` | `crates/server/tests/cli_shutdown_ssh.rs::normal_reply_closes_ssh_with_a_retained_context`、`crates/server/tests/cli_shutdown_ssh.rs::error_closes_ssh_with_a_retained_context`、`crates/server/tests/cli_shutdown_ssh.rs::concurrent_shutdowns_of_two_busy_profiles_complete_without_deadlock`、`crates/server/tests/cli_shutdown_ssh.rs::http_shutdown_cancels_ssh_before_waiting_for_its_inflight_handler` | 外壳退出取消并等待真实 SSH 命令，关闭主连接后才返回；首次隐式连接失败或取消也登记归属，保留上下文副本不泄漏 |
 | `P9-WORKFLOW-SNAPSHOT` | 5 | `contract` | `tests/workflow-snapshots-real.test.mjs::[P9-WORKFLOW-SNAPSHOT]`、`tests/creao-workflow-run-real.test.mjs::[CREAO-12]`、`tests/pending-asks-real.test.mjs::[P9-ASK-SNAPSHOT]` | 真实快照与事件、四类计划变更乱序时保留任务与其他会话，旧成功或错误不回退新状态，返回值读取当前计划且失败可见 |
+| `STO-NO-KEYCHAIN-01` | 7 | `property` | `crates/store/tests/ledger_secrets_props.rs::prop_slot_isolation_atomic_0600_and_monotonic_oauth_merge`、`crates/store/tests/no_keychain.rs::independent_file_writers_preserve_every_committed_generation`、`crates/store/tests/secret_configuration.rs::unsupported_secret_backends_are_rejected_before_opening_storage` | 唯一本地 0600 文件、锁内重读与原子同步；代际/墓碑不丢失，读取失败清缓存，旧后端配置拒绝，零 OS 凭据调用 |

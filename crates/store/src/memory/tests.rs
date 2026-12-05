@@ -272,12 +272,21 @@ fn palace_secret_store_keeps_one_restricted_file_per_palace() {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect();
-    assert_eq!(files.len(), 1, "one secret file per palace: {files:?}");
+    let secret_path = dir.path().join(".noexp_palace_palace-qdrant.secret");
+    let lock_path = dir.path().join(".noexp_palace_palace-qdrant.secret.lock");
+    assert_eq!(files.len(), 2, "one secret and its stable lock: {files:?}");
+    assert_eq!(
+        std::fs::read_to_string(&secret_path).unwrap(),
+        "qdr-secret-key-999"
+    );
+    assert!(std::fs::read(&lock_path).unwrap().is_empty());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&files[0]).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        for path in [&secret_path, &lock_path] {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
     let reopened = PalaceSecretStore::new(dir.path());
     assert_eq!(
@@ -295,7 +304,8 @@ fn palace_secret_store_keeps_one_restricted_file_per_palace() {
         .expect("delete secret");
     assert!(secrets.get_api_key("palace-qdrant").unwrap().is_none());
     assert!(reopened.get_api_key("palace-qdrant").unwrap().is_none());
-    assert!(!files[0].exists());
+    assert!(!secret_path.exists());
+    assert!(std::fs::read(lock_path).unwrap().is_empty());
 }
 
 fn memory_columns(path: &std::path::Path) -> Vec<String> {

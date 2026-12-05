@@ -1,3 +1,6 @@
+//! 职责：验证真实 SQLite、配置、消息树、输出归属和本地密钥文件的存储行为。
+//! 边界与依赖：使用 store 正式入口及临时数据库，不访问用户数据目录或系统凭据。
+//! 核心不变量：持久化与重新打开结果一致，删除保持归属隔离，密钥不进入 SQLite。
 use tempfile::tempdir;
 
 use crate::SqliteStore;
@@ -93,7 +96,7 @@ fn schema_init_config_balance_and_presets() {
     assert!(persisted.has_api_key);
     assert_eq!(persisted.api_key_hint.as_deref(), Some("sk-...2345"));
 
-    // Clean up test credential from host keychain/fallback.
+    // Remove the credential from this temporary test directory.
     let mut cleared = persisted;
     cleared.api_key.clear();
     cleared.has_api_key = false;
@@ -619,86 +622,32 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
 }
 
 #[test]
-fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
-    use std::sync::Arc;
-
-    use crate::{KeyringProvider, KeyringSecretStore};
-
-    struct UnavailableKeyring;
-
-    impl KeyringProvider for UnavailableKeyring {
-        fn get_password(&self, _service: &str, _account: &str) -> Result<Option<String>, String> {
-            Err("D-Bus secret service unavailable".to_string())
-        }
-
-        fn set_password(
-            &self,
-            _service: &str,
-            _account: &str,
-            _secret: &str,
-        ) -> Result<(), String> {
-            Err("D-Bus secret service unavailable".to_string())
-        }
-
-        fn delete_password(&self, _service: &str, _account: &str) -> Result<(), String> {
-            Err("D-Bus secret service unavailable".to_string())
-        }
-    }
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("degraded.db");
-    let fallback_path = dir.path().join(".noexp_secret");
-    let backend = Arc::new(KeyringSecretStore::with_provider(
-        "ai.noexp.workspace",
-        "degraded_test",
-        fallback_path.clone(),
-        Arc::new(UnavailableKeyring),
-    ));
-
-    let store = SqliteStore::open_with_secret_backend(&db_path, backend).expect("open store");
-    let mut cfg = store.get_config().expect("get initial config");
-    assert!(
-        cfg.keychain_degraded,
-        "unavailable keyring must surface keychain_degraded=true"
-    );
-
-    cfg.api_key = "sk-fallback-secret-7777".to_string();
-    let saved = store.save_config(&cfg).expect("save via fallback");
-    assert!(saved.keychain_degraded);
+fn s04_local_secret_file_is_primary_private_and_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("local.db");
+    let store =
+        SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).unwrap();
+    let mut config = store.get_config().unwrap();
+    assert!(!config.keychain_degraded);
+    config.api_key = "local-test-secret-7777".into();
+    let saved = store.save_config(&config).unwrap();
     assert!(saved.has_api_key);
-    assert_eq!(saved.api_key, "sk-fallback-secret-7777");
-    assert_eq!(saved.api_key_hint.as_deref(), Some("sk-...7777"));
-    assert!(
-        fallback_path.exists(),
-        "fallback secret file must be created"
-    );
-
+    assert!(!saved.keychain_degraded);
+    assert_eq!(saved.api_key_hint.as_deref(), Some("loc...7777"));
+    let path = dir.path().join(".noexp_secret");
+    assert!(path.is_file());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&fallback_path)
-            .expect("metadata")
-            .permissions()
-            .mode()
-            & 0o777;
         assert_eq!(
-            mode, 0o600,
-            "fallback secret file must enforce 0600 permissions"
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
-
-    // Reopening with the same degraded provider reads the secret back from the 0600 file.
     drop(store);
-    let backend2 = Arc::new(KeyringSecretStore::with_provider(
-        "ai.noexp.workspace",
-        "degraded_test",
-        fallback_path.clone(),
-        Arc::new(UnavailableKeyring),
-    ));
-    let reopened = SqliteStore::open_with_secret_backend(&db_path, backend2).expect("reopen store");
-    let reloaded = reopened.get_config().expect("reload config");
-    assert!(reloaded.keychain_degraded);
-    assert_eq!(reloaded.api_key, "sk-fallback-secret-7777");
+    let reopened =
+        SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).unwrap();
+    assert_eq!(reopened.get_config().unwrap().api_key, config.api_key);
 }
 
 #[test]

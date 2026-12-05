@@ -6,9 +6,11 @@
 //! `cargo test -p store --features kernel/gray-gateway`; the official build runs it too.
 use kernel::{DEFAULT_GATEWAY_URL, GATEWAY_IS_GRAY};
 use rusqlite::Connection;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use store::{KeyringProvider, KeyringSecretStore, SecretBackendMode, SqliteStore};
+use std::sync::Arc;
+use store::{SecretBackendMode, SecretStore, SqliteStore};
+
+#[path = "../support/secret_files.rs"]
+mod secret_files;
 
 /// The URL a build that is *not* this one wrote into `global_config.gateway_base_url`.
 fn other_build_gateway_url() -> &'static str {
@@ -101,82 +103,35 @@ fn gray_and_official_builds_keep_separate_default_data_directories_and_locks() {
     );
 }
 
-/// The single keychain entry, held in memory: tests never reach the user's real keychain.
-#[derive(Default)]
-struct Keychain {
-    entries: Mutex<HashMap<(String, String), String>>,
-}
-
-impl KeyringProvider for Keychain {
-    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-        let key = (service.to_string(), account.to_string());
-        Ok(self.entries.lock().unwrap().get(&key).cloned())
-    }
-
-    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-        let key = (service.to_string(), account.to_string());
-        self.entries.lock().unwrap().insert(key, secret.to_string());
-        Ok(())
-    }
-
-    fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-        let key = (service.to_string(), account.to_string());
-        self.entries.lock().unwrap().remove(&key);
-        Ok(())
-    }
-}
-
 #[test]
-fn both_builds_keep_their_key_in_their_own_slot_of_the_single_keychain_entry() {
+fn both_builds_keep_their_key_in_their_own_slot_of_the_single_secret_file() {
     let other_origin = other_build_gateway_url().trim_end_matches("/v1");
-    let keychain = Arc::new(Keychain::default());
-    keychain
-        .set_password(
-            "ai.noexp.workspace",
-            "gateway_api_key",
-            &serde_json::json!({"v": 1, "gateways": {other_origin: {"api_key": "sk-other-build"}}})
-                .to_string(),
-        )
-        .unwrap();
     let dir = tempfile::tempdir().expect("temporary data directory");
     let db = dir.path().join("state.sqlite3");
-    let secrets = Arc::new(KeyringSecretStore::with_provider(
-        "ai.noexp.workspace",
-        "gateway_api_key",
-        dir.path().join(".noexp_secret"),
-        Arc::clone(&keychain) as Arc<dyn KeyringProvider>,
-    ));
-    let app = SqliteStore::open_with_secret_backend(&db, secrets).expect("open");
-    let cfg = app.get_config().expect("config");
+    let secrets = SecretStore::for_db_path_with_mode(&db, SecretBackendMode::File).unwrap();
+    let path = secrets.secret_path().to_owned();
+    let peer = serde_json::json!({"api_key": "sk-other-build"});
+    secret_files::write_document(
+        &path,
+        &serde_json::json!({"v": 1, "gateways": {other_origin: peer.clone()}}),
+    );
+    let app = SqliteStore::open_with_secret_backend(&db, Arc::new(secrets)).expect("open");
+    let config = app.get_config().expect("config");
     assert!(
-        !cfg.has_api_key,
+        !config.has_api_key,
         "the other build's key is never this build's"
     );
-
     let saved = app
         .save_config(&kernel::GlobalConfig {
             api_key: "sk-this-build".into(),
-            ..cfg
+            ..config
         })
         .expect("save key");
     assert!(saved.has_api_key);
-    assert!(
-        !saved.keychain_degraded,
-        "a working keychain is not degraded"
-    );
-    assert!(
-        !dir.path().join(".noexp_secret").exists(),
-        "no secret file while the keychain works"
-    );
-    let entries = keychain.entries.lock().unwrap().clone();
-    assert_eq!(entries.len(), 1, "one keychain entry for both builds");
-    let document: serde_json::Value =
-        serde_json::from_str(entries.values().next().unwrap()).unwrap();
+    assert!(path.is_file());
+    let document = secret_files::read_document(&path);
     assert_eq!(document["v"], 1);
-    assert_eq!(
-        document["gateways"][other_origin],
-        serde_json::json!({"api_key": "sk-other-build"})
-    );
+    assert_eq!(document["gateways"][other_origin], peer);
     assert_eq!(
         document["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
         "sk-this-build"
@@ -195,4 +150,15 @@ fn both_builds_keep_their_key_in_their_own_slot_of_the_single_keychain_entry() {
             .unwrap()
             > 0
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    drop(app);
+    let reopened = SqliteStore::open_with_secret_mode(&db, SecretBackendMode::File).unwrap();
+    assert_eq!(reopened.get_config().unwrap().api_key, "sk-this-build");
 }

@@ -1,5 +1,5 @@
 /**
- * 职责：居中全局设置模态框（外观主题预设、网关连通性测试、NOEXP 账户与系统钥匙串 API Key、默认模型同步、模型路由、上下文压缩、桌面更新与权限沙箱）。
+ * 职责：居中全局设置模态框（外观、网关、NOEXP 账户与本地凭据、模型、压缩、桌面更新与权限）。
  * 边界与依赖：归属 `src/features/settings/`，组合同模块各设置分区组件与 `@/ui/primitives`。
  * 核心不变量/约束：未保存变更关闭时强制二次确认（D-04）；API Key 明文与网关测试状态在重新打开时通过 `useLayoutEffect` 同步复位。
  */
@@ -378,11 +378,9 @@ export function SettingsDrawer({
             placeholder={t(draft.hasApiKey && !draft.apiKey ? "settings.keyReplacePlaceholder" : "settings.apiKeyPlaceholder")}
             className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 transition-colors" />
           {saveError && <SaveErrorNotice error={saveError.error} />}
-          {draft.keychainDegraded && (
-            <div className="rounded-lg border border-accent-warm/35 bg-[var(--accent-warm-soft)] px-2.5 py-1.5 text-[11px] text-accent-warm flex items-start gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" /><span>{t("settings.keychainDegraded")}</span>
-            </div>
-          )}
+          <p className="text-[11px] text-ink-muted flex items-start gap-1.5">
+            <Shield className="h-3.5 w-3.5 shrink-0 mt-0.5" /><span>{t("settings.localCredentialStorage")}</span>
+          </p>
         </div>
 
         <div className="space-y-1.5">

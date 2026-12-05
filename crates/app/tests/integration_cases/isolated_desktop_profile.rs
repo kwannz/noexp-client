@@ -13,20 +13,12 @@ fn explicit_profile_stores_credentials_in_its_own_directory() {
         panic!("system directory requested")
     })
     .unwrap();
-    let (_lock, ctx) = profile
-        .open(|| {
-            Err(kernel::AppError::InvalidInput(
-                "system backend requested".into(),
-            ))
-        })
-        .expect("isolated startup needs no system backend");
+    let (_lock, ctx) = profile.open(|| Ok(SecretBackendMode::File)).unwrap();
     let marker = uuid::Uuid::new_v4().to_string();
     let mut config = ctx.get_config().unwrap();
     config.api_key = marker.clone();
     ctx.store.save_config(&config).unwrap();
-    assert!(root
-        .join(store::secrets::FALLBACK_SECRET_FILE_NAME)
-        .is_file());
+    assert!(root.join(store::secrets::SECRET_FILE_NAME).is_file());
     drop(ctx);
     let reopened = SqliteStore::open_with_secret_mode(
         root.join(store::DEFAULT_DB_FILE_NAME),
@@ -42,4 +34,26 @@ fn relative_override_fails_before_selecting_a_system_profile() {
         panic!("unexpected system selection")
     });
     assert!(result.is_err());
+}
+
+#[test]
+fn explicit_profile_rejects_invalid_secret_configuration_before_creating_data() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("invalid");
+    let profile = DesktopProfile::resolve(Some(root.clone().into_os_string()), || {
+        panic!("system directory requested")
+    })
+    .unwrap();
+    let error = profile
+        .open(|| {
+            Err(kernel::AppError::coded(
+                "CFG-001",
+                kernel::ErrorClass::UserFixable,
+                "Unsupported secret backend: keychain",
+            ))
+        })
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), "CFG-001");
+    assert!(!root.exists());
 }

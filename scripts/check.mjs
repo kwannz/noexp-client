@@ -49,7 +49,7 @@ const TS_EXT = new Set([".ts", ".tsx"]);
 const FEATURE_EXT = new Set([".ts", ".tsx", ".js", ".mjs"]);
 const UI_EXT = new Set([".ts", ".tsx", ".html"]);
 
-/** ADR-017: the single secret store's own 0600 fallback and the per-palace key files are the only secret files. */
+/** STO-NO-KEYCHAIN-01 / ADR-017: only the shared 0600 store and per-palace key files may write credentials. */
 const SECRET_FILE_WRITERS = ["crates/store/src/secrets.rs", "crates/store/src/memory/embedded.rs"];
 
 /** INFRA-06: the one file in `drivers` that starts child processes (process group/job, tree kill, caps). */
@@ -175,7 +175,7 @@ export async function checkCrateDependencies(rootDir, snapshot = null, manifestF
     if (!snap.hasFile(`crates/${crateName}/Cargo.toml`)) continue;
 
     // Rule 2: process spawning (std::process::Command / tokio::process::Command) is allowed only in `drivers`.
-    // Keychain capability (ADR-017): a secret file (`for_file_backend`) may only be built by SECRET_FILE_WRITERS.
+    // Credentials stay in approved file writers; no production crate may use the OS keychain.
     const crateSrcPrefix = `crates/${crateName}/src/`;
     for (const relPath of snap.filesUnder(crateSrcPrefix, RS_EXT)) {
       if (relPath.includes("/tests/")) continue;
@@ -190,7 +190,10 @@ export async function checkCrateDependencies(rootDir, snapshot = null, manifestF
           sourceFindings.push({ ...at, message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'` });
         }
         if (/\bfor_file_backend\s*\(/.test(line) && !SECRET_FILE_WRITERS.includes(at.file)) {
-          sourceFindings.push({ ...at, message: `secret files may only be written by ${SECRET_FILE_WRITERS.join(" and ")} (ADR-017); store other keys in the single keychain entry` });
+          sourceFindings.push({ ...at, message: `secret files may only be written by ${SECRET_FILE_WRITERS.join(" and ")} (ADR-017); use the shared local credential store` });
+        }
+        if (/\bkeyring\s*::/.test(line)) {
+          sourceFindings.push({ ...at, message: "production keyring calls are forbidden; credentials use the shared 0600 file store (STO-NO-KEYCHAIN-01)" });
         }
       }
     }

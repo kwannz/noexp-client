@@ -102,7 +102,7 @@ fn resolve_documents_dir(data_dir: &Path, test_mode: bool) -> Option<PathBuf> {
 
 impl AppContext {
     pub fn open(db_path: impl AsRef<Path>) -> AppResult<Self> {
-        Self::open_with_secret_mode(db_path, SecretBackendMode::from_non_entrypoint_env()?)
+        Self::open_with_secret_mode(db_path, SecretBackendMode::from_entrypoint_env()?)
     }
 
     pub fn open_with_secret_mode(

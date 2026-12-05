@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// 职责：编排真实双壳后端、协议网关和全部基准组，输出原始结果及评分。
+// 边界与依赖：仅使用独立临时数据和 bench 驱动，外部环境缺失明确记为未测。
+// 核心不变量：必过项失败使进程失败；密钥文件权限和系统条目计数来自实际观察。
 // noexp black-box benchmark. One command: `node bench/run.mjs`
 //
 // What it does: builds the frontend and the `server` crate, starts a scripted fake model
@@ -13,7 +16,7 @@
 //                         P cross-cutting probes, J external capabilities, K frontend UX,
 //                         T backend truthfulness (T1-T6), M dynamic model catalog (M1),
 //                         L first-token latency breakdown (L1), R code/plan/hooks (R13/R14/R16),
-//                         S keychain & context isolation: second wave.
+//                         S credential storage & context isolation: second wave.
 //   --skip-build          use the existing dist/ and the already-built server for <profile>
 //                         (NOEXP_SERVER_BIN, when set, names the server binary to use)
 //   --profile=release     benchmark the release server build (default: debug, as in the README)
@@ -346,7 +349,7 @@ async function main() {
       if (want("T")) serialSpecs.push({ order: 130, id: "T", label: "backend truthfulness", fn: runTruthfulness });
       if (want("L")) serialSpecs.push({ order: 150, id: "L", label: "first-token latency breakdown", fn: runLatency });
     }
-    if (want("S")) serialSpecs.push({ order: 190, id: "S", label: "keychain isolation", fn: runKeychain });
+    if (want("S")) serialSpecs.push({ order: 190, id: "S", label: "credential isolation", fn: runKeychain });
 
     for (const spec of serialSpecs) {
       const subCard = new Scorecard();
