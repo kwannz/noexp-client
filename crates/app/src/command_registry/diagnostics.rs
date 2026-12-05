@@ -14,10 +14,23 @@ pub(super) fn record_failure(
     started: Instant,
 ) {
     if let Err(error) = result {
+        let conversation_id = conversation_id.filter(|id| uuid::Uuid::try_parse(id).is_ok());
+        let run_id = run_id.filter(|id| uuid::Uuid::try_parse(id).is_ok());
+        // Validation errors can embed arbitrary submitted values. The caller gets
+        // the detailed response; logs retain the category without copying values.
+        let reason = match error {
+            AppError::InvalidInput(_) => {
+                "Invalid command arguments; check field names and expected types".into()
+            }
+            AppError::NotFound(_) => {
+                "Command or resource not found; check the supported command and resource IDs".into()
+            }
+            _ => kernel::redact(&error.to_string()),
+        };
         tracing::warn!(code = error.code(), command, conversation_id, run_id,
             transport = match source { CommandSource::Native => "local", CommandSource::Http { .. } => "http" },
             elapsed_ms = started.elapsed().as_millis() as u64,
-            reason = %kernel::redact(&error.to_string()), "Application command failed");
+            reason = %reason, "Application command failed");
     }
 }
 

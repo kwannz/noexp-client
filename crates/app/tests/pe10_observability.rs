@@ -25,9 +25,15 @@ fn command_failure_logs_context_without_request_values() {
             )
             .unwrap();
             let error = ctx.dispatch_raw(json!({"cmd":"get_conversation_tree", "args":{
-        "conversationId":"missing-conversation", "password":"fixture-private-unprefixed-value"
+        "conversationId":"00000000-0000-0000-0000-000000000009", "password":"fixture-private-unprefixed-value"
     }}), Arc::new(|_: RunEvent| {}), true).await.unwrap_err();
-            let text = fs::read_dir(logs)
+            ctx.dispatch_raw(json!({"cmd":"set_message_muted", "args":{
+        "conversationId":"00000000-0000-0000-0000-000000000009", "messageId":"m", "muted":"fixture-private-unprefixed-value"
+    }}), Arc::new(|_: RunEvent| {}), true).await.unwrap_err();
+    ctx.dispatch_raw(json!({"cmd":"fixture-private-unprefixed-value", "args":{
+        "conversationId":"fixture-private-unprefixed-value", "runId":"fixture-private-unprefixed-value"
+    }}), Arc::new(|_: RunEvent| {}), true).await.unwrap_err();
+    let text = fs::read_dir(logs)
                 .unwrap()
                 .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
                 .collect::<String>();
@@ -41,12 +47,15 @@ fn command_failure_logs_context_without_request_values() {
             assert_eq!(fields["code"], error.code());
             assert_eq!(fields["command"], "get_conversation_tree");
             assert_eq!(fields["transport"], "http");
-            assert_eq!(fields["conversation_id"], "missing-conversation");
+            assert_eq!(fields["conversation_id"], "00000000-0000-0000-0000-000000000009");
             assert!(fields["elapsed_ms"].is_u64());
-            assert_eq!(fields["reason"], error.to_string());
-            assert!(fields["reason"]
-                .as_str()
-                .unwrap()
-                .contains("unknown field `password`"));
+            assert_eq!(fields["reason"], "Invalid command arguments; check field names and expected types");
+            let records: Vec<Value> = text.lines().filter_map(|line| serde_json::from_str(line).ok()).filter(|record: &Value| record["fields"]["message"] == "Application command failed").collect();
+            assert_eq!(records.len(), 3);
+            assert_eq!(records[1]["fields"]["command"], "set_message_muted");
+            assert_eq!(records[2]["fields"]["command"], "<unknown>");
+            assert!(records[2]["fields"].get("conversation_id").is_none());
+            assert!(records[2]["fields"].get("run_id").is_none());
+
         });
 }

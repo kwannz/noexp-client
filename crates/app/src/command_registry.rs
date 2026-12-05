@@ -822,8 +822,9 @@ pub(crate) async fn dispatch_raw_command(
     let name = payload
         .get("cmd")
         .and_then(Value::as_str)
-        .unwrap_or("<missing>")
-        .to_owned();
+        .and_then(|name| COMMAND_ENTRIES.iter().find(|entry| entry.name == name))
+        .map(|entry| entry.name)
+        .unwrap_or("<unknown>");
     let args = payload.get("args").unwrap_or(&Value::Null);
     let args = args.get("req").unwrap_or(args);
     let conversation_id = args
