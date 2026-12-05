@@ -2771,3 +2771,16 @@ Real binary acceptance found `-p` containing only whitespace returned runtime ex
 ### P9-HISTORY-ERROR: preserve active-workspace refusal codes
 
 The shared history lease correctly refused Git commits during a live turn, but its earlier generic APP-400 rejection replaced the established WKS-060 contract. The existing real app integration failed 86/87 with both error codes recorded in `bench/results/overhaul/p9-history-error-red.log`. The atomic history guard now reports WKS-060 for an active conversation sharing the workspace. Both refusal paths use one shared error constructor; rule 13 caught an intermediate duplicate definition, recorded in p9-history-error-duplicate-red.log. Lock order, refusal and cleanup behavior remain intact, including cross-conversation overlap. No assertion changed. App integration, backend regressions and terminal/history tests pass 96/96 in `p9-history-error-green.log`.
+
+
+<a id="ssh-close-01"></a>
+
+### SSH-CLOSE-01：SSH 关闭以实际主进程退出为准
+
+来源：Phase 9 全量整合中 SSH 环境切回本地的转发关闭断言失败，随后的真实生命周期审查。该次全量失败的直接原因仍未确定：原 UI 定向回归和修复前 128 次空闲转发关闭循环均通过，不能据此声称已复现退出回执窗口或排除端口复用。
+
+确定复现的问题：暂停真实本机 OpenSSH ControlMaster 后，`ssh -O exit` 超时，驱动仍返回成功并删除活主连接的 socket，转发仍可接受 TCP。修复先读取真实 master PID，退出请求后通过统一进程边界观察 `ps`，仅在进程退出或成为已关闭文件描述符的僵尸后解除清理登记、移除遗留 socket。无法识别、探测超时或退出未确认都会失败并保留控制能力；不依据 PID 发送终止信号，PID 复用为活进程时保守失败。清理前复核原 socket 的设备与 inode，重试连接替换了 ControlPath 时保留新对象并报错。无 master 的空状态和已崩溃遗留 socket 仍可关闭。Windows 无 ControlMaster，保留既有直接连接行为。
+
+状态层另有真实失败回归：驱动已经报告关闭失败，SshManager 仍广播 `Stopped` 且丢弃转发表。现在本地关闭未确认时报告 `Failed` 并保留既有转发；本地主连接已结束、仅远端作业无法确认的 `SSH-033` 保留原 `Stopped` 与明确警告。
+
+验证：`crates/drivers/tests/ssh_disconnect_barrier.rs` 的真实暂停 master 回归先失败后通过；128 次循环始终在 disconnect 返回后立即连接原端口检查，不新增等待重试。`crates/core/src/tools/tests/ssh_manager_sshd.rs::failed_local_disconnect_preserves_forward_state_and_reports_failure` 先观察到错误的 `Stopped`，修复后通过，并在恢复 master 后真正重试关闭。既有真实 SSH 进程组、取消、重连、转发与前端环境套件同时验证。原始 RED/GREEN 日志位于隔离工作树 `bench/results/ssh-lifecycle/`；本项不冒充原全量间歇失败的确定归因。

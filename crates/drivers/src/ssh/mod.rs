@@ -1,8 +1,13 @@
+//! 职责：组织真实 OpenSSH 驱动、主连接、转发与主机信任入口。
+//! 边界与依赖：公开 kernel 端口实现，内部模块复用统一进程边界。
+//! 核心不变量：连接状态与清理结果来自真实系统，凭据不写入应用日志。
+
 pub mod binary;
 pub mod client;
 pub mod config;
 pub mod forward;
 pub mod host_key;
+mod master;
 mod remote_job;
 #[cfg(test)]
 mod tests;
