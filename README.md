@@ -534,3 +534,5 @@ Interactive terminals accept input from live execution state and preserve focus 
 Composer resizing schedules height changes outside the observer callback, preserving multiline drafts without layout-loop errors. [APP-QA-RESIZE-01](docs/fix-ledger.md#app-qa-resize-01)
 
 Track 3 首跑发现并修复 `BENCH-100-CHROME-01`：测试浏览器使用临时配置内的凭据存储，真实 Cookie 往返及正常退出由独立回归验证。证据保存在 `bench/results/bench-100/bugs-found.json`。
+
+`BENCH-100-CHROME-PORT-01` 修复测试浏览器重启时旧调试端点竞态；持久 Cookie 在临时配置内跨真实进程重启验证。

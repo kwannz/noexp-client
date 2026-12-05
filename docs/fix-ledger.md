@@ -3223,3 +3223,9 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### BENCH-100-CHROME-01：测试浏览器凭据存储未隔离导致临时 HOME 导航阻塞
 
 来源：Track 3 首跑 S001/S002/S004/S005/S007 的真实失败。Chromium 原生采样定位到 `SecItemAdd`、`defaultKeychainUI` 等系统授权调用栈；发现后立即终止所属进程，不推断实际条目写入。独立启动器与池化启动器统一使用浏览器 basic 密码存储及测试钥匙串后端参数，不改 noexp 产品认证逻辑。新增真实环回 HTTP Cookie 往返及正常退出回归，首跑失败和修复后通过日志保存在 `bench/results/bench-100/bugs/BENCH-100-CHROME-01/`。
+
+<a id="bench-100-chrome-port-01"></a>
+
+### BENCH-100-CHROME-PORT-01：真实浏览器重启误连旧调试端口
+
+来源：Track 3 浏览器隔离回归。复用同一独占临时配置重启浏览器，旧 DevToolsActivePort 在新进程发布前被读取，真实 WebSocket 连接失败。启动前仅删除该独占配置的旧端点，保持 Cookie 等配置。真实 HTTP 测试先复现失败，修复后重启回读同一个随机 Cookie 并正常退出。证据位于 `bench/results/bench-100/bugs/BENCH-100-CHROME-PORT-01/`。

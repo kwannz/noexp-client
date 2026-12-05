@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { cleanupResources } from "./cleanup.mjs";
@@ -168,6 +168,8 @@ async function startPooledTestChromium(brokerUrl, token) {
 }
 
 export async function startIsolatedTestChromium(binary, profile, extraArgs = []) {
+  // The profile belongs to this caller. A previous clean exit leaves its old endpoint behind.
+  await rm(path.join(profile, "DevToolsActivePort"), { force: true });
   const child = spawn(binary, [
     "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--window-size=1440,940",
     `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update", "--disable-updater-scheduler",

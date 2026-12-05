@@ -11,7 +11,7 @@ import test from "node:test";
 import { chromiumExecutable, startIsolatedTestChromium, until } from "./helpers/chromium.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
 
-test("BENCH-100-CHROME-01 isolated HOME persists a real Cookie without a keychain authorization stall", { timeout: 45000 }, async t => {
+test("BENCH-100-CHROME-01 / BENCH-100-CHROME-PORT-01 isolated HOME persists a real Cookie without a keychain authorization stall", { timeout: 45000 }, async t => {
   const binary = chromiumExecutable();
   if (!binary) return t.skip("Chromium executable unavailable");
   const dir = await mkdtemp(path.join(os.tmpdir(), "noexp-chrome-credentials-"));
@@ -40,6 +40,10 @@ test("BENCH-100-CHROME-01 isolated HOME persists a real Cookie without a keychai
   deferCleanup(t, () => first.stop());
   await visit(first, "/seed", "seeded");
   await visit(first, "/echo", `bench=${nonce}`);
-  assert.deepEqual(cookies, [`bench=${nonce}`]);
   await first.stop();
+  const second = await startIsolatedTestChromium(binary, profile);
+  deferCleanup(t, () => second.stop());
+  await visit(second, "/echo", `bench=${nonce}`);
+  assert.deepEqual(cookies, [`bench=${nonce}`, `bench=${nonce}`]);
+  await second.stop();
 });
