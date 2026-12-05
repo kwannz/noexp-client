@@ -194,3 +194,37 @@ fn successful_app_key_replaces_a_migrated_gateway_key_and_becomes_usable() {
     drop(store);
     assert!(open(&path).get_config().unwrap().has_api_key);
 }
+
+#[test]
+fn fresh_profile_uses_yolo_and_reopening_preserves_the_saved_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("first-run.db");
+    let store = open(&path);
+    assert_eq!(
+        store.get_config().unwrap().default_permission_mode,
+        kernel::PermissionMode::Yolo
+    );
+    assert_eq!(
+        store
+            .create_conversation(None, None, None)
+            .unwrap()
+            .permission_mode,
+        kernel::PermissionMode::Yolo
+    );
+    let mut config = store.get_config().unwrap();
+    config.default_permission_mode = kernel::PermissionMode::Collaborate;
+    store.save_config(&config).unwrap();
+    drop(store);
+    let reopened = open(&path);
+    assert_eq!(
+        reopened.get_config().unwrap().default_permission_mode,
+        kernel::PermissionMode::Collaborate
+    );
+    assert_eq!(
+        reopened
+            .create_conversation(None, None, None)
+            .unwrap()
+            .permission_mode,
+        kernel::PermissionMode::Collaborate
+    );
+}

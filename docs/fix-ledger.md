@@ -2714,3 +2714,10 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 实现：终端在审批或派生之前，通过同一个生命周期锁登记规范化工作区租约；真实执行任务持有到进程清理与记账结束。目录别名、父子目录及其他会话使用同一目录都参与互斥，普通回合仍可与终端并行。历史修改同时保留会话身份与目录，改绑、创建工作树、分支切换和删除不能绕过；提交 Git 使用同一历史守卫及工作区写锁。删除先取消并等待运行与终端租约全部释放，再移除会话数据。管道命令和 PTY 统一由现有执行任务监督，调用方断开不提前释放租约；获批后台终端保留原行为。排队编辑获锁后再次检查未完成恢复日志。
 
 失败与验证：`crates/app/tests/p9_terminal_history.rs` 使用真实 PTY、管道、Git、JSONL 与 SQLite，覆盖待审批、子目录附着、后台保留、断连、停止后撤销/重做、会话删除、排队文件写及 pending 状态拒绝改绑/删除。`crates/app/src/pi/history.rs` 直接执行生产守卫与命令入口，覆盖反向启动、Git 提交、身份改动、路径别名、多个终端计数、普通回合并行、32 轮双线程登记互斥及删除等待登记收尾。四份修复前行为失败日志与修复后结果保存于 `bench/results/p9-terminal-history/`：待审批命令仍可撤销、改绑绕过历史租约、排队写覆盖恢复文件、删除提前移除会话。既有撤销崩溃恢复和终端审批套件同时通过。本项真机证据使用 macOS 本机真实进程与 Git；整合后的 UI、远端 SSH 和其他系统由最终验收单独记录。
+
+
+### P9-FIRST-RUN-MODE — 新配置持久化内核默认权限模式
+
+原生 macOS 桌面验收发现全新隔离配置显示协作模式。`GlobalConfig::default()` 已设为 YOLO，但首次 SQLite INSERT 未写 `default_permission_mode`，因而落入历史 Schema 的 supervised 默认值。初始化现在显式写入内核默认模式；既有配置不更新，Schema 指纹和迁移保持不变。
+
+`crates/store/tests/integration_cases/account_bootstrap.rs::fresh_profile_uses_yolo_and_reopening_preserves_the_saved_mode` 在真实临时数据库复现 Collaborate ≠ Yolo，修复后验证初次配置与新对话均使用 YOLO；用户保存协作模式后重开仍保留该模式，新对话继承已保存的选择。失败与通过日志位于 `bench/results/overhaul/p9-first-run-red.log`、`p9-first-run-green.log`。

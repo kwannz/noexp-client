@@ -1,5 +1,7 @@
 # noexp
 
+New profiles persist the kernel’s YOLO default. Reopening a profile preserves the permission mode the user saved.
+
 Type `/undo` or `/redo` alone in the composer to restore the turn and its files. Successful changes refresh chat and Review; failures retain the draft. Phase 9 adds shared-kernel undo/redo commands with a durable recovery log, plus per-hunk acceptance and rejection in Review. Accept stages the selected hunk; reject restores its content. Safety snapshots do not change the automatic review base. Existing turn filters remain available. Interrupted history operations recover before the app opens; unavailable workspaces fail visibly. Automatic undo requires a checkpoint explicitly linked to a writing turn; older turns without that link must use explicit checkpoint restoration. Read-only turns preserve the current files. [P9-UNDO](docs/fix-ledger.md#p9-undo) documents the protocol and runtime tests.
 Phase 9 adds a real interactive terminal with keyboard input, automatic row/column resizing and explicit approval to keep a command running in the background. Attached commands stop when their panel or request closes; retained commands remain selectable with Stop/Kill controls. Application exit terminates their process groups. Interactive controls and their approvals require a local connection, including in `--lan` mode. [P9-PTY](docs/fix-ledger.md#p9-pty) records verification and platform limits.
 

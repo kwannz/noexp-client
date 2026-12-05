@@ -289,9 +289,9 @@ impl SqliteStore {
             if exists == 0 {
                 let d = GlobalConfig::default();
                 conn.execute(
-                    "INSERT INTO global_config (id, gateway_base_url, api_key, global_user_rules, default_model, max_self_heal_retries, auxiliary_model, commit_model)
-                     VALUES (1, ?1, '', ?2, ?3, ?4, ?3, ?3)",
-                    params![d.gateway_base_url, d.global_user_rules, d.default_model, d.max_self_heal_retries],
+                    "INSERT INTO global_config (id, gateway_base_url, api_key, global_user_rules, default_model, max_self_heal_retries, auxiliary_model, commit_model, default_permission_mode)
+                     VALUES (1, ?1, '', ?2, ?3, ?4, ?3, ?3, ?5)",
+                    params![d.gateway_base_url, d.global_user_rules, d.default_model, d.max_self_heal_retries, d.default_permission_mode.as_str()],
                 )
                 .db()?;
             }
