@@ -3047,3 +3047,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 新增验收先暴露并独立修复 APP-QA-SETTINGS-DRAFT-01、APP-QA-NAV-STREAM-01、APP-QA-WEB-READINESS-01、APP-QA-SKILLS-ROUTE-01、APP-QA-PTY-INPUT-01、APP-QA-RESIZE-01、APP-QA-REVIEW-INDEX-01；委派基准协议问题另见 APP-QA-DELEGATE-PROTOCOL-01。旧评分项保持原断言，未承接策略与真实缺口保留失败并逐项说明。
 
 入口：`bench/app-eval/run.mjs`；文件往返：`tests/recipe-roundtrip-real.test.mjs`；CLI：`tests/cli-login-real.test.mjs`。最终结果以 `bench/results/app-eval/final-report.md` 和 `scorecard.json` 中的 SHA/范围/时间为准，外部账号、远端主机及原生证明工具缺失明确列为 UNTESTED。
+
+
+<a id="app-qa-settings-compat-01"></a>
+
+### APP-QA-SETTINGS-COMPAT-01：旧配置的默认设置被误判为编辑
+
+来源：APP-QA-BENCH-01 首轮全量测试。设置草稿比较统一后遗漏既有默认值归一化，旧记录缺少推理强度或提交风格时，显式默认被误认为用户修改。既有 `r14b-routing-ui` 回归真实失败，见 `bench/results/app-eval/first-final-run/gate-test.log`。
+
+在唯一 preferences 投影中恢复 defaultReasoningEffort 和 commitStyle 的既有缺省值语义，草稿比较与恢复共用；不放宽真实改动的脏态判断。扩充提交风格默认/实际编辑断言，连同浏览器重载草稿回归 3 项通过，见 `settings-compat-green.log`。

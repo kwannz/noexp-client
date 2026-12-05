@@ -1,3 +1,6 @@
+// 职责：验证设置传输和推理选项的真实渲染与草稿比较。
+// 边界与依赖：加载生产组件与比较逻辑，不替换被测返回值。
+// 核心不变量：旧配置的缺省值与显式默认等价，真实编辑仍启用保存。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
@@ -45,4 +48,6 @@ test("changing the transport or reasoning effort enables settings save, includin
   assert.equal(ui.isSettingsDraftDirty({ ...saved, defaultReasoningEffort: "max" }, saved), true);
   assert.equal(ui.isSettingsDraftDirty({ ...saved, gatewayTransport: "http" }, saved), true);
   assert.equal(ui.isSettingsDraftDirty({ ...saved }, saved), false);
+  assert.equal(ui.isSettingsDraftDirty({ ...saved, commitStyle: "repo_conventions" }, saved), false);
+  assert.equal(ui.isSettingsDraftDirty({ ...saved, commitStyle: "custom style" }, saved), true);
 });

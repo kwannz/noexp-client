@@ -24,7 +24,7 @@ export function settingsPreferences(config: Preferences): Preferences {
     defaultModel: config.defaultModel, maxSelfHealRetries: config.maxSelfHealRetries,
     defaultPermissionMode: config.defaultPermissionMode, commandAllowPrefixes: config.commandAllowPrefixes,
     commandDenyPrefixes: config.commandDenyPrefixes, strictGrounding: config.strictGrounding,
-    defaultReasoningEffort: config.defaultReasoningEffort, commitStyle: config.commitStyle,
+    defaultReasoningEffort: config.defaultReasoningEffort ?? "default", commitStyle: config.commitStyle || "repo_conventions",
     compaction: config.compaction,
   };
 }

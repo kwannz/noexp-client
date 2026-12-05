@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **APP-QA-SETTINGS-COMPAT-01, 2026-12-05.** Shared preference comparison retains legacy defaults for reasoning effort and commit style, avoiding false unsaved changes. [Ledger](fix-ledger.md#app-qa-settings-compat-01)
+
 - **APP-QA-BENCH-01, 2026-12-05.** `pnpm bench:app` runs production-browser interactions, streaming measurements, real PTY/Git/SQLite/CLI flows and the full non-quick benchmark. It saves a Chinese scorecard, JSON and screenshots, and retains existing scored failures and external environment limits. [Execution record](app-qa-execution.md)
 
 - **APP-QA-REVIEW-INDEX-01, 2026-12-05.** Read-only review diffs disable optional Git index writes. Real same-content inode replacement and multi-file hunk/undo/redo tests preserve raw index bytes while explicit hunk acceptance still stages normally. [Ledger](fix-ledger.md#app-qa-review-index-01)

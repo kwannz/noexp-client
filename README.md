@@ -1,5 +1,7 @@
 # noexp
 
+Settings comparisons treat missing legacy reasoning effort and commit style as their established defaults. Real edits still require saving. [APP-QA-SETTINGS-COMPAT-01](docs/fix-ledger.md#app-qa-settings-compat-01)
+
 Run `pnpm bench:app` for application interactions and the complete non-quick benchmark. Results, screenshots and the capability comparison are written to `bench/results/app-eval/`. Individual groups can be rerun with `--only=A-streaming`. Codex/Cursor references describe capabilities; this suite does not invent competitor performance results. [APP-QA-BENCH-01](docs/app-qa-execution.md)
 
 Read-only review refreshes preserve Git index bytes, including after undo/redo replaces files. Explicit hunk acceptance still stages only that hunk. [APP-QA-REVIEW-INDEX-01](docs/fix-ledger.md#app-qa-review-index-01)
