@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- `BENCH-100-CHROME-01`：真实浏览器测试统一隔离凭据存储，修复临时 HOME 导航受系统钥匙串授权阻塞。新增真实 Cookie 往返回归。
+
 - BENCH-100-01, 2026-12-05. 新增 `pnpm bench:100` 十组百场景入口、隔离执行与逐项证据；完整结果以本次评分卡为准。[台账](fix-ledger.md#bench-100-01)
 
 - **FINAL-SIDE-IDLE-01, 2026-12-05.** 侧聊回传回归等待前一条队列与浏览器主聊状态收尾。[台账](fix-ledger.md#final-side-idle-01)

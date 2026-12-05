@@ -11,6 +11,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { cleanupResources } from "./cleanup.mjs";
 import { descendantProcesses, processStates } from "../../bench/lib/processes.mjs";
+import { chromiumCredentialIsolation } from "../../scripts/lib/chromium-isolation.mjs";
 
 export function chromiumExecutable() {
   const explicit = process.env.NOEXP_TEST_CHROMIUM_BIN;
@@ -170,7 +171,8 @@ export async function startIsolatedTestChromium(binary, profile, extraArgs = [])
   const child = spawn(binary, [
     "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--window-size=1440,940",
     `--user-data-dir=${profile}`, "--disable-background-networking", "--disable-component-update", "--disable-updater-scheduler",
-    "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check", ...extraArgs, "about:blank",
+    "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check",
+    ...chromiumCredentialIsolation, ...extraArgs, "about:blank",
   ], { stdio: "ignore" });
   const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
   const sockets = [];

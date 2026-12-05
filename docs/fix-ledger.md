@@ -3217,3 +3217,9 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：`CODEX_100_SCENARIO_BENCH_PLAN.md` Track 3 架构及最终门禁。新增 `pnpm bench:100`，十个分组具名导出 S001..S100，支持 group/only/json/fail-fast，复用既有 bench/lib 与 app-eval 的实际服务、浏览器、命令和资源回收路径。每项保留独立证据、实测耗时、契约边界与环境缺失原因；报告不生成竞品成绩。
 
 登记器回归先因入口缺失失败，随后验证漏号、重复编号、空选择、空证据和非法指标均拒绝。完整实跑及缺陷记录位于 `bench/results/bench-100/`；当前实现提交不提前宣称最终门禁通过。真实公网账户、原生桌面、专用 Ego/CUA 配置和非本机 OS 验收单列。
+
+<a id="bench-100-chrome-01"></a>
+
+### BENCH-100-CHROME-01：测试浏览器凭据存储未隔离导致临时 HOME 导航阻塞
+
+来源：Track 3 首跑 S001/S002/S004/S005/S007 的真实失败。Chromium 原生采样定位到 `SecItemAdd`、`defaultKeychainUI` 等系统授权调用栈；发现后立即终止所属进程，不推断实际条目写入。独立启动器与池化启动器统一使用浏览器 basic 密码存储及测试钥匙串后端参数，不改 noexp 产品认证逻辑。新增真实环回 HTTP Cookie 往返及正常退出回归，首跑失败和修复后通过日志保存在 `bench/results/bench-100/bugs/BENCH-100-CHROME-01/`。
