@@ -2597,3 +2597,13 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 ### P8-FORMAL-DOC：形式化检查命令与 README 同步
 
 合入 Phase 8B 后，已有 `tests/packaging-and-docs.test.mjs` 的 A-10 检查因 README 缺少 `pnpm verify:formal` 说明而失败。补齐命令、原生工具缺失时的诚实结果以及 `--require-native` 严格模式，并把静态门禁数量更新为实际的 22 项。原始失败见 `bench/results/overhaul/p8c-first-test.log`；修复后的文档检查单独复跑。
+
+<a id="p8-structure"></a>
+
+### P8-STRUCTURE：共享回合启动、命令分发与 JSONL 编解码
+
+按 Phase 8C 的零功能损失要求，合并根回合与子回合的启动配置、桥接上下文、辅助模型调用和有界并行执行；命令注册表直接调用单纯转发的方法目标；共享 JSONL 工具记录编解码；桌面驱动的会话、取消与有界缓存统一放入共享状态。
+
+接手快照的三路只读审查发现侧聊 token 余量翻倍、工具结果文本被误当附件丢弃、fanout 错误日志丢失，以及 serde 改写改变了严格协议边界。保留原有手工协议解析器，撤回有兼容性差异的两份解析器改写。修复另一个实际失败：并行任务 panic 后结果不能从返回列表消失，群聊与委派现在保留该任务的失败结果。桌面取消也等待正在读取的目标缓存释放，再完整清空窗口与快照归属；回归 `cancellation_waits_for_cached_target_readers_and_invalidates_targets` 在修复前确实失败，避免合并锁之后取消跳过失效处理。
+
+回归先在快照上失败，修复后通过：`pi::runner::tests::bounded_workers_keep_a_result_for_a_panicking_worker`、`pi::side_chat::boundary_tests::side_reference_keeps_the_256_token_instruction_boundary`、`computer::driver::boundary_tests::action_reply_rejects_malformed_shapes_counts_and_evidence`、`computer::protocol::tests::window_sharing_indicator_is_filtered_before_window_validation` 和 `crates/store/tests/p8_jsonl_tool_text.rs`。检查直接执行实际解析器、Tokio 任务及 JSONL 编解码器，未替换被测对象。完整门禁与未测环境见 `overhaul-execution.md`；审查过程与失败日志保留在 `bench/results/overhaul/`。

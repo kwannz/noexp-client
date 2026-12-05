@@ -2,23 +2,24 @@
 //! 边界与依赖：归属 `crates/app`，通过 `core::guard::workspace_files` 实施路径沙箱与写锁，经 `WorkspaceHost` 读取 Git 脏状态。
 //! 核心不变量/约束：所有写操作持工作区互斥锁并立即失效脏状态缓存；连续目录展开复用 2 秒 TTL 脏状态快照避免重复 `git status`。
 
-use crate::local_folders::has_git_marker;
-use crate::AppContext;
-use core::guard::mode_policy::{require_mode_capability, ModeCapability};
-use core::guard::workspace_files::WorkspaceFileContent;
-use core::guard::workspace_files::{
-    protected, snapshot_path, text_content, workspace_write_lock_key, WorkspaceDirectory,
-    MAX_WORKSPACE_READ_BYTES,
-};
-use kernel::WorkspaceFileEntry;
-use kernel::{
-    AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp, WorkspaceStatus,
-};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use core::guard::mode_policy::{require_mode_capability, ModeCapability};
+use core::guard::workspace_files::{
+    protected, snapshot_path, text_content, workspace_write_lock_key, WorkspaceDirectory,
+    WorkspaceFileContent, MAX_WORKSPACE_READ_BYTES,
+};
+use kernel::{
+    AppError, AppResult, Conversation, ErrorClass, EventSink, WorkspaceEntryOp, WorkspaceFileEntry,
+    WorkspaceStatus,
+};
 use tokio::sync::OwnedMutexGuard;
+
+use crate::local_folders::has_git_marker;
+use crate::AppContext;
 
 const DIRTY_CACHE_TTL: Duration = Duration::from_millis(2_000);
 type DirtySnapshot = Option<Arc<Vec<String>>>;
@@ -39,7 +40,7 @@ impl WorkspaceDirtyCache {
         }
     }
 
-    pub(crate) fn invalidate(&self, root: &str) {
+    fn invalidate(&self, root: &str) {
         if let Ok(mut g) = self.0.lock() {
             g.remove(root);
         }
@@ -57,9 +58,8 @@ async fn file_io<T: Send + 'static>(
 impl AppContext {
     fn editor_folder(conversation: &Conversation) -> AppResult<(String, WorkspaceDirectory)> {
         let root = Self::active_workspace_dir(conversation)?;
-        let directory =
-            WorkspaceDirectory::open(Path::new(&root), conversation.worktree_path.is_some())?;
-        Ok((root, directory))
+        let dir = WorkspaceDirectory::open(Path::new(&root), conversation.worktree_path.is_some())?;
+        Ok((root, dir))
     }
 
     async fn writable_folder(
@@ -77,9 +77,6 @@ impl AppContext {
         Ok((root, directory, lock))
     }
 
-    /// The single write gate for anything that rewrites files in a bound folder (editor saves,
-    /// rollback, single-file revert): Plan is refused, and the caller holds the same per-folder
-    /// write lock the agent's file tools take, re-checked after the wait.
     pub(crate) async fn lock_bound_folder_for_write(
         &self,
         id: &str,
@@ -109,12 +106,10 @@ impl AppContext {
         raw: &str,
         sink: &dyn EventSink,
     ) -> AppResult<WorkspaceFileContent> {
-        let (_, root) = Self::editor_folder(
-            &self
-                .ensure_workspace(self.store.get_conversation(id)?, None, sink)
-                .await?,
-        )?;
-        let file = root.file(raw)?;
+        let conv = self
+            .ensure_workspace(self.store.get_conversation(id)?, None, sink)
+            .await?;
+        let file = Self::editor_folder(&conv)?.1.file(raw)?;
         file_io(move || file.read()).await
     }
 
@@ -164,11 +159,10 @@ impl AppContext {
         raw: Option<&str>,
         sink: &dyn EventSink,
     ) -> AppResult<Vec<WorkspaceFileEntry>> {
-        let (root, directory) = Self::editor_folder(
-            &self
-                .ensure_workspace(self.store.get_conversation(id)?, None, sink)
-                .await?,
-        )?;
+        let conv = self
+            .ensure_workspace(self.store.get_conversation(id)?, None, sink)
+            .await?;
+        let (root, directory) = Self::editor_folder(&conv)?;
         let path = raw.map(str::to_owned);
         let changed = match self.workspace_dirty_cache.get(&root) {
             Some(Some(files)) => files,
@@ -200,8 +194,6 @@ impl AppContext {
         file_io(move || directory.entries(path.as_deref(), &changed)).await
     }
 
-    /// The last commit is read through the workspace host's Git, never the file system, and
-    /// only below the folder already bound to this conversation; it never binds one.
     pub(crate) async fn list_committed_entries(
         &self,
         id: &str,

@@ -5,21 +5,33 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
+use chrono::Utc;
+use core::guard::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir};
 use core::guard::user_rules::{
     build_guard_rules_snapshot, delete_rule_exception_with_audit, delete_user_rule_with_audit,
     reset_guard_rules_with_audit, validate_and_save_rule_exception, validate_and_save_user_rule,
 };
 use core::orchestrate::roles::{list_all_agent_roles, validate_and_save_custom_role};
+use core::prompt::text_gen::{
+    generate_branch_name_via_gateway, generate_commit_message_via_gateway,
+};
 use core::tools::delegate::BuiltInRole;
+use core::tools::list_permitted_computer_windows;
 use kernel::*;
 use serde::de::value::MapDeserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::dispatch_studio::{
+    check_narration, check_transcription, check_video_encoder, encode_b64, log_video_err,
+    render_narration,
+};
+use crate::scheduler::{compute_next_run_at, execute_schedule_job};
 use crate::wiring::AppContext;
 
 pub type CommandFuture<'a> = Pin<Box<dyn Future<Output = AppResult<Value>> + Send + 'a>>;
@@ -200,9 +212,18 @@ macro_rules! define_commands {
 define_commands! {
     direct "get_config", GetConfig => |ctx| ctx.get_config()?;
     #[serde(rename_all = "camelCase")] direct "save_config", SaveConfig { config: GlobalConfig } => |ctx| ctx.save_config(&config)?;
-    direct "list_models", ListModels => |ctx| ctx.list_models().await?;
+    direct "list_models", ListModels => |ctx| {
+        let cfg = ctx.store.get_config()?;
+        if cfg.api_key.trim().is_empty() { Vec::new() } else { ctx.sync_model_directory(&cfg).await? }
+    };
     direct "sync_gateway_models", SyncGatewayModels => |ctx| ctx.sync_gateway_models().await?;
-    #[serde(rename_all = "camelCase")] direct "test_gateway_connection", TestGatewayConnection { config: GlobalConfig } => |ctx| ctx.test_gateway_connection(&config).await?;
+    #[serde(rename_all = "camelCase")] direct "test_gateway_connection", TestGatewayConnection { config: GlobalConfig } => |ctx| {
+        let mut eff = config;
+        if eff.api_key.trim().is_empty() && eff.has_api_key {
+            eff.api_key = ctx.store.get_config()?.api_key;
+        }
+        ctx.sync_model_directory(&eff).await?
+    };
     direct "list_skills", ListSkills => |ctx| ctx.list_skills()?;
     #[serde(rename_all = "camelCase")] blocking "list_conversations", ListConversations { query: Option<String> } => |ctx| ctx.list_conversations(query.as_deref())?;
     #[serde(rename_all = "camelCase")] direct "create_conversation", CreateConversation {
@@ -214,15 +235,15 @@ define_commands! {
         Some(folder) => ctx.create_conversation_in_workspace(title, active_model, skill_id, folder)?,
         None => ctx.create_conversation(title, active_model, skill_id)?,
     };
-    #[serde(rename_all = "camelCase")] direct "rename_conversation", RenameConversation { conversation_id: String, title: String } => |ctx| ctx.rename_conversation(&conversation_id, &title)?;
+    #[serde(rename_all = "camelCase")] direct "rename_conversation", RenameConversation { conversation_id: String, title: String } => |ctx| ctx.store.rename_conversation(&conversation_id, &title)?;
     #[serde(rename_all = "camelCase")] direct "update_conversation_model", UpdateConversationModel { conversation_id: String, model: String } => |ctx| ctx.store.update_conversation_model(&conversation_id, &model)?;
-    #[serde(rename_all = "camelCase")] direct "update_conversation_skill", UpdateConversationSkill { conversation_id: String, skill_id: Option<String> } => |ctx| ctx.update_conversation_skill(&conversation_id, skill_id.as_deref())?;
+    #[serde(rename_all = "camelCase")] direct "update_conversation_skill", UpdateConversationSkill { conversation_id: String, skill_id: Option<String> } => |ctx| ctx.store.update_conversation_skill(&conversation_id, skill_id.as_deref())?;
     #[serde(rename_all = "camelCase")] direct "compact_conversation", CompactConversation {
         conversation_id: String,
         /// `/compact [instructions]`: extra focus for the summary (pi `customInstructions`).
         #[serde(default)] #[ts(optional = nullable)] instructions: Option<String>,
-    } => |ctx, sink| ctx.compact_conversation(&conversation_id, instructions.as_deref(), Arc::clone(&sink)).await?;
-    #[serde(rename_all = "camelCase")] direct "cancel_compaction", CancelCompaction { conversation_id: String } => |ctx| ctx.cancel_compaction(&conversation_id);
+    } => |ctx, sink| ctx.pi.compact_conversation(&conversation_id, instructions.as_deref(), sink).await?;
+    #[serde(rename_all = "camelCase")] direct "cancel_compaction", CancelCompaction { conversation_id: String } => |ctx| ctx.pi.cancel_compaction(&conversation_id);
     #[serde(rename_all = "camelCase")] direct "delete_conversation", DeleteConversation { conversation_id: String } => |ctx| ctx.delete_conversation(&conversation_id).await?;
     #[serde(rename_all = "camelCase")] blocking "get_conversation_tree", GetConversationTree { conversation_id: String } => |ctx| ctx.get_conversation_tree(&conversation_id)?;
     #[serde(rename_all = "camelCase")] blocking "save_conversation_draft", SaveConversationDraft { conversation_id: String, text: String, expected_revision: u32 } => |ctx| ctx.store.save_conversation_draft(&conversation_id, &text, expected_revision)?;
@@ -241,15 +262,18 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "fetch_stored_output", FetchStoredOutput {
         ref_id: String,
         #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>,
-    } => |ctx| ctx.fetch_stored_output(&ref_id, conversation_id.as_deref())?;
+    } => |ctx| match conversation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(cid) => ctx.store.get_stored_output_for_conversation(cid, &ref_id)?,
+        None => ctx.store.get_stored_output(&ref_id)?,
+    };
     #[serde(rename_all = "camelCase")] direct "enhance_prompt", EnhancePrompt { raw_prompt: String, skill_id: Option<String>, model_id: Option<String> } => |ctx| ctx.enhance_prompt(&raw_prompt, skill_id.as_deref(), model_id.as_deref()).await?;
-    #[serde(rename_all = "camelCase")] direct "send_message", SendMessage { req: SendMessageRequest } => |ctx, sink| ctx.send_message(req, Arc::clone(&sink))?;
-    #[serde(rename_all = "camelCase")] direct "retry_message_with_model", RetryMessageWithModel { req: RetryMessageRequest } => |ctx, sink| ctx.retry_message_tracked(req, Arc::clone(&sink))?;
+    #[serde(rename_all = "camelCase")] direct "send_message", SendMessage { req: SendMessageRequest } => |ctx, sink| ctx.send_message(req, sink)?;
+    #[serde(rename_all = "camelCase")] direct "retry_message_with_model", RetryMessageWithModel { req: RetryMessageRequest } => |ctx, sink| ctx.retry_message_tracked(req, sink)?;
     #[serde(rename_all = "camelCase")] direct "cancel_run", CancelRun { run_id: String } => |ctx| ctx.cancel_run(&run_id);
-    #[serde(rename_all = "camelCase")] blocking "list_group_bots", ListGroupBots { conversation_id: String } => |ctx| ctx.list_group_bots(&conversation_id)?;
+    #[serde(rename_all = "camelCase")] blocking "list_group_bots", ListGroupBots { conversation_id: String } => |ctx| ctx.store.list_group_bots(&conversation_id)?;
     #[serde(rename_all = "camelCase")] direct "save_group_bots", SaveGroupBots { conversation_id: String, bots: Vec<GroupBot> } => |ctx| ctx.save_group_bots(&conversation_id, bots).await?;
-    #[serde(rename_all = "camelCase")] direct "send_group_message", SendGroupMessage { req: GroupMessageRequest } => |ctx, sink| ctx.send_group_message(req, Arc::clone(&sink))?;
-    #[serde(rename_all = "camelCase")] direct "cancel_group_round", CancelGroupRound { round_id: String } => |ctx| ctx.cancel_group_round(&round_id);
+    #[serde(rename_all = "camelCase")] direct "send_group_message", SendGroupMessage { req: GroupMessageRequest } => |ctx, sink| ctx.pi.send_group_message(req, sink)?;
+    #[serde(rename_all = "camelCase")] direct "cancel_group_round", CancelGroupRound { round_id: String } => |ctx| ctx.pi.cancel_group_round(&round_id);
     direct "list_browser_spaces", ListBrowserSpaces => |ctx| ctx.browser.list_spaces().await?;
     #[serde(rename_all = "camelCase")] direct "allocate_browser_space", AllocateBrowserSpace {
         conversation_id: Option<String>,
@@ -271,15 +295,18 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "delete_ssh_profile", DeleteSshProfile { profile_id: String } => |ctx| ctx.delete_ssh_profile(&profile_id)?;
     #[serde(rename_all = "camelCase")] direct "connect_ssh_profile", ConnectSshProfile { profile_id: String, read_only_mode: Option<bool> } => |ctx, sink| ctx.connect_ssh_profile(&profile_id, read_only_mode.unwrap_or(true), sink.as_ref()).await?;
     #[serde(rename_all = "camelCase")] direct "disconnect_ssh_profile", DisconnectSshProfile { profile_id: String } => |ctx, sink| ctx.disconnect_ssh_profile(&profile_id, sink.as_ref()).await?;
-    #[serde(rename_all = "camelCase")] direct "add_ssh_port_forward", AddSshPortForward { profile_id: String, local_port: u16, remote_port: u16 } => |ctx, sink| ctx.add_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?;
-    #[serde(rename_all = "camelCase")] direct "cancel_ssh_port_forward", CancelSshPortForward { profile_id: String, local_port: u16, remote_port: u16 } => |ctx, sink| ctx.cancel_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?;
+    #[serde(rename_all = "camelCase")] direct "add_ssh_port_forward", AddSshPortForward { profile_id: String, local_port: u16, remote_port: u16 } => |ctx, sink| AppContext::emit_ssh_summary(ctx.ssh.add_port_forward(&profile_id, local_port, remote_port).await, sink.as_ref())?;
+    #[serde(rename_all = "camelCase")] direct "cancel_ssh_port_forward", CancelSshPortForward { profile_id: String, local_port: u16, remote_port: u16 } => |ctx, sink| AppContext::emit_ssh_summary(ctx.ssh.cancel_port_forward(&profile_id, local_port, remote_port).await, sink.as_ref())?;
     #[serde(rename_all = "camelCase")] direct "execute_ssh_command", ExecuteSshCommand { req: SshExecRequest } => |ctx, sink| ctx.execute_ssh_command(req, sink.as_ref()).await?;
     #[serde(rename_all = "camelCase")] direct "bind_conversation_ssh", BindConversationSsh { conversation_id: String, profile_id: Option<String> } => |ctx| ctx.bind_conversation_ssh(&conversation_id, profile_id.as_deref()).await?;
-    #[serde(rename_all = "camelCase")] direct "set_ssh_remote_dir", SetSshRemoteDir { profile_id: String, remote_dir: Option<String> } => |ctx, sink| ctx.set_ssh_remote_dir(&profile_id, remote_dir.as_deref(), sink.as_ref()).await?;
+    #[serde(rename_all = "camelCase")] direct "set_ssh_remote_dir", SetSshRemoteDir { profile_id: String, remote_dir: Option<String> } => |ctx, sink| AppContext::emit_ssh_summary(ctx.ssh.set_remote_dir(&profile_id, remote_dir.as_deref()).await, sink.as_ref())?;
     #[serde(rename_all = "camelCase")] direct "list_ssh_remote_dir", ListSshRemoteDir { profile_id: String, path: Option<String> } => |ctx| ctx.ssh.list_remote_dir(&profile_id, path.as_deref()).await?;
     #[serde(rename_all = "camelCase")] direct "read_ssh_remote_file", ReadSshRemoteFile { profile_id: String, path: String } => |ctx| ctx.ssh.read_remote_file(&profile_id, &path).await?;
     #[serde(rename_all = "camelCase")] direct "get_run_trace", GetRunTrace { run_id: Option<String>, conversation_id: Option<String>, limit: Option<u32> } => |ctx| ctx.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)?;
-    #[serde(rename_all = "camelCase")] direct "report_client_log", ReportClientLog { entry: ClientLogEntry } => |ctx| ctx.report_client_log(&entry)?;
+    #[serde(rename_all = "camelCase")] direct "report_client_log", ReportClientLog { entry: ClientLogEntry } => |ctx| {
+        let _ctx = ctx;
+        AppContext::report_client_log(&entry)
+    };
     direct "list_palaces", ListPalaces => |ctx| ctx.list_palaces()?;
     #[serde(rename_all = "camelCase")] direct "save_palace", SavePalace { palace: PalaceConfig } => |ctx| ctx.save_palace(&palace)?;
     #[serde(rename_all = "camelCase")] direct "delete_palace", DeletePalace { palace_id: String } => |ctx| ctx.delete_palace(&palace_id)?;
@@ -293,11 +320,11 @@ define_commands! {
         conversation_id: Option<String>,
         message_id: Option<String>,
         #[serde(default)] source: MemorySource,
-    } => |ctx, sink| ctx.remember_entry(&palace_id, &room, &content, conversation_id, message_id, source, sink.as_ref()).await?;
+    } => |ctx, sink| ctx.memory.remember_entry(&palace_id, &room, &content, conversation_id, message_id, source, sink.as_ref()).await?;
     #[serde(rename_all = "camelCase")] direct "delete_memory", DeleteMemory { palace_id: String, entry_id: String } => |ctx| ctx.memory.delete(&palace_id, &entry_id).await?;
     #[serde(rename_all = "camelCase")] direct "export_palace", ExportPalace { palace_id: String } => |ctx| ctx.memory.export_entries(&palace_id).await?;
-    #[serde(rename_all = "camelCase")] direct "import_palace", ImportPalace { palace_id: String, entries: Vec<MemoryEntry> } => |ctx| ctx.import_palace(&palace_id, &entries).await?;
-    #[serde(rename_all = "camelCase")] direct "rebuild_palace_index", RebuildPalaceIndex { palace_id: String } => |ctx| ctx.rebuild_palace_index(&palace_id).await?;
+    #[serde(rename_all = "camelCase")] direct "import_palace", ImportPalace { palace_id: String, entries: Vec<MemoryEntry> } => |ctx| ctx.memory.import_palace(&palace_id, &entries).await?;
+    #[serde(rename_all = "camelCase")] direct "rebuild_palace_index", RebuildPalaceIndex { palace_id: String } => |ctx| ctx.memory.rebuild_palace_index(&palace_id).await?;
     direct "list_browser_profiles", ListBrowserProfiles => |ctx| ctx.browser.list_profiles().await?;
     #[serde(rename_all = "camelCase")] direct "cancel_browser_exec", CancelBrowserExec { space_id: String } => |ctx| ctx.browser.cancel_active(&space_id).await?;
     #[serde(rename_all = "camelCase")] direct "list_site_permissions", ListSitePermissions { conversation_id: String } => |ctx| ctx.store.list_site_permissions(&conversation_id)?;
@@ -309,7 +336,11 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "approve_plugin_start", ApprovePluginStart { plugin_id: String } => |ctx| ctx.approve_plugin_start(&plugin_id).await?;
     #[serde(rename_all = "camelCase")] direct "enable_plugin_tools", EnablePluginTools { plugin_id: String } => |ctx| ctx.enable_plugin_tools(&plugin_id)?;
     #[serde(rename_all = "camelCase")] direct "disable_plugin", DisablePlugin { plugin_id: String } => |ctx| ctx.disable_plugin(&plugin_id).await?;
-    #[serde(rename_all = "camelCase")] direct "delete_plugin", DeletePlugin { plugin_id: String } => |ctx| ctx.delete_plugin(&plugin_id).await?;
+    #[serde(rename_all = "camelCase")] direct "delete_plugin", DeletePlugin { plugin_id: String } => |ctx| {
+        let deleted = ctx.store.delete_plugin(&plugin_id)?;
+        if deleted { ctx.pi.evict_idle_processes(); }
+        deleted
+    };
     #[serde(rename_all = "camelCase")] direct "set_plugin_tool_auto_approve", SetPluginToolAutoApprove { plugin_id: String, tool_name: String, auto_approve: bool } => |ctx| ctx.set_plugin_tool_auto_approve(&plugin_id, &tool_name, auto_approve)?;
     direct "list_guard_rules", ListGuardRules => |ctx| build_guard_rules_snapshot(ctx.store.as_ref())?;
     #[serde(rename_all = "camelCase")] direct "save_user_guard_rule", SaveUserGuardRule { rule: UserGuardRule } => |ctx| validate_and_save_user_rule(ctx.store.as_ref(), &rule)?;
@@ -348,26 +379,35 @@ define_commands! {
         #[serde(default)] #[ts(optional = nullable)] window_hours: Option<u32>,
     } => |ctx| ctx.get_monitor_dashboard(window_hours)?;
     direct "list_version_milestones", ListVersionMilestones => |ctx| ctx.list_version_milestones()?;
-    #[serde(rename_all = "camelCase")] direct "save_skill", SaveSkill { skill: Skill } => |ctx| ctx.save_skill(skill)?;
+    #[serde(rename_all = "camelCase")] direct "save_skill", SaveSkill { skill: Skill } => |ctx| ctx.store.save_skill(&skill)?;
     #[serde(rename_all = "camelCase")] direct "delete_skill", DeleteSkill { skill_id: String } => |ctx| ctx.store.delete_skill(&skill_id)?;
     direct "export_skills", ExportSkills => |ctx| ctx.list_skills()?;
-    #[serde(rename_all = "camelCase")] direct "import_skills", ImportSkills { skills: Vec<Skill> } => |ctx| ctx.import_skills(skills)?;
-    #[serde(rename_all = "camelCase")] direct "update_conversation_tags", UpdateConversationTags { conversation_id: String, tags: Vec<String> } => |ctx| ctx.update_conversation_tags(&conversation_id, &tags)?;
-    direct "list_schedule_jobs", ListScheduleJobs => |ctx| ctx.list_schedule_jobs()?;
+    #[serde(rename_all = "camelCase")] direct "import_skills", ImportSkills { skills: Vec<Skill> } => |ctx| skills.into_iter().map(|p| ctx.store.save_skill(&p)).collect::<AppResult<Vec<_>>>()?;
+    #[serde(rename_all = "camelCase")] direct "update_conversation_tags", UpdateConversationTags { conversation_id: String, tags: Vec<String> } => |ctx| ctx.store.update_conversation_tags(&conversation_id, &tags)?;
+    direct "list_schedule_jobs", ListScheduleJobs => |ctx| ctx.store.list_schedule_jobs()?;
     #[serde(rename_all = "camelCase")] direct "save_schedule_job", SaveScheduleJob { job: ScheduleJob } => |ctx| ctx.save_schedule_job(job)?;
-    #[serde(rename_all = "camelCase")] direct "list_schedule_versions", ListScheduleVersions { job_id: String } => |ctx| ctx.list_schedule_versions(&job_id)?;
-    #[serde(rename_all = "camelCase")] direct "restore_schedule_version", RestoreScheduleVersion { job_id: String, revision: u32, expected_revision: u32 } => |ctx| ctx.restore_schedule_version(&job_id, revision, expected_revision)?;
-    #[serde(rename_all = "camelCase")] direct "delete_schedule_job", DeleteScheduleJob { job_id: String } => |ctx| ctx.delete_schedule_job(&job_id)?;
-    #[serde(rename_all = "camelCase")] direct "toggle_schedule_job", ToggleScheduleJob { job_id: String, enabled: bool } => |ctx| ctx.toggle_schedule_job(&job_id, enabled)?;
+    #[serde(rename_all = "camelCase")] direct "list_schedule_versions", ListScheduleVersions { job_id: String } => |ctx| ctx.store.list_schedule_versions(&job_id)?;
+    #[serde(rename_all = "camelCase")] direct "restore_schedule_version", RestoreScheduleVersion { job_id: String, revision: u32, expected_revision: u32 } => |ctx| {
+        ctx.store
+            .restore_schedule_version(&job_id, revision, expected_revision, |trigger| compute_next_run_at(trigger, Utc::now()))
+            .inspect_err(|err| tracing::warn!(code = err.code(), job_id = %job_id, revision, error = %err, "restore_schedule_version_failed"))?
+    };
+    #[serde(rename_all = "camelCase")] direct "delete_schedule_job", DeleteScheduleJob { job_id: String } => |ctx| ctx.store.delete_schedule_job(&job_id)?;
+    #[serde(rename_all = "camelCase")] direct "toggle_schedule_job", ToggleScheduleJob { job_id: String, enabled: bool } => |ctx| {
+        let mut job = ctx.store.get_schedule_job(&job_id)?;
+        job.enabled = enabled;
+        job.next_run_at = if enabled { compute_next_run_at(&job.trigger, Utc::now())? } else { None };
+        ctx.store.save_schedule_job(&job)?
+    };
     #[serde(rename_all = "camelCase")] direct "run_schedule_job_now", RunScheduleJobNow {
         job_id: String,
         /// One-time text appended to this run's message only (CREAO-10); the job is unchanged.
         #[serde(default)] #[ts(optional = nullable)] input: Option<String>,
-    } => |ctx| ctx.run_schedule_job_now(&job_id, input.as_deref()).await?;
+    } => |ctx| execute_schedule_job(ctx, &job_id, "manual", input.as_deref()).await?;
     #[serde(rename_all = "camelCase")] direct "list_schedule_runs", ListScheduleRuns {
         #[serde(default)] #[ts(optional = nullable)] job_id: Option<String>,
         #[serde(default)] #[ts(optional = nullable)] limit: Option<u32>,
-    } => |ctx| ctx.list_schedule_runs(job_id.as_deref(), limit)?;
+    } => |ctx| ctx.store.list_schedule_runs(job_id.as_deref(), limit.unwrap_or(50) as usize)?;
     #[serde(rename_all = "camelCase")] direct "list_todos", ListTodos {
         #[serde(default)] #[ts(optional = nullable)] include_done: Option<bool>,
         #[serde(default)] #[ts(optional = nullable)] tag: Option<String>,
@@ -392,7 +432,10 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "reveal_workspace", RevealWorkspace { conversation_id: String } => |ctx| ctx.reveal_workspace(&conversation_id).await?, desktop_only;
     #[serde(rename_all = "camelCase")] direct "get_workspace_status", GetWorkspaceStatus { conversation_id: String } => |ctx| ctx.get_workspace_status(&conversation_id).await?;
     #[serde(rename_all = "camelCase")] direct "create_git_worktree", CreateGitWorktree { conversation_id: String, branch_name: String } => |ctx| ctx.create_git_worktree(&conversation_id, &branch_name).await?;
-    #[serde(rename_all = "camelCase")] direct "get_git_diff", GetGitDiff { conversation_id: String } => |ctx| ctx.get_git_diff(&conversation_id).await?;
+    #[serde(rename_all = "camelCase")] direct "get_git_diff", GetGitDiff { conversation_id: String } => |ctx| {
+        let dir = AppContext::active_workspace_dir(&ctx.store.get_conversation(&conversation_id)?)?;
+        match &ctx.workspace_host { Some(h) => h.git_diff(&dir).await?, None => String::new() }
+    };
     #[serde(rename_all = "camelCase")] direct "get_structured_diff", GetStructuredDiff {
         conversation_id: String,
         #[serde(default)] #[ts(optional = nullable)] scope: Option<String>,
@@ -419,17 +462,33 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "advance_workflow_stage", AdvanceWorkflowStage { conversation_id: String, stage: WorkflowStage } => |ctx, sink| ctx.advance_workflow_stage_async(&conversation_id, stage, sink).await?;
     direct "list_background_tasks", ListBackgroundTasks => |ctx| ctx.list_background_tasks()?;
     #[serde(rename_all = "camelCase")] direct "cancel_background_task", CancelBackgroundTask { task_id: String } => |ctx| ctx.cancel_background_task(&task_id).await?;
-    #[serde(rename_all = "camelCase")] direct "list_workspace_hooks", ListWorkspaceHooks { conversation_id: String } => |ctx| ctx.list_workspace_hooks(&conversation_id)?;
-    #[serde(rename_all = "camelCase")] direct "approve_workspace_hooks", ApproveWorkspaceHooks { conversation_id: String, config_sha256: String } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?;
+    #[serde(rename_all = "camelCase")] direct "list_workspace_hooks", ListWorkspaceHooks { conversation_id: String } => |ctx| {
+        let dir = AppContext::active_workspace_dir(&ctx.store.get_conversation(&conversation_id)?)?;
+        list_workspace_hooks_for_dir(ctx.store.as_ref(), Path::new(&dir), Some(ctx.data_dir.as_path()))?
+    };
+    #[serde(rename_all = "camelCase")] direct "approve_workspace_hooks", ApproveWorkspaceHooks { conversation_id: String, config_sha256: String } => |ctx| {
+        let dir = AppContext::active_workspace_dir(&ctx.store.get_conversation(&conversation_id)?)?;
+        approve_workspace_hooks_for_dir(ctx.store.as_ref(), Path::new(&dir), Some(ctx.data_dir.as_path()), &config_sha256)?
+    };
     #[serde(rename_all = "camelCase")] direct "generate_commit_message", GenerateCommitMessage {
         conversation_id: String,
         #[serde(default)] files: Vec<String>,
-    } => |ctx| ctx.generate_commit_message(&conversation_id, &files).await?;
+    } => |ctx| {
+        let dir = AppContext::active_workspace_dir(&ctx.store.get_conversation(&conversation_id)?)?;
+        let cfg = ctx.store.get_config()?;
+        let (stat, patch) = drivers::workspace_git::git_diff_stat_and_patch_for_files(&dir, &files).await?;
+        generate_commit_message_via_gateway(ctx.model_client.as_ref(), &cfg, &stat, &patch, None).await?
+    };
     #[serde(rename_all = "camelCase")] direct "generate_branch_name", GenerateBranchName {
         #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>,
         user_message: String,
         #[serde(default)] #[ts(optional = nullable)] naming_mode: Option<String>,
-    } => |ctx| ctx.generate_branch_name(conversation_id.as_deref(), &user_message, naming_mode.as_deref()).await?;
+    } => |ctx| {
+        let _cid = conversation_id;
+        let cfg = ctx.store.get_config()?;
+        let cand = generate_branch_name_via_gateway(ctx.model_client.as_ref(), &cfg, &user_message, naming_mode.as_deref()).await?;
+        drivers::workspace_git::validate_git_branch_name(&cand)?
+    };
     #[serde(rename_all = "camelCase")] direct "commit_workspace_changes", CommitWorkspaceChanges {
         conversation_id: String,
         subject: String,
@@ -454,44 +513,76 @@ define_commands! {
         content: String,
         #[serde(default)] attachments: Vec<Attachment>,
     } => |ctx, sink| ctx.enqueue_message(&conversation_id, &content, &attachments, sink)?;
-    #[serde(rename_all = "camelCase")] direct "update_queued_message", UpdateQueuedMessage { message_id: String, content: String } => |ctx, sink| ctx.update_queued_message(&message_id, &content, sink)?;
-    #[serde(rename_all = "camelCase")] direct "delete_queued_message", DeleteQueuedMessage { message_id: String } => |ctx, sink| ctx.delete_queued_message(&message_id, sink)?;
+    #[serde(rename_all = "camelCase")] direct "update_queued_message", UpdateQueuedMessage { message_id: String, content: String } => |ctx, sink| {
+        let updated = ctx.store.update_queued_message(&message_id, &content)?;
+        ctx.pi.emit_queue_snapshot(&updated.conversation_id, sink.as_ref());
+        updated
+    };
+    #[serde(rename_all = "camelCase")] direct "delete_queued_message", DeleteQueuedMessage { message_id: String } => |ctx, sink| {
+        ctx.store
+            .delete_queued_message(&message_id)?
+            .map(|cid| ctx.pi.emit_queue_snapshot(&cid, sink.as_ref()))
+            .is_some()
+    };
     #[serde(rename_all = "camelCase")] direct "resume_message_queue", ResumeMessageQueue { conversation_id: String } => |ctx, sink| ctx.resume_message_queue(&conversation_id, sink)?;
     #[serde(rename_all = "camelCase")] direct "inject_run_message", InjectRunMessage {
         conversation_id: String,
         #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>,
         content: String,
         #[serde(default)] #[ts(optional = nullable)] queued_message_id: Option<String>,
-    } => |ctx, sink| UntypedJson(ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink).await?);
-    direct "get_computer_status", GetComputerStatus => |ctx| ctx.get_computer_status().await?, desktop_only;
+    } => |ctx, sink| UntypedJson(ctx.pi.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink).await?);
+    direct "get_computer_status", GetComputerStatus => |ctx| ctx.desktop_driver()?.status().await?, desktop_only;
     #[serde(rename_all = "camelCase")] direct "list_computer_windows", ListComputerWindows {
         #[serde(default)] #[ts(optional = nullable)] app: Option<String>,
-    } => |ctx| ctx.list_computer_windows(app.as_deref()).await?, desktop_only;
+    } => |ctx| list_permitted_computer_windows(ctx.desktop_driver()?.as_ref(), app.as_deref(), None).await?, desktop_only;
     #[serde(rename_all = "camelCase")] direct "snapshot_computer", SnapshotComputer { req: ComputerSnapshotRequest } => |ctx, sink| ctx.snapshot_computer(req, sink).await?, desktop_only;
     #[serde(rename_all = "camelCase")] direct "capture_computer_screenshot", CaptureComputerScreenshot { req: ComputerScreenshotRequest } => |ctx, sink| ctx.capture_computer_screenshot(req, sink).await?, desktop_only;
     #[serde(rename_all = "camelCase")] direct "execute_computer_action", ExecuteComputerAction {
         #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>,
         req: ComputerActionRequest,
     } => |ctx, sink| ctx.execute_computer_action(conversation_id.as_deref(), req, sink).await?, desktop_only;
-    direct "stop_computer_control", StopComputerControl => |ctx| ctx.stop_computer_control().await?, desktop_only;
+    direct "stop_computer_control", StopComputerControl => |ctx| {
+        let _driver = ctx.desktop_driver()?;
+        ctx.pi.stop_computer_control().await?
+    }, desktop_only;
     #[serde(rename_all = "camelCase")] direct "browse_local_directories", BrowseLocalDirectories {
         #[serde(default)] #[ts(optional = nullable)] path: Option<String>,
     } => |ctx| ctx.browse_local_directories(path.as_deref()).await?;
     direct "pick_native_folder", PickNativeFolder => |ctx| ctx.pick_native_folder().await?, desktop_only;
-    direct "check_narration_engine", CheckNarrationEngine => |ctx| ctx.check_narration_engine()?;
-    #[serde(rename_all = "camelCase")] direct "render_narration", RenderNarration { text: String } => |ctx| ctx.render_narration(&text).await?;
-    direct "check_transcription_engine", CheckTranscriptionEngine => |ctx| ctx.check_transcription_engine()?;
-    #[serde(rename_all = "camelCase")] direct "transcribe_audio", TranscribeAudio { wav: String } => |ctx| ctx.transcribe_audio(&wav).await?;
-    direct "check_video_encoder", CheckVideoEncoder => |ctx| ctx.check_video_encoder().await?;
-    #[serde(rename_all = "camelCase")] direct "begin_video_export", BeginVideoExport { image_count: u32, total_millis: u32 } => |ctx| ctx.begin_video_export(image_count, total_millis)?;
+    direct "check_narration_engine", CheckNarrationEngine => |ctx| { let _ctx = ctx; check_narration()? };
+    #[serde(rename_all = "camelCase")] direct "render_narration", RenderNarration { text: String } => |ctx| { let _ctx = ctx; render_narration(&text).await? };
+    direct "check_transcription_engine", CheckTranscriptionEngine => |ctx| { let _ctx = ctx; check_transcription()? };
+    #[serde(rename_all = "camelCase")] direct "transcribe_audio", TranscribeAudio { wav: String } => |ctx| {
+        let _ctx = ctx;
+        drivers::transcription::transcribe_base64(&wav)
+            .await
+            .inspect_err(|err| tracing::warn!(code = %err.code(), error = %err, "Offline transcription failed"))?
+    };
+    direct "check_video_encoder", CheckVideoEncoder => |ctx| { let _ctx = ctx; check_video_encoder().await? };
+    #[serde(rename_all = "camelCase")] direct "begin_video_export", BeginVideoExport { image_count: u32, total_millis: u32 } => |ctx| {
+        ctx.video_exports
+            .begin(image_count, total_millis)
+            .inspect_err(|err| log_video_err(err, "Video export could not start"))?
+    };
     #[serde(rename_all = "camelCase")] direct "append_video_frame", AppendVideoFrame {
         export_id: String,
         millis: u32,
         /// The studio's 1280 × 720 canvas as a base64 PNG.
         png: String,
-    } => |ctx| ctx.append_video_frame(&export_id, millis, &png)?;
-    #[serde(rename_all = "camelCase")] direct "finish_video_export", FinishVideoExport { export_id: String } => |ctx| ctx.finish_video_export(&export_id).await?;
-    #[serde(rename_all = "camelCase")] direct "cancel_video_export", CancelVideoExport { export_id: String } => |ctx| ctx.cancel_video_export(&export_id)?;
+    } => |ctx| {
+        ctx.video_exports
+            .append_png(&export_id, millis, &png)
+            .inspect_err(|err| log_video_err(err, "Video export refused an image"))?
+    };
+    #[serde(rename_all = "camelCase")] direct "finish_video_export", FinishVideoExport { export_id: String } => |ctx| {
+        let mp4 = ctx
+            .video_exports
+            .finish(&export_id)
+            .await
+            .inspect_err(|err| log_video_err(err, "Video export failed"))?;
+        encode_b64(mp4)
+    };
+    #[serde(rename_all = "camelCase")] direct "cancel_video_export", CancelVideoExport { export_id: String } => |ctx| ctx.video_exports.cancel(&export_id)?;
     direct "noexp_account_status", NoexpAccountStatus => |ctx| ctx.account.status(Arc::clone(&ctx.store)).await?;
     direct "noexp_account_refresh", NoexpAccountRefresh => |ctx| ctx.account.refresh_summary(Arc::clone(&ctx.store)).await?, loopback_peer_only;
     #[serde(rename_all = "camelCase")] direct "noexp_account_setup", NoexpAccountSetup { device_name: String } => |ctx| {

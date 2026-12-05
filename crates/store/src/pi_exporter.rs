@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use kernel::{
-    AppResult, CompactionSegment, Conversation, MessageNode, MessageRole, RunItem, RunItemRecord,
+    AppResult, CompactionSegment, Conversation, MessageNode, MessageRole, RunItemRecord,
     SessionProjectionCursor,
 };
 use rusqlite::params;
@@ -16,13 +16,13 @@ use serde_json::{json, Value};
 
 use crate::pi_jsonl::ExportedMessageMeta;
 pub use crate::pi_jsonl::{
-    build_assistant_jsonl_entry, parse_image_attachment_block, rewrite_jsonl_tail_atomically,
-    serialize_assistant_jsonl_message, serialize_pi_usage, serialize_user_jsonl_content,
+    build_assistant_jsonl_entry, decode_tail_run_items, encode_run_items_jsonl_steps,
+    parse_image_attachment_block, rewrite_jsonl_tail_atomically, serialize_assistant_jsonl_message,
+    serialize_pi_usage, serialize_user_jsonl_content,
 };
 use crate::pi_sessions::{conversation_session_jsonl_path, write_projection_cursor};
 use crate::repo::now_iso;
 use crate::sqlite::SqliteStore;
-use crate::DbResultExt;
 
 const PI_SESSION_VERSION: u32 = 3;
 type RawEntryRow = (String, Option<String>, Option<String>, &'static str, String);
@@ -49,12 +49,6 @@ struct JsonlOut {
 }
 
 impl JsonlOut {
-    fn new(header: Value) -> Self {
-        Self {
-            lines: vec![header],
-            entries: Vec::new(),
-        }
-    }
     fn push(
         &mut self,
         mut body: Value,
@@ -76,6 +70,7 @@ impl JsonlOut {
             .push((id.clone(), pid, mid, kind, ts.to_string()));
         id
     }
+
     fn aux(
         &mut self,
         body: Value,
@@ -104,19 +99,17 @@ impl SqliteStore {
         }
         let sid = self
             .pi_session(conv_id)?
-            .map(|l| l.session_id)
-            .unwrap_or_else(|| conv.id.clone());
+            .map_or_else(|| conv.id.clone(), |l| l.session_id);
         let jsonl_path = conversation_session_jsonl_path(session_dir, conv_id);
         let parent_session = conv.parent_conversation_id.as_ref().map(|pid| {
-            self.pi_session(pid)
-                .ok()
-                .flatten()
-                .map(|l| l.file)
-                .unwrap_or_else(|| {
+            self.pi_session(pid).ok().flatten().map_or_else(
+                || {
                     conversation_session_jsonl_path(session_dir, pid)
                         .to_string_lossy()
                         .into_owned()
-                })
+                },
+                |l| l.file,
+            )
         });
 
         let node_ids: Vec<&str> = all_nodes.iter().map(|n| n.id.as_str()).collect();
@@ -138,18 +131,14 @@ impl SqliteStore {
         let last_entry_id = out.entries.last().map(|m| m.0.clone());
 
         self.with_session_tx(conv_id, &sid, |ctx| {
-            ctx.tx
-                .execute(
-                    "UPDATE conversations SET pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
-                    params![conv_id, &path_str, &sid],
-                )
-                .db()?;
-            ctx.tx
-                .execute(
-                    "DELETE FROM pi_entries WHERE conversation_id = ?1 AND session_id = ?2",
-                    params![conv_id, &sid],
-                )
-                .db()?;
+            ctx.exec(
+                "UPDATE conversations SET pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
+                params![conv_id, &path_str, &sid],
+            )?;
+            ctx.exec(
+                "DELETE FROM pi_entries WHERE conversation_id = ?1 AND session_id = ?2",
+                params![conv_id, &sid],
+            )?;
             for (eid, pid, mid, kind, ts) in &out.entries {
                 ctx.put_entry(
                     eid,
@@ -277,7 +266,10 @@ fn build_conversation_jsonl_v3(
     if let Some(p) = parent_session {
         header["parentSession"] = Value::String(p.to_string());
     }
-    let mut out = JsonlOut::new(header);
+    let mut out = JsonlOut {
+        lines: vec![header],
+        entries: Vec::new(),
+    };
     let node_map: HashMap<&str, &MessageNode> =
         all_nodes.iter().map(|n| (n.id.as_str(), n)).collect();
     let mut tail_by_node = HashMap::new();
@@ -310,19 +302,15 @@ fn build_conversation_jsonl_v3(
             })
             .unwrap_or_else(|| seg.id.clone());
         let body = json!({"type": "compaction", "summary": seg.summary_text, "firstKeptEntryId": kept_id, "tokensBefore": seg.original_tokens});
-        if on_active.is_some() {
-            let anchor = leaf
-                .take()
-                .or_else(|| tail_by_node.get(&seg.end_message_id).cloned());
-            leaf = Some(out.aux(body, seg.id.clone(), anchor, "compaction", &seg.created_at));
+        let anchor = if on_active.is_some() {
+            leaf.take()
         } else {
-            let _inactive = out.aux(
-                body,
-                seg.id.clone(),
-                tail_by_node.get(&seg.end_message_id).cloned(),
-                "compaction",
-                &seg.created_at,
-            );
+            None
+        }
+        .or_else(|| tail_by_node.get(&seg.end_message_id).cloned());
+        let cid = out.aux(body, seg.id.clone(), anchor, "compaction", &seg.created_at);
+        if on_active.is_some() {
+            leaf = Some(cid);
         }
     }
 
@@ -416,7 +404,17 @@ fn emit_node_entries(
         }
         MessageRole::Assistant => {
             let model = node.model.as_deref().unwrap_or(&conv.active_model);
-            tail = emit_assistant_run_items(node, model, ts_ms, tail, records, &mut targets, out);
+            for (eid, kind, msg) in encode_run_items_jsonl_steps(&node.id, model, ts_ms, records) {
+                let id = out.aux(
+                    json!({"type": "message", "message": msg}),
+                    eid,
+                    tail,
+                    kind,
+                    ts,
+                );
+                targets.push(id.clone());
+                tail = Some(id);
+            }
             let mut content = Vec::new();
             if let Some(thinking) = node.reasoning.as_deref().filter(|r| !r.is_empty()) {
                 content.push(json!({"type": "thinking", "thinking": thinking}));
@@ -459,62 +457,4 @@ fn emit_node_entries(
         }
     }
     cur
-}
-
-fn emit_assistant_run_items(
-    node: &MessageNode,
-    model: &str,
-    ts_ms: i64,
-    mut tail: Option<String>,
-    records: &[RunItemRecord],
-    targets: &mut Vec<String>,
-    out: &mut JsonlOut,
-) -> Option<String> {
-    let (mut call_names, ts) = (HashMap::new(), node.created_at.as_str());
-    for batch in records.chunk_by(|a, b| a.turn == b.turn) {
-        let turn = batch[0].turn;
-        let mut blocks = Vec::new();
-        for rec in batch {
-            if let RunItem::FunctionCall {
-                call_id,
-                name,
-                arguments,
-            } = &rec.item
-            {
-                call_names.insert(call_id.clone(), name.clone());
-                blocks.push(match serde_json::from_str::<Value>(arguments) {
-                    Ok(Value::Object(a)) => json!({"type": "toolCall", "id": call_id, "name": name, "arguments": a}),
-                    _ => json!({"type": "toolCall", "id": call_id, "name": name, "arguments": {}, "argumentsError": arguments}),
-                });
-            }
-        }
-        if !blocks.is_empty() {
-            let body = json!({"type": "message", "message": serialize_assistant_jsonl_message(blocks, model, None, "toolUse", ts_ms)});
-            let tid = out.aux(
-                body,
-                format!("{}-t{turn}", node.id),
-                tail,
-                "assistant_tool_use",
-                ts,
-            );
-            targets.push(tid.clone());
-            tail = Some(tid);
-        }
-        for rec in batch {
-            if let RunItem::FunctionCallOutput { call_id, output } = &rec.item {
-                let tname = call_names.get(call_id).map_or("", String::as_str);
-                let body = json!({"type": "message", "message": {"role": "toolResult", "toolCallId": call_id, "toolName": tname, "content": [{"type": "text", "text": output}], "isError": false, "timestamp": ts_ms}});
-                let rid = out.aux(
-                    body,
-                    format!("{}-r{call_id}", node.id),
-                    tail,
-                    "tool_result",
-                    ts,
-                );
-                targets.push(rid.clone());
-                tail = Some(rid);
-            }
-        }
-    }
-    tail
 }

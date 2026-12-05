@@ -4,27 +4,21 @@
 
 use chrono::Utc;
 use kernel::{
-    normalize_path_separators, AppError, AppResult, FeedbackStatus, RunTraceEvent, ScheduleJob,
-    TodoItem, WorkTaskItem, WorkTaskStatus,
+    normalize_path_separators, AppError, AppResult, FeedbackStatus, ScheduleJob, TodoItem,
+    WorkTaskItem, WorkTaskStatus,
 };
 use serde_json::{json, Value};
-use store::{
-    FeedbackReport, MonitorDashboardSnapshot, ScheduleRunRecord, ScheduleVersionHistory,
-    VersionMilestone,
-};
+use store::{FeedbackReport, MonitorDashboardSnapshot, VersionMilestone};
 
 use crate::logging::read_recent_log_lines;
-use crate::scheduler::{compute_next_run_at, execute_schedule_job};
+use crate::scheduler::compute_next_run_at;
 use crate::wiring::AppContext;
 
 fn non_empty_trimmed(raw: Option<String>) -> Option<String> {
-    raw.and_then(|s| {
-        let t = s.trim();
-        (!t.is_empty()).then(|| t.to_string())
-    })
+    raw.and_then(|s| (!s.trim().is_empty()).then(|| s.trim().to_string()))
 }
 
-pub fn validate_semver_tag(tag: &str) -> AppResult<()> {
+fn validate_semver_tag(tag: &str) -> AppResult<()> {
     let Some(rest) = tag.strip_prefix('v') else {
         return Err(AppError::InvalidInput(format!(
             "Invalid version tag '{tag}': expected semantic version like v0.1.0"
@@ -78,7 +72,7 @@ fn normalize_task_role_alias(raw: &str) -> String {
 
 impl AppContext {
     #[allow(clippy::too_many_arguments)]
-    pub fn submit_feedback(
+    pub(crate) fn submit_feedback(
         &self,
         title: String,
         description: String,
@@ -110,7 +104,7 @@ impl AppContext {
         let platform = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
         let app_version = env!("CARGO_PKG_VERSION").to_string();
 
-        let trace_events = self
+        let sanitized_traces: Vec<Value> = self
             .store
             .list_run_trace(
                 clean_run_id.as_deref(),
@@ -120,8 +114,7 @@ impl AppContext {
             .unwrap_or_else(|err| {
                 tracing::warn!(code = "MON-002", error = %err, "Failed to collect run_trace for feedback");
                 Vec::new()
-            });
-        let sanitized_traces: Vec<Value> = trace_events
+            })
             .iter()
             .map(|ev| {
                 json!({
@@ -168,7 +161,7 @@ impl AppContext {
             app_version,
             diagnostics_json,
             created_at: now.clone(),
-            updated_at: now.clone(),
+            updated_at: now,
         })?;
 
         let loc_note = match (&saved.source_file, saved.source_line) {
@@ -176,30 +169,23 @@ impl AppContext {
             (Some(f), None) => format!(" [{f}]"),
             _ => String::new(),
         };
-        if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
-            run_id: saved
+        if let Err(err) = self.record_user_trace(
+            saved
                 .run_id
                 .clone()
                 .unwrap_or_else(|| format!("feedback-{}", saved.id)),
-            parent_run_id: None,
-            conversation_id: saved
+            saved
                 .conversation_id
                 .clone()
                 .unwrap_or_else(|| "system".to_string()),
-            seq: 0,
-            ts: now,
-            phase: "idle".to_string(),
-            turn: 0,
-            attempt: 0,
-            step: 0,
-            role: Some("user".to_string()),
-            event: "feedback_submitted".to_string(),
-            error_code: saved.error_code.clone(),
-            summary: format!(
+            "idle",
+            "feedback_submitted",
+            saved.error_code.clone(),
+            format!(
                 "Feedback {} submitted: {}{}",
                 saved.id, saved.title, loc_note
             ),
-        }) {
+        ) {
             tracing::warn!(code = "MON-003", error = %err, "Failed to append feedback_submitted trace");
         }
         tracing::info!(module = "MON", code = "MON-001", feedback_id = %saved.id, "Saved sanitized user feedback report");
@@ -216,7 +202,7 @@ impl AppContext {
             .list_feedback(status, tag, limit.unwrap_or(50) as usize)
     }
 
-    pub fn update_feedback_status(
+    pub(crate) fn update_feedback_status(
         &self,
         feedback_id: &str,
         status: FeedbackStatus,
@@ -242,19 +228,14 @@ impl AppContext {
         &self,
         milestone: VersionMilestone,
     ) -> AppResult<VersionMilestone> {
-        let version = milestone.version.trim();
-        let title = milestone.title.trim();
+        let (version, title) = (milestone.version.trim(), milestone.title.trim());
         if version.is_empty() || title.is_empty() {
             return Err(AppError::InvalidInput(
                 "Version milestone version and title cannot be empty".to_string(),
             ));
         }
         let tag = if milestone.tag.trim().is_empty() {
-            if version.starts_with('v') {
-                version.to_string()
-            } else {
-                format!("v{version}")
-            }
+            format!("v{}", version.trim_start_matches('v'))
         } else {
             milestone.tag.trim().to_string()
         };
@@ -265,10 +246,14 @@ impl AppContext {
             milestone.released_at.trim().to_string()
         };
         let mut changes = Vec::new();
-        for ch in &milestone.changes {
-            let trimmed = ch.trim();
-            if !trimmed.is_empty() && !changes.iter().any(|x| x == trimmed) {
-                changes.push(trimmed.to_string());
+        for ch in milestone
+            .changes
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            if !changes.iter().any(|x| x == ch) {
+                changes.push(ch.to_string());
             }
         }
         let saved = self.store.save_version_milestone(&VersionMilestone {
@@ -283,26 +268,19 @@ impl AppContext {
         Ok(saved)
     }
 
-    pub fn list_schedule_jobs(&self) -> AppResult<Vec<ScheduleJob>> {
-        self.store.list_schedule_jobs()
-    }
-
     pub fn save_schedule_job(&self, mut job: ScheduleJob) -> AppResult<ScheduleJob> {
         let computed_next = compute_next_run_at(&job.trigger, Utc::now())?;
         let trigger_changed = !job.id.trim().is_empty()
             && self
                 .store
                 .get_schedule_job(job.id.trim())
-                .map(|existing| existing.trigger != job.trigger)
-                .unwrap_or(false);
+                .is_ok_and(|existing| existing.trigger != job.trigger);
         if job.enabled {
             if trigger_changed
                 || job
                     .next_run_at
                     .as_deref()
-                    .map(str::trim)
-                    .unwrap_or("")
-                    .is_empty()
+                    .map_or(true, |s| s.trim().is_empty())
             {
                 job.next_run_at = computed_next;
             }
@@ -310,57 +288,6 @@ impl AppContext {
             job.next_run_at = None;
         }
         self.store.save_schedule_job(&job)
-    }
-
-    pub fn list_schedule_versions(&self, job_id: &str) -> AppResult<ScheduleVersionHistory> {
-        self.store.list_schedule_versions(job_id)
-    }
-
-    pub fn restore_schedule_version(
-        &self,
-        job_id: &str,
-        revision: u32,
-        expected_revision: u32,
-    ) -> AppResult<ScheduleJob> {
-        self.store
-            .restore_schedule_version(job_id, revision, expected_revision, |trigger| {
-                compute_next_run_at(trigger, Utc::now())
-            })
-            .inspect_err(|err| {
-                tracing::warn!(code = err.code(), job_id, revision, error = %err, "restore_schedule_version_failed");
-            })
-    }
-
-    pub fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool> {
-        self.store.delete_schedule_job(job_id)
-    }
-
-    pub fn toggle_schedule_job(&self, job_id: &str, enabled: bool) -> AppResult<ScheduleJob> {
-        let mut job = self.store.get_schedule_job(job_id)?;
-        job.enabled = enabled;
-        job.next_run_at = if enabled {
-            compute_next_run_at(&job.trigger, Utc::now())?
-        } else {
-            None
-        };
-        self.store.save_schedule_job(&job)
-    }
-
-    pub async fn run_schedule_job_now(
-        &self,
-        job_id: &str,
-        input: Option<&str>,
-    ) -> AppResult<ScheduleRunRecord> {
-        execute_schedule_job(self, job_id, "manual", input).await
-    }
-
-    pub fn list_schedule_runs(
-        &self,
-        job_id: Option<&str>,
-        limit: Option<u32>,
-    ) -> AppResult<Vec<ScheduleRunRecord>> {
-        self.store
-            .list_schedule_runs(job_id, limit.unwrap_or(50) as usize)
     }
 
     pub fn list_todos(&self, include_done: bool, tag: Option<&str>) -> AppResult<Vec<TodoItem>> {
@@ -401,10 +328,9 @@ impl AppContext {
                 "Work task title cannot be empty".to_string(),
             ));
         }
-        task.assigned_role = task.assigned_role.and_then(|role| {
-            let trimmed = role.trim();
-            (!trimmed.is_empty()).then(|| normalize_task_role_alias(trimmed))
-        });
+        task.assigned_role = task
+            .assigned_role
+            .and_then(|r| (!r.trim().is_empty()).then(|| normalize_task_role_alias(r.trim())));
         let saved = self.store.save_work_task(&task)?;
         tracing::info!(module = "TSK", code = "TSK-010", task_id = %saved.id, progress_pct = saved.progress_pct, "Saved work task");
         Ok(saved)

@@ -1,5 +1,5 @@
 //! 职责：承载 `PiRuntime` 的短生命周期子代理/Fanout 回合（`run_ephemeral_turn`）与群聊成员持久会话回合（`run_group_member_turn`）。
-//! 边界与依赖：位于 `crates/app/src/pi`，复用 `turn_exec` 原语、`PiProcessPool`、`PiGatewayProxy` 与共享 `drive_sub_rpc_loop`。
+//! 边界与依赖：位于 `crates/app/src/pi`，复用 `turn_exec` 原语、`runner` 启动器、`PiProcessPool` 与 `PiGatewayProxy`。
 //! 核心不变量/约束：子回合与群聊成员一律禁用递归 `delegate`；`max_tool_steps` 硬上限直传桥接层；取消或超时时立即整树终止子进程。
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use drivers::pi::{PiPoolLease, PiSessionTarget};
-use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiProxyTokenGrant, PiSessionEvent};
+use kernel::pi::{PiProxyEvent, PiSessionEvent};
 use kernel::{
     AppError, AppResult, ErrorClass, EventSink, GatewayReportedUsage, GroupBot, PermissionMode,
     RunPhase, TokenUsage,
@@ -16,18 +16,15 @@ use net::pi_gateway_proxy::{PiProxyRunLease, PiProxyRunSpec, WsLaneKind};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
-use super::bridge::{
-    bridged_tool_names, DelegateSubRunCallback, PiTurnBridgeContext, SshExecCallback,
-};
-use super::config::{
-    build_launch_spec, sync_managed_agent_profile, thinking_level_str, LaunchSpecParams,
-};
+use super::bridge::PiTurnBridgeContext;
+use super::config::thinking_level_str;
+use super::runner::PiLaunchOpts;
 use super::runtime::{ActiveRunDropGuard, PiRuntime};
 use super::sequencer::PiRunSequencer;
 use super::side_chat::persist_tail_run_items;
 use super::turn_exec::{
-    active_declared_tools, classify_proxy_error_code, drain_sideband, extract_agent_end_error,
-    extract_bash_exit_code, prepare_warm_lease,
+    active_declared_tools, apply_common_rpc_event, classify_proxy_error_code, drain_sideband,
+    extract_agent_end_error, prepare_warm_lease,
 };
 
 pub(crate) struct EphemeralTurnSpec {
@@ -89,28 +86,9 @@ pub(crate) fn combine_cancel_receivers(
     rx
 }
 
-struct SubTurnSetupSpec {
-    pool_key: String,
-    run_id: String,
-    conversation_id: String,
-    message_id: String,
-    parent_run_id: Option<String>,
-    trace_role: Option<String>,
-    model_id: String,
-    thinking_level: &'static str,
-    session: PiSessionTarget,
-    mode: PermissionMode,
-    mode_override: Option<PermissionMode>,
-    workspace_cwd: PathBuf,
-    workspace_root: Option<PathBuf>,
-    append_system_prompts: Vec<String>,
-    exclude_tools: Vec<String>,
-    group_bot_palace_id: Option<String>,
-    max_tool_steps: Option<u32>,
-    recall_query_override: Option<String>,
-    lane: WsLaneKind,
-    parent_cancel: watch::Receiver<bool>,
-    sink: Arc<dyn EventSink>,
+enum SubTurnMode<'a> {
+    Ephemeral(&'a EphemeralTurnSpec),
+    Group(&'a GroupMemberTurnSpec, PermissionMode),
 }
 
 struct AcquiredSubTurn {
@@ -123,216 +101,195 @@ struct AcquiredSubTurn {
     lease: PiPoolLease,
 }
 
-async fn drive_sub_rpc_loop(
-    lease: &PiPoolLease,
-    sequencer: &PiRunSequencer,
-    bridge_ctx: &PiTurnBridgeContext,
-    sideband_rx: &mut mpsc::UnboundedReceiver<PiProxyEvent>,
-    last_usage: &mut GatewayReportedUsage,
-    mut parent_cancel: watch::Receiver<bool>,
-    mut own_cancel: watch::Receiver<bool>,
-    timeout: Option<Duration>,
-    emit_streaming_reasoning: bool,
-) -> AppResult<(bool, Option<String>)> {
-    let deadline = timeout.map(|d| tokio::time::Instant::now() + d);
-    let ev_wait = Duration::from_secs(if emit_streaming_reasoning { 180 } else { 60 });
-    let (mut cancelled, mut end_err) = (false, None);
+impl AcquiredSubTurn {
+    async fn drive_loop(
+        &mut self,
+        mut parent_cancel: watch::Receiver<bool>,
+        timeout: Option<Duration>,
+        emit_reasoning: bool,
+    ) -> AppResult<(bool, Option<String>)> {
+        let deadline = timeout.map(|d| tokio::time::Instant::now() + d);
+        let ev_wait = Duration::from_secs(if emit_reasoning { 180 } else { 60 });
+        let (mut cancelled, mut end_err) = (false, None);
+        let mut last_usage = GatewayReportedUsage::default();
+        let mut own_cancel = self.own_cancel_rx.clone();
 
-    loop {
-        if *parent_cancel.borrow() || *own_cancel.borrow() {
-            cancelled = true;
-            break;
-        }
-        tokio::select! {
-            biased;
-            _ = parent_cancel.changed() => if *parent_cancel.borrow() { cancelled = true; break; },
-            _ = own_cancel.changed() => if *own_cancel.borrow() { cancelled = true; break; },
-            _ = async {
-                match deadline {
-                    Some(dl) => tokio::time::sleep_until(dl).await,
-                    None => std::future::pending::<()>().await,
-                }
-            } => {
-                end_err = timeout.map(|d| format!("Sub-run timed out after {}s", d.as_secs()));
+        loop {
+            if *parent_cancel.borrow() || *own_cancel.borrow() {
+                cancelled = true;
                 break;
             }
-            maybe_p = sideband_rx.recv() => {
-                if let Some(pev) = maybe_p {
+            tokio::select! {
+                biased;
+                _ = parent_cancel.changed() => if *parent_cancel.borrow() { cancelled = true; break; },
+                _ = own_cancel.changed() => if *own_cancel.borrow() { cancelled = true; break; },
+                _ = async {
+                    match deadline {
+                        Some(dl) => tokio::time::sleep_until(dl).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    end_err = timeout.map(|d| format!("Sub-run timed out after {}s", d.as_secs()));
+                    break;
+                }
+                maybe_p = self.sideband_rx.recv() => if let Some(pev) = maybe_p {
                     let is_term = matches!(&pev, PiProxyEvent::TerminalError { upstream_accepted, .. } if !*upstream_accepted);
-                    if let PiProxyEvent::Usage(ref u) = pev { *last_usage = u.clone(); }
-                    sequencer.handle_proxy_event(pev);
+                    if let PiProxyEvent::Usage(ref u) = pev { last_usage = u.clone(); }
+                    self.sequencer.handle_proxy_event(pev);
                     if is_term { break; }
-                }
-            }
-            ev_res = lease.process().next_event(ev_wait) => {
-                drain_sideband(sideband_rx, sequencer, last_usage);
-                let Some(rpc_ev) = ev_res? else { break; };
-                if rpc_ev.record_type == "agent_end" {
-                    if let Some(m) = extract_agent_end_error(&rpc_ev.raw) { end_err = Some(m); }
-                }
-                match rpc_ev.normalized {
-                    Some(PiSessionEvent::ReasoningDelta { delta }) if emit_streaming_reasoning => {
-                        sequencer.emit_phase(RunPhase::Streaming, None);
-                        sequencer.emit_reasoning(&delta);
+                },
+                ev_res = self.lease.process().next_event(ev_wait) => {
+                    drain_sideband(&mut self.sideband_rx, &self.sequencer, &mut last_usage);
+                    let Some(rpc_ev) = ev_res? else { break; };
+                    if rpc_ev.record_type == "agent_end" {
+                        if let Some(m) = extract_agent_end_error(&rpc_ev.raw) { end_err = Some(m); }
                     }
-                    Some(PiSessionEvent::MessageDelta { delta }) => {
-                        if emit_streaming_reasoning {
-                            sequencer.emit_phase(RunPhase::Streaming, None);
-                        }
-                        sequencer.emit_delta(&delta);
+                    match rpc_ev.normalized {
+                        Some(PiSessionEvent::AgentSettled) => break,
+                        Some(ref ev) => apply_common_rpc_event(ev, &self.sequencer, &self.bridge_ctx, emit_reasoning, false),
+                        None => {}
                     }
-                    Some(PiSessionEvent::ToolExecutionStart { tool_name, .. }) => {
-                        if tool_name != bridged_tool_names().remember {
-                            bridge_ctx.mark_tainted_by_untrusted();
-                        }
-                    }
-                    Some(PiSessionEvent::ToolExecutionEnd { tool_name, is_error, result, .. }) => {
-                        if tool_name != bridged_tool_names().remember {
-                            bridge_ctx.mark_tainted_by_untrusted();
-                        }
-                        if tool_name == PiBuiltinTool::Bash.as_str() {
-                            bridge_ctx.record_bash_exit(extract_bash_exit_code(is_error, &result));
-                        }
-                    }
-                    Some(PiSessionEvent::AgentSettled) => break,
-                    _ => {}
                 }
             }
         }
+        drain_sideband(&mut self.sideband_rx, &self.sequencer, &mut last_usage);
+        Ok((cancelled, end_err))
     }
-    Ok((cancelled, end_err))
 }
 
 impl PiRuntime {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn make_bridge_context(
+    async fn acquire_sub_turn(
         &self,
-        ssh_exec_cb: Option<SshExecCallback>,
-        delegate_cb: Option<DelegateSubRunCallback>,
-        sequencer: PiRunSequencer,
-        grant: PiProxyTokenGrant,
-        conversation_id: String,
-        workspace_cwd: PathBuf,
-        has_bound_workspace: bool,
-        mode_override: Option<PermissionMode>,
-        group_bot_palace_id: Option<String>,
-        allow_delegation: bool,
-        cancel_rx: watch::Receiver<bool>,
-    ) -> PiTurnBridgeContext {
-        let mut ctx = PiTurnBridgeContext::new(
-            Arc::clone(self.store()),
-            self.model_client_arc(),
-            Arc::clone(&self.inner.browser),
-            self.computer_driver(),
-            Arc::clone(&self.inner.computer_control),
-            Arc::clone(&self.inner.approvals),
-            Arc::clone(&self.inner.ssh),
-            ssh_exec_cb,
-            Arc::clone(self.memory_store()),
-            self.workspace_host(),
-            delegate_cb,
-            sequencer,
-            grant,
-            conversation_id,
-            workspace_cwd,
-            has_bound_workspace,
-            mode_override,
-            group_bot_palace_id,
-            allow_delegation,
-            cancel_rx,
-        );
-        ctx.managed_skills_dir = Some(self.paths().skills_dir.clone());
-        ctx
-    }
+        mode: SubTurnMode<'_>,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<AcquiredSubTurn> {
+        let (
+            run_id,
+            conv_id,
+            model_id,
+            cwd,
+            ws_root,
+            prompts,
+            exclude,
+            mode_ov,
+            parent_cancel,
+            pool_key,
+            msg_id,
+            parent_run,
+            role_tag,
+            think,
+            session,
+            eff_mode,
+            lane,
+        ) = match mode {
+            SubTurnMode::Ephemeral(s) => (
+                &s.run_id,
+                &s.conversation_id,
+                &s.model_id,
+                &s.workspace_cwd,
+                s.workspace_root.clone(),
+                &s.append_system_prompts,
+                &s.exclude_tools,
+                s.mode_override,
+                s.cancel_rx.clone(),
+                format!("eph-{}", s.run_id),
+                format!("eph-msg-{}", s.run_id),
+                Some("ephemeral".to_string()),
+                Some("sub_run".to_string()),
+                "off",
+                PiSessionTarget::Ephemeral,
+                s.mode_override.unwrap_or(PermissionMode::Yolo),
+                WsLaneKind::Side(format!("sub:{}", s.run_id)),
+            ),
+            SubTurnMode::Group(g, conv_mode) => (
+                &g.run_id,
+                &g.conversation_id,
+                &g.bot.model_id,
+                &g.workspace_cwd,
+                g.has_bound_workspace.then(|| g.workspace_cwd.clone()),
+                &g.append_system_prompts,
+                &g.exclude_tools,
+                g.mode_override,
+                g.cancel_rx.clone(),
+                format!("grp-{}-{}", g.conversation_id, g.bot.id),
+                g.assistant_message_id.clone(),
+                None,
+                None,
+                thinking_level_str(g.bot.reasoning_effort, false),
+                PiSessionTarget::Persistent {
+                    session_dir: g.session_path.parent().map(PathBuf::from),
+                    session_file: g.session_path.clone(),
+                },
+                g.mode_override.unwrap_or(conv_mode),
+                WsLaneKind::Side(format!("bot:{}", g.bot.id)),
+            ),
+        };
 
-    async fn acquire_sub_turn(&self, setup: SubTurnSetupSpec) -> AppResult<AcquiredSubTurn> {
         let (own_cancel_tx, own_cancel_rx) = watch::channel(false);
-        let run_guard = self.register_ephemeral_run_guarded(
-            &setup.run_id,
-            &setup.conversation_id,
-            own_cancel_tx,
-        );
-        let merged_cancel = combine_cancel_receivers(setup.parent_cancel, own_cancel_rx.clone());
+        let run_guard = self.register_ephemeral_run_guarded(run_id, conv_id, own_cancel_tx);
+        let merged_cancel = combine_cancel_receivers(parent_cancel, own_cancel_rx.clone());
         let proxy = self.ensure_proxy().await?;
         let cfg = self.store().get_config_without_secret()?;
-        let joined = setup.append_system_prompts.join("\n\n");
-        let profile = sync_managed_agent_profile(
-            self.paths(),
-            self.store(),
-            &cfg,
-            &proxy.base_url(),
-            &[setup.model_id.as_str()],
-            (!joined.trim().is_empty()).then_some(joined.as_str()),
-        )?;
-        let (grant, proxy_lease, sideband_rx) = proxy.issue_scoped_run_grant(
-            PiProxyRunSpec {
-                run_id: setup.run_id.clone(),
-                conversation_id: setup.conversation_id.clone(),
-                prompt_cache_key: Some(setup.conversation_id.clone()),
-                declared_tools: active_declared_tools(
-                    &profile.enabled_mcp_tools,
-                    &setup.exclude_tools,
-                ),
-                cancel_rx: Some(merged_cancel.clone()),
-            },
-            setup.lane,
-        )?;
-        let switch_path = match &setup.session {
+        let switch_path = match &session {
             PiSessionTarget::Persistent { session_file, .. } => Some(session_file.clone()),
             PiSessionTarget::Ephemeral => None,
         };
-        let has_bound_ws = setup.workspace_root.is_some();
-        let launch = build_launch_spec(LaunchSpecParams {
-            paths: self.paths(),
-            agent_dir_override: Some(profile.agent_dir),
-            cwd: setup.workspace_cwd.clone(),
-            workspace_root: setup.workspace_root,
-            session: setup.session,
-            mode: setup.mode,
-            model_id: &setup.model_id,
-            thinking_level: setup.thinking_level,
-            tools: Vec::new(),
-            exclude_tools: setup.exclude_tools,
-            system_prompt: None,
-            append_system_prompts: setup.append_system_prompts,
+        let has_bound_ws = ws_root.is_some();
+        let (profile, launch) = self.build_pi_launch(PiLaunchOpts {
+            cfg: &cfg,
+            proxy,
+            model_id,
+            thinking_level: think,
+            session,
+            mode: eff_mode,
+            cwd: cwd.clone(),
+            workspace_root: ws_root,
+            append_system_prompts: prompts.clone(),
+            exclude_tools: exclude.clone(),
             skills: Vec::new(),
-            enable_builtin_mcp: profile.has_enabled_mcp,
-            proxy_port: Some(proxy.port()),
-            proxy_uds_path: proxy.unix_socket_path().map(std::path::Path::to_path_buf),
+            allow_mcp: true,
         })?;
+
+        let (grant, proxy_lease, sideband_rx) = proxy.issue_scoped_run_grant(
+            PiProxyRunSpec {
+                run_id: run_id.clone(),
+                conversation_id: conv_id.clone(),
+                prompt_cache_key: Some(conv_id.clone()),
+                declared_tools: active_declared_tools(&profile.enabled_mcp_tools, exclude),
+                cancel_rx: Some(merged_cancel.clone()),
+            },
+            lane,
+        )?;
         let sequencer = PiRunSequencer::with_usage_tracker(
-            setup.run_id,
-            setup.parent_run_id,
-            setup.conversation_id.clone(),
-            setup.message_id,
-            setup.trace_role,
+            run_id.clone(),
+            parent_run,
+            conv_id.clone(),
+            msg_id,
+            role_tag,
             Arc::clone(self.store()),
             Some(Arc::clone(&self.inner.usage_tracker)),
-            setup.sink,
+            sink,
         );
-        let mut bridge_ctx = self.make_bridge_context(
-            None,
-            None,
+        let mut bridge_ctx = self.base_bridge_context(
             sequencer.clone(),
             grant,
-            setup.conversation_id,
-            setup.workspace_cwd,
+            conv_id.clone(),
+            cwd.clone(),
             has_bound_ws,
-            setup.mode_override,
-            setup.group_bot_palace_id,
-            false,
             merged_cancel,
         );
-        bridge_ctx.max_tool_steps = setup.max_tool_steps;
-        bridge_ctx.recall_query_override = setup.recall_query_override;
+        bridge_ctx.mode_override = mode_ov;
+        match mode {
+            SubTurnMode::Ephemeral(s) => bridge_ctx.max_tool_steps = s.max_tool_steps,
+            SubTurnMode::Group(g, _) => {
+                bridge_ctx.group_bot_palace_id = g.bot.palace_id.clone();
+                bridge_ctx.recall_query_override = Some(g.recall_query.clone());
+            }
+        }
         let lease = self
             .inner
             .pool
-            .acquire(
-                &setup.pool_key,
-                launch,
-                Some(bridge_ctx.clone().into_handler()),
-            )
+            .acquire(&pool_key, launch, Some(bridge_ctx.clone().into_handler()))
             .await?;
         prepare_warm_lease(&lease, switch_path.as_deref()).await;
         Ok(AcquiredSubTurn {
@@ -352,53 +309,19 @@ impl PiRuntime {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<EphemeralTurnOutcome> {
         let started = Instant::now();
-        let parent_cancel = spec.cancel_rx.clone();
         let mut acq = self
-            .acquire_sub_turn(SubTurnSetupSpec {
-                pool_key: format!("eph-{}", spec.run_id),
-                run_id: spec.run_id.clone(),
-                conversation_id: spec.conversation_id,
-                message_id: format!("eph-msg-{}", spec.run_id),
-                parent_run_id: Some("ephemeral".to_string()),
-                trace_role: Some("sub_run".to_string()),
-                model_id: spec.model_id,
-                thinking_level: "off",
-                session: PiSessionTarget::Ephemeral,
-                mode: spec.mode_override.unwrap_or(PermissionMode::Yolo),
-                mode_override: spec.mode_override,
-                workspace_cwd: spec.workspace_cwd,
-                workspace_root: spec.workspace_root,
-                append_system_prompts: spec.append_system_prompts,
-                exclude_tools: spec.exclude_tools,
-                group_bot_palace_id: None,
-                max_tool_steps: spec.max_tool_steps,
-                recall_query_override: None,
-                lane: WsLaneKind::Side(format!("sub:{}", spec.run_id)),
-                parent_cancel: spec.cancel_rx,
-                sink,
-            })
+            .acquire_sub_turn(SubTurnMode::Ephemeral(&spec), sink)
             .await?;
         acq.lease
             .process()
             .prompt(&spec.prompt, &[], None, Duration::from_secs(15))
             .await?;
 
+        let (cancelled, end_err) = acq
+            .drive_loop(spec.cancel_rx, Some(spec.timeout), false)
+            .await?;
+        drop((acq.run_guard, acq.proxy_lease));
         let mut last_usage = GatewayReportedUsage::default();
-        let (cancelled, end_err) = drive_sub_rpc_loop(
-            &acq.lease,
-            &acq.sequencer,
-            &acq.bridge_ctx,
-            &mut acq.sideband_rx,
-            &mut last_usage,
-            parent_cancel,
-            acq.own_cancel_rx,
-            Some(spec.timeout),
-            false,
-        )
-        .await?;
-
-        drop(acq.run_guard);
-        drop(acq.proxy_lease);
         drain_sideband(&mut acq.sideband_rx, &acq.sequencer, &mut last_usage);
         if cancelled || end_err.is_some() {
             acq.lease
@@ -417,9 +340,8 @@ impl PiRuntime {
                 return Err(AppError::Gateway(msg));
             }
         }
-        let (content, _) = acq.sequencer.streamed_snapshot();
         Ok(EphemeralTurnOutcome {
-            content,
+            content: acq.sequencer.streamed_snapshot().0,
             cancelled,
             bash_exit_codes: acq.bridge_ctx.recorded_bash_exits(),
             reported_usage: acq.sequencer.aggregated_reported_usage(),
@@ -435,64 +357,20 @@ impl PiRuntime {
         let conv_mode = self
             .store()
             .get_conversation(&spec.conversation_id)
-            .map(|c| c.permission_mode)
-            .unwrap_or(PermissionMode::Yolo);
-        let parent_cancel = spec.cancel_rx.clone();
-        let session_path = spec.session_path.clone();
+            .map_or(PermissionMode::Yolo, |c| c.permission_mode);
         let mut acq = self
-            .acquire_sub_turn(SubTurnSetupSpec {
-                pool_key: format!("grp-{}-{}", spec.conversation_id, spec.bot.id),
-                run_id: spec.run_id.clone(),
-                conversation_id: spec.conversation_id.clone(),
-                message_id: spec.assistant_message_id.clone(),
-                parent_run_id: None,
-                trace_role: None,
-                model_id: spec.bot.model_id.clone(),
-                thinking_level: thinking_level_str(spec.bot.reasoning_effort, false),
-                session: PiSessionTarget::Persistent {
-                    session_file: session_path.clone(),
-                    session_dir: session_path.parent().map(std::path::Path::to_path_buf),
-                },
-                mode: spec.mode_override.unwrap_or(conv_mode),
-                mode_override: spec.mode_override,
-                workspace_cwd: spec.workspace_cwd.clone(),
-                workspace_root: spec.has_bound_workspace.then_some(spec.workspace_cwd),
-                append_system_prompts: spec.append_system_prompts,
-                exclude_tools: spec.exclude_tools,
-                group_bot_palace_id: spec.bot.palace_id,
-                max_tool_steps: None,
-                recall_query_override: Some(spec.recall_query),
-                lane: WsLaneKind::Side(format!("bot:{}", spec.bot.id)),
-                parent_cancel: spec.cancel_rx,
-                sink,
-            })
+            .acquire_sub_turn(SubTurnMode::Group(&spec, conv_mode), sink)
             .await?;
-
-        let offset_before_turn = std::fs::metadata(&session_path)
-            .map(|m| m.len())
-            .unwrap_or(0);
+        let offset_before_turn = std::fs::metadata(&spec.session_path).map_or(0, |m| m.len());
         acq.sequencer.emit_phase(RunPhase::Streaming, None);
         acq.lease
             .process()
             .prompt(&spec.prompt_text, &[], None, Duration::from_secs(15))
             .await?;
 
+        let (cancelled, end_err) = acq.drive_loop(spec.cancel_rx, None, true).await?;
+        drop((acq.run_guard, acq.proxy_lease));
         let mut last_usage = GatewayReportedUsage::default();
-        let (cancelled, end_err) = drive_sub_rpc_loop(
-            &acq.lease,
-            &acq.sequencer,
-            &acq.bridge_ctx,
-            &mut acq.sideband_rx,
-            &mut last_usage,
-            parent_cancel,
-            acq.own_cancel_rx,
-            None,
-            true,
-        )
-        .await?;
-
-        drop(acq.run_guard);
-        drop(acq.proxy_lease);
         drain_sideband(&mut acq.sideband_rx, &acq.sequencer, &mut last_usage);
 
         let (content, reasoning) = acq.sequencer.streamed_snapshot();
@@ -517,40 +395,52 @@ impl PiRuntime {
                 .finish_cancelled(Some("Group round cancelled".to_string()));
             return Ok((true, usage));
         }
-        if let Some((code, detail, _)) = acq.sequencer.terminal_proxy_error() {
+        let fail_err = acq
+            .sequencer
+            .terminal_proxy_error()
+            .map(|(code, detail, _)| {
+                let (norm, class) = classify_proxy_error_code(&code, &detail);
+                (
+                    norm.clone(),
+                    class,
+                    detail.clone(),
+                    AppError::coded(norm, class, detail),
+                )
+            })
+            .or_else(|| {
+                end_err.map(|msg| {
+                    (
+                        "NET-001".to_string(),
+                        ErrorClass::Transient,
+                        msg.clone(),
+                        AppError::Gateway(msg),
+                    )
+                })
+            });
+        if let Some((code, class, detail, err)) = fail_err {
             drop(acq.lease);
             let _flushed = flush_msg();
-            let (norm_code, class) = classify_proxy_error_code(&code, &detail);
             acq.sequencer
-                .finish_failed(&norm_code, class, detail.clone(), None, None);
-            return Err(AppError::coded(norm_code, class, detail));
-        }
-        if let Some(msg) = end_err {
-            drop(acq.lease);
-            let _flushed = flush_msg();
-            acq.sequencer
-                .finish_failed("NET-001", ErrorClass::Transient, msg.clone(), None, None);
-            return Err(AppError::Gateway(msg));
+                .finish_failed(&code, class, detail, None, None);
+            return Err(err);
         }
 
         acq.lease.release().await;
-        if let Ok(full_bytes) = std::fs::read(&session_path) {
+        if let Ok(full_bytes) = std::fs::read(&spec.session_path) {
             let start = usize::try_from(offset_before_turn)
                 .unwrap_or(full_bytes.len())
                 .min(full_bytes.len());
-            if start < full_bytes.len() {
-                let parsed_tail: Vec<Value> = full_bytes[start..]
-                    .split(|&b| b == b'\n')
-                    .filter(|l| !l.is_empty())
-                    .filter_map(|l| serde_json::from_slice(l).ok())
-                    .collect();
-                persist_tail_run_items(
-                    self.store(),
-                    &spec.assistant_message_id,
-                    &spec.run_id,
-                    &parsed_tail,
-                );
-            }
+            let parsed_tail: Vec<Value> = full_bytes[start..]
+                .split(|&b| b == b'\n')
+                .filter(|l| !l.is_empty())
+                .filter_map(|l| serde_json::from_slice(l).ok())
+                .collect();
+            persist_tail_run_items(
+                self.store(),
+                &spec.assistant_message_id,
+                &spec.run_id,
+                &parsed_tail,
+            );
         }
         flush_msg()?;
         let budget = self.store().get_token_budget(&spec.conversation_id)?;

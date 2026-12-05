@@ -5,12 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::Utc;
 use core::guard::{evaluate_workspace_action, PermissionVerdict, WorkspaceAction};
 use kernel::{
     AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, EventSink, PermissionMode,
-    RunStartedResponse, RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkflowStage,
-    WorkflowState,
+    RunStartedResponse, SendMessageRequest, TerminalExecRequest, WorkflowStage, WorkflowState,
 };
 use uuid::Uuid;
 
@@ -114,15 +112,9 @@ impl AppContext {
             ));
         }
 
-        if let Some(root) = conv
-            .worktree_path
-            .as_deref()
-            .or(conv.workspace_root.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Ok(root) = Self::active_workspace_dir(&conv) {
             if let Some(host) = &self.workspace_host {
-                let workspace_root = conv.workspace_root.as_deref().unwrap_or(root);
+                let workspace_root = conv.workspace_root.as_deref().unwrap_or(&root);
                 let status = host
                     .inspect_workspace(workspace_root, conv.worktree_path.as_deref())
                     .await
@@ -151,7 +143,7 @@ impl AppContext {
                             )
                         })?;
                 }
-            } else if Path::new(root).join(".git").exists() {
+            } else if Path::new(&root).join(".git").exists() {
                 return Err(AppError::coded(
                     "WFL-002",
                     kernel::ErrorClass::Transient,
@@ -184,21 +176,14 @@ impl AppContext {
         }
 
         self.sync_workflow_background_task(&saved, self.broadcast_sink().as_ref());
-        if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
-            run_id: format!("wf-{}", Uuid::new_v4().simple()),
-            parent_run_id: None,
-            conversation_id: conversation_id.to_string(),
-            seq: 0,
-            ts: Utc::now().to_rfc3339(),
-            phase: "executing_tool".to_string(),
-            turn: 0,
-            attempt: 0,
-            step: 0,
-            role: Some("user".to_string()),
-            event: "workflow_approved".to_string(),
-            error_code: None,
-            summary: format!("Approved plan with {} steps", saved.steps.len()),
-        }) {
+        if let Err(err) = self.record_user_trace(
+            format!("wf-{}", Uuid::new_v4().simple()),
+            conversation_id.to_string(),
+            "executing_tool",
+            "workflow_approved",
+            None,
+            format!("Approved plan with {} steps", saved.steps.len()),
+        ) {
             tracing::warn!(code = "TRC-004", error = %err, "Failed to record workflow_approved trace");
         }
         self.pi.prewarm_conversation(conversation_id).await;
@@ -245,7 +230,7 @@ impl AppContext {
             WorkflowStage::Verify => {
                 if state.stage == WorkflowStage::Cancelled {
                     return Err(AppError::InvalidInput(
-                        "Cannot verify a cancelled workflow".to_string(),
+                        "Cannot verify a cancelled workflow".into(),
                     ));
                 }
                 state.stage = WorkflowStage::Verify;
@@ -253,27 +238,21 @@ impl AppContext {
                 self.sync_workflow_background_task(&saved_entering, sink.as_ref());
 
                 let cfg = self.store.get_config()?;
-                let active_cwd = conv
-                    .worktree_path
-                    .as_deref()
-                    .or(conv.workspace_root.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                let active_cwd = Self::active_workspace_dir(&conv)
                     .map(PathBuf::from)
-                    .unwrap_or_else(|| {
+                    .unwrap_or_else(|_| {
                         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
                     });
                 for step in &mut state.steps {
                     let Some(cmd) = step.verify_cmd.clone() else {
                         continue;
                     };
-                    let session_prefixes =
-                        self.approval_gate.session_allowed_prefixes(conversation_id);
+                    let prefixes = self.approval_gate.session_allowed_prefixes(conversation_id);
                     match evaluate_workspace_action(
                         &active_cwd,
                         conv.permission_mode,
                         &cfg,
-                        &session_prefixes,
+                        &prefixes,
                         WorkspaceAction::ExecCommand { command: &cmd },
                     ) {
                         PermissionVerdict::Allow | PermissionVerdict::Ask { .. } => {
@@ -311,19 +290,17 @@ impl AppContext {
                                 }
                             }
                         }
-                        PermissionVerdict::Deny { reason, .. } => {
-                            push_unique(
-                                &mut state.grounding_warnings,
-                                format!("Verification command '{cmd}' blocked by policy: {reason}"),
-                            );
-                        }
+                        PermissionVerdict::Deny { reason, .. } => push_unique(
+                            &mut state.grounding_warnings,
+                            format!("Verification command '{cmd}' blocked by policy: {reason}"),
+                        ),
                     }
                 }
             }
             WorkflowStage::Completed => {
                 if state.stage == WorkflowStage::Cancelled {
                     return Err(AppError::InvalidInput(
-                        "Cannot complete a cancelled workflow".to_string(),
+                        "Cannot complete a cancelled workflow".into(),
                     ));
                 }
                 state.stage = WorkflowStage::Completed;
@@ -340,7 +317,7 @@ impl AppContext {
         Ok(saved)
     }
 
-    pub fn run_approved_workflow(
+    pub(crate) fn run_approved_workflow(
         &self,
         conversation_id: &str,
         expected_updated_at: &str,

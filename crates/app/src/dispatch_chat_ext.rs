@@ -1,4 +1,4 @@
-//! 职责：多机器人群聊（Group Chat）、多模型并发对比（Prompt Fanout）与会话消息队列/中途注入分发。
+//! 职责：多机器人群聊（Group Chat）、多模型并发对比（Prompt Fanout）与会话消息队列分发。
 //! 边界与依赖：归属 `crates/app`，协调 `store::SqliteStore`、`RoutedMemoryStore`、`BackgroundTaskTracker` 与 `PiRuntime`。
 //! 核心不变量/约束：群聊严禁与单助手消息队列混用；群聊保存失败必回滚本次新建的专属记忆宫殿；Fanout 后台任务进度实时同步至 `BackgroundTaskTracker`。
 
@@ -6,11 +6,9 @@ use std::sync::Arc;
 
 use core::tools::routed_task_id::RoutedTaskId;
 use kernel::{
-    AppError, AppResult, Attachment, EventSink, FanoutSessionView, GroupBot, GroupMessageRequest,
-    GroupRoundStarted, MemoryBackendKind, MessageQueueSnapshot, PalaceConfig, QueuedMessage,
-    RunEvent,
+    AppError, AppResult, Attachment, EventSink, FanoutSessionView, GroupBot, MemoryBackendKind,
+    MessageQueueSnapshot, PalaceConfig, QueuedMessage, RunEvent,
 };
-use serde_json::Value;
 
 use crate::background_tracker::BackgroundTaskTracker;
 use crate::wiring::AppContext;
@@ -35,10 +33,6 @@ impl EventSink for FanoutTrackedSink {
 }
 
 impl AppContext {
-    pub fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<GroupBot>> {
-        self.store.list_group_bots(conversation_id)
-    }
-
     pub async fn save_group_bots(
         &self,
         conversation_id: &str,
@@ -96,18 +90,6 @@ impl AppContext {
                 tracing::warn!(code = err.code(), palace_id = %palace, error = %err, "Could not remove a palace created for a failed member save");
             }
         }
-    }
-
-    pub fn send_group_message(
-        &self,
-        req: GroupMessageRequest,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<GroupRoundStarted> {
-        self.pi.send_group_message(req, sink)
-    }
-
-    pub fn cancel_group_round(&self, round_id: &str) -> bool {
-        self.pi.cancel_group_round(round_id)
     }
 
     fn wrap_fanout_sink(&self, sink: Arc<dyn EventSink>) -> Arc<dyn EventSink> {
@@ -182,48 +164,11 @@ impl AppContext {
         Ok(item)
     }
 
-    pub fn update_queued_message(
-        &self,
-        message_id: &str,
-        content: &str,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<QueuedMessage> {
-        let updated = self.store.update_queued_message(message_id, content)?;
-        self.pi
-            .emit_queue_snapshot(&updated.conversation_id, sink.as_ref());
-        Ok(updated)
-    }
-
-    pub fn delete_queued_message(
-        &self,
-        message_id: &str,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<bool> {
-        let Some(conv_id) = self.store.delete_queued_message(message_id)? else {
-            return Ok(false);
-        };
-        self.pi.emit_queue_snapshot(&conv_id, sink.as_ref());
-        Ok(true)
-    }
-
     pub fn resume_message_queue(
         &self,
         conversation_id: &str,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<MessageQueueSnapshot> {
         self.pi.resume_message_queue(conversation_id, sink)
-    }
-
-    pub async fn inject_run_message(
-        &self,
-        conversation_id: &str,
-        run_id: Option<&str>,
-        content: String,
-        queued_message_id: Option<&str>,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<Value> {
-        self.pi
-            .inject_run_message(conversation_id, run_id, content, queued_message_id, sink)
-            .await
     }
 }

@@ -1,35 +1,30 @@
-//! Computer Use command dispatch (`crates/app/src/dispatch_computer.rs`).
-//!
-//! Routes native desktop IPC commands through the same Plan-mode rule, privacy guardrails,
-//! per-window authorization, dangerous-operation checks and unified `AskGate` escalations used
-//! by agent tool calls, and exposes the global stop.
+//! 职责：原生桌面计算机操控（Computer Use）命令分发与权限作用域构造（`dispatch_computer.rs`）。
+//! 边界与依赖：归属 `crates/app`，将桌面 IPC 命令路由至 `core::tools` 统一隐私防线、`AskGate` 审批与全局停止控制器。
+//! 核心不变量/约束：缺失原生驱动统一返回 `CMP-044`；命名会话继承其 `PermissionMode`，独立面板默认归属 `"desktop"` 作用域。
 
 use std::sync::Arc;
 
 use core::tools::{
-    capture_authorized_screenshot, execute_guarded_computer_action,
-    list_permitted_computer_windows, snapshot_authorized_window, verify_computer_target_privacy,
-    ComputerCallContext,
+    capture_authorized_screenshot, execute_guarded_computer_action, snapshot_authorized_window,
+    verify_computer_target_privacy, ComputerCallContext,
 };
 use kernel::{
     AppError, AppResult, ComputerActionRequest, ComputerActionResult, ComputerDriver,
     ComputerScreenshotRequest, ComputerScreenshotResult, ComputerSnapshotRequest,
-    ComputerSnapshotResult, ComputerStatus, ComputerWindowInfo, EventSink, PermissionMode,
+    ComputerSnapshotResult, EventSink, PermissionMode,
 };
 
 use crate::wiring::AppContext;
 
-/// Desktop IPC calls made outside any conversation share this approval scope.
 const DESKTOP_SCOPE: &str = "desktop";
 
 fn cancelled<T>(outcome: Result<T, Option<String>>) -> AppResult<T> {
-    outcome.map_err(|reason| {
-        AppError::Cancelled(reason.unwrap_or_else(|| "Computer action cancelled".to_string()))
-    })
+    outcome
+        .map_err(|r| AppError::Cancelled(r.unwrap_or_else(|| "Computer action cancelled".into())))
 }
 
 impl AppContext {
-    fn desktop_driver(&self) -> AppResult<Arc<dyn ComputerDriver>> {
+    pub(crate) fn desktop_driver(&self) -> AppResult<Arc<dyn ComputerDriver>> {
         self.pi.computer_driver().ok_or_else(|| {
             AppError::coded(
                 "CMP-044",
@@ -39,19 +34,7 @@ impl AppContext {
         })
     }
 
-    /// The approval scope and mode for a desktop IPC call: a named conversation brings its own
-    /// permission mode; the desktop panel itself is not a conversation and has no Plan mode.
-    fn computer_scope(&self, conversation_id: Option<&str>) -> AppResult<(String, PermissionMode)> {
-        match conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(id) => Ok((
-                id.to_string(),
-                self.store.get_conversation(id)?.permission_mode,
-            )),
-            None => Ok((DESKTOP_SCOPE.to_string(), PermissionMode::Collaborate)),
-        }
-    }
-
-    fn computer_call<'a>(
+    fn computer_ctx<'a>(
         &'a self,
         driver: &'a dyn ComputerDriver,
         conversation_id: &'a str,
@@ -71,42 +54,40 @@ impl AppContext {
         }
     }
 
-    pub async fn get_computer_status(&self) -> AppResult<ComputerStatus> {
-        self.desktop_driver()?.status().await
-    }
-
-    pub async fn list_computer_windows(
-        &self,
-        app: Option<&str>,
-    ) -> AppResult<Vec<ComputerWindowInfo>> {
-        let driver = self.desktop_driver()?;
-        list_permitted_computer_windows(driver.as_ref(), app, None).await
-    }
-
-    pub async fn snapshot_computer(
+    pub(crate) async fn snapshot_computer(
         &self,
         req: ComputerSnapshotRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<ComputerSnapshotResult> {
         let driver = self.desktop_driver()?;
-        let (scope, mode) = self.computer_scope(None)?;
-        let ctx = self.computer_call(driver.as_ref(), &scope, mode, sink.as_ref());
+        let ctx = self.computer_ctx(
+            driver.as_ref(),
+            DESKTOP_SCOPE,
+            PermissionMode::Collaborate,
+            sink.as_ref(),
+        );
         cancelled(snapshot_authorized_window(&ctx, req, None).await?)
     }
 
-    pub async fn execute_computer_action(
+    pub(crate) async fn execute_computer_action(
         &self,
         conversation_id: Option<&str>,
         req: ComputerActionRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<ComputerActionResult> {
         let driver = self.desktop_driver()?;
-        let (scope, mode) = self.computer_scope(conversation_id)?;
-        let ctx = self.computer_call(driver.as_ref(), &scope, mode, sink.as_ref());
+        let (scope, mode) = match conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => (
+                id.to_string(),
+                self.store.get_conversation(id)?.permission_mode,
+            ),
+            None => (DESKTOP_SCOPE.to_string(), PermissionMode::Collaborate),
+        };
+        let ctx = self.computer_ctx(driver.as_ref(), &scope, mode, sink.as_ref());
         cancelled(execute_guarded_computer_action(&ctx, req, None).await?)
     }
 
-    pub async fn capture_computer_screenshot(
+    pub(crate) async fn capture_computer_screenshot(
         &self,
         req: ComputerScreenshotRequest,
         sink: Arc<dyn EventSink>,
@@ -121,15 +102,12 @@ impl AppContext {
             req.screen.is_some(),
         )
         .await?;
-        let (scope, mode) = self.computer_scope(None)?;
-        let ctx = self.computer_call(driver.as_ref(), &scope, mode, sink.as_ref());
+        let ctx = self.computer_ctx(
+            driver.as_ref(),
+            DESKTOP_SCOPE,
+            PermissionMode::Collaborate,
+            sink.as_ref(),
+        );
         cancelled(capture_authorized_screenshot(&ctx, &req, None).await?)
-    }
-
-    /// Global stop (M7): cancels desktop-control runs, approval waits and in-flight actions.
-    /// Returns how many runs or operations were stopped.
-    pub async fn stop_computer_control(&self) -> AppResult<usize> {
-        let _driver = self.desktop_driver()?;
-        self.pi.stop_computer_control().await
     }
 }

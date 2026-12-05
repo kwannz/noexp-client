@@ -13,6 +13,7 @@ mod group;
 pub(crate) mod mcp;
 pub(crate) mod projector;
 mod queue;
+mod runner;
 pub mod runtime;
 pub(crate) mod sequencer;
 pub(crate) mod side_chat;

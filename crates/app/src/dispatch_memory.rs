@@ -3,8 +3,8 @@
 //! 核心不变量/约束：列表查询默认上限裁剪至 `[1, 2000]`。
 
 use kernel::{
-    AppResult, CapabilityKind, ConversationCapability, ConversationPalaceMount, EventSink,
-    MemoryEntry, MemorySource, MemoryStore, PalaceConfig,
+    AppResult, CapabilityKind, ConversationCapability, ConversationPalaceMount, MemoryEntry,
+    MemoryStore, PalaceConfig,
 };
 
 use crate::wiring::AppContext;
@@ -46,42 +46,6 @@ impl AppContext {
                 limit.unwrap_or(200).clamp(1, 2000) as usize,
             )
             .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn remember_entry(
-        &self,
-        palace_id: &str,
-        room: &str,
-        content: &str,
-        conversation_id: Option<String>,
-        message_id: Option<String>,
-        source: MemorySource,
-        sink: &dyn EventSink,
-    ) -> AppResult<MemoryEntry> {
-        self.memory
-            .remember_entry(
-                palace_id,
-                room,
-                content,
-                conversation_id,
-                message_id,
-                source,
-                sink,
-            )
-            .await
-    }
-
-    pub async fn import_palace(
-        &self,
-        palace_id: &str,
-        entries: &[MemoryEntry],
-    ) -> AppResult<usize> {
-        self.memory.import_palace(palace_id, entries).await
-    }
-
-    pub async fn rebuild_palace_index(&self, palace_id: &str) -> AppResult<usize> {
-        self.memory.rebuild_palace_index(palace_id).await
     }
 
     pub fn list_conversation_capabilities(

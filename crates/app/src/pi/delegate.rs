@@ -1,6 +1,6 @@
 //! 职责：基于 `PiRuntime` 的短生命周期隔离 `pi` 会话执行 `delegate` 子代理任务、直接角色委派及独立只读 `verifier` 验收回合。
-//! 边界与依赖：位于 `crates/app/src/pi`，仅依赖 `PiRuntime`、`kernel` 与 `store::SqliteStore`。
-//! 核心不变量/约束：子代理永远禁止递归 `delegate`；`max_tool_steps` 硬上限在桥接层机械阻断；只读角色强制 `Plan` 模式与只读工具集。
+//! 边界与依赖：位于 `crates/app/src/pi`，依赖 `PiRuntime`、`super::runner`、`kernel` 与 `store::SqliteStore`。
+//! 核心不变量/约束：子代理永远禁止递归 `delegate`；`max_tool_steps` 硬上限在桥接层机械阻断；只读角色强制 `Plan` 模式与只读工具集；隔离 worktree 仅在 `completed` 时合入且异常/取消由 RAII 回收。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,32 +10,33 @@ use chrono::Utc;
 use core::tools::delegate::BuiltInRole;
 use kernel::pi::{PiBuiltinTool, PiProxyEvent};
 use kernel::{
-    AppResult, EventSink, GlobalConfig, ModelStreamRequest, PermissionMode, RunPhase,
-    RunTraceEvent, TokenUsage, WorktreeMergeOutcome,
+    AppResult, EventSink, GlobalConfig, PermissionMode, RunPhase, RunTraceEvent,
+    WorktreeMergeOutcome,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::sync::{watch, Semaphore};
-use tokio::task::JoinSet;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::bridge::{bridged_tool_names, DelegateCallSpec};
 use super::projector::encode_prompt_and_attachments;
+use super::runner::{run_bounded_indexed, stream_aux_turn};
 use super::runtime::{EphemeralTurnSpec, PiRuntime, PreparedRootTurn, RootTerminalKind};
 use super::sequencer::PiRunSequencer;
 use super::side_chat::wrap_untrusted_block;
+use super::turn_sub::EphemeralTurnOutcome;
 
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct WorkerStructuredConclusion {
-    pub(crate) status: Option<String>,
-    pub(crate) summary: Option<String>,
-    pub(crate) conclusion: Option<String>,
+struct WorkerStructuredConclusion {
+    status: Option<String>,
+    summary: Option<String>,
+    conclusion: Option<String>,
     #[serde(default)]
-    pub(crate) evidence: Vec<Value>,
+    evidence: Vec<Value>,
     #[serde(default)]
-    pub(crate) unverified: Vec<String>,
+    unverified: Vec<String>,
     #[serde(default)]
-    pub(crate) blockers: Vec<String>,
+    blockers: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -51,32 +52,29 @@ pub(crate) fn parse_structured_conclusion(raw: &str) -> (Option<String>, String)
     (status, summary)
 }
 
-pub(crate) fn parse_structured_conclusion_with_evidence(
-    raw: &str,
-) -> (Option<String>, String, Vec<String>) {
+fn parse_structured_conclusion_with_evidence(raw: &str) -> (Option<String>, String, Vec<String>) {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return (None, String::new(), Vec::new());
     }
-    let candidate = strip_code_fence(trimmed);
-    if let Ok(parsed) = serde_json::from_str::<WorkerStructuredConclusion>(candidate) {
-        if parsed.status.is_some() || parsed.summary.is_some() || parsed.conclusion.is_some() {
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(s) = parsed
+    if let Ok(p) = serde_json::from_str::<WorkerStructuredConclusion>(strip_code_fence(trimmed)) {
+        if p.status.is_some() || p.summary.is_some() || p.conclusion.is_some() {
+            let mut parts = Vec::new();
+            if let Some(s) = p
                 .summary
-                .or(parsed.conclusion)
+                .or(p.conclusion)
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
             {
                 parts.push(s);
             }
-            if !parsed.unverified.is_empty() {
-                parts.push(format!("Unverified: {}", parsed.unverified.join(", ")));
+            if !p.unverified.is_empty() {
+                parts.push(format!("Unverified: {}", p.unverified.join(", ")));
             }
-            if !parsed.blockers.is_empty() {
-                parts.push(format!("Blockers: {}", parsed.blockers.join(", ")));
+            if !p.blockers.is_empty() {
+                parts.push(format!("Blockers: {}", p.blockers.join(", ")));
             }
-            let evidence_ids: Vec<String> = parsed
+            let ev_ids = p
                 .evidence
                 .iter()
                 .filter_map(|v| {
@@ -88,9 +86,9 @@ pub(crate) fn parse_structured_conclusion_with_evidence(
                 .filter(|s| !s.trim().is_empty())
                 .collect();
             return (
-                parsed.status.map(|s| s.trim().to_ascii_lowercase()),
+                p.status.map(|s| s.trim().to_ascii_lowercase()),
                 parts.join("\n"),
-                evidence_ids,
+                ev_ids,
             );
         }
     }
@@ -101,8 +99,7 @@ fn strip_code_fence(trimmed: &str) -> &str {
     trimmed
         .strip_prefix("```json")
         .or_else(|| trimmed.strip_prefix("```"))
-        .map(|s| s.trim().trim_end_matches("```").trim())
-        .unwrap_or(trimmed)
+        .map_or(trimmed, |s| s.trim().trim_end_matches("```").trim())
 }
 
 fn is_read_only_role(role: &str) -> bool {
@@ -112,7 +109,7 @@ fn is_read_only_role(role: &str) -> bool {
     )
 }
 
-pub(crate) fn default_acceptance_criteria_for_role(role: &str) -> Option<&'static str> {
+fn default_acceptance_criteria_for_role(role: &str) -> Option<&'static str> {
     match role.trim().to_ascii_lowercase().as_str() {
         "researcher" | "research_scientist" => Some(
             "Deliver a concise, evidence-grounded summary answering every part of the task with concrete file or output citations.",
@@ -123,26 +120,59 @@ pub(crate) fn default_acceptance_criteria_for_role(role: &str) -> Option<&'stati
         "operator" | "operations_specialist" => Some(
             "Inspect or execute the requested operational check safely and report exact command evidence.",
         ),
-        "general" => Some(
-            "Return structured JSON with summary and verifiable evidence matching the task.",
-        ),
+        "general" => Some("Return structured JSON with summary and verifiable evidence matching the task."),
         _ => None,
     }
 }
 
 pub(crate) fn build_exclude_tools(read_only: bool) -> Vec<String> {
-    let names = bridged_tool_names();
-    let mut excluded = vec![names.delegate.to_string()];
+    let n = bridged_tool_names();
+    let mut out = vec![n.delegate.to_string()];
     if read_only {
-        excluded.extend([
-            PiBuiltinTool::Write.as_str().to_string(),
-            PiBuiltinTool::Edit.as_str().to_string(),
-            PiBuiltinTool::Bash.as_str().to_string(),
-            names.remember.to_string(),
-            names.computer_act.to_string(),
-        ]);
+        out.extend(
+            [
+                PiBuiltinTool::Write.as_str(),
+                PiBuiltinTool::Edit.as_str(),
+                PiBuiltinTool::Bash.as_str(),
+                n.remember,
+                n.computer_act,
+            ]
+            .into_iter()
+            .map(str::to_string),
+        );
     }
-    excluded
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_sub_trace(
+    runtime: &PiRuntime,
+    run_id: &str,
+    parent_run_id: Option<&str>,
+    conversation_id: &str,
+    role: &str,
+    phase: &str,
+    event: &str,
+    error_code: Option<&str>,
+    summary: &str,
+) {
+    if let Err(err) = runtime.store().append_run_trace(&RunTraceEvent {
+        run_id: run_id.to_string(),
+        parent_run_id: parent_run_id.map(str::to_string),
+        conversation_id: conversation_id.to_string(),
+        seq: 0,
+        ts: Utc::now().to_rfc3339(),
+        phase: phase.to_string(),
+        turn: 1,
+        attempt: 1,
+        step: 0,
+        role: Some(role.to_string()),
+        event: event.to_string(),
+        error_code: error_code.map(str::to_string),
+        summary: summary.to_string(),
+    }) {
+        tracing::warn!(code = "TRC-002", run_id, error = %err, "Failed recording delegated sub-run trace");
+    }
 }
 
 struct SubRunTraceGuard {
@@ -156,49 +186,27 @@ struct SubRunTraceGuard {
 }
 
 impl SubRunTraceGuard {
-    fn start(
-        runtime: &PiRuntime,
-        run_id: &str,
-        parent_run_id: &str,
-        conversation_id: &str,
-        model_id: &str,
-        role: &str,
-    ) -> Self {
-        let _saved = runtime.store().upsert_run_state(
-            run_id,
-            Some(parent_run_id),
-            conversation_id,
-            "",
-            model_id,
-            RunPhase::ExecutingTool,
-        );
-        record_sub_trace_full(
-            runtime,
-            run_id,
-            Some(parent_run_id),
-            conversation_id,
-            Some(role),
+    fn start(runtime: &PiRuntime, run_id: &str, spec: &DelegateCallSpec, role: &str) -> Self {
+        let g = Self {
+            runtime: runtime.clone(),
+            run_id: run_id.to_string(),
+            parent_run_id: spec.parent_run_id.clone(),
+            conversation_id: spec.conversation_id.clone(),
+            model_id: spec.model_id.clone(),
+            role: role.to_string(),
+            armed: true,
+        };
+        g.save_state(RunPhase::ExecutingTool);
+        g.record(
             "executing_tool",
             "sub_run_start",
             None,
-            &format!("parent={parent_run_id} role={role}"),
+            &format!("parent={} role={role}", spec.parent_run_id),
         );
-        Self {
-            runtime: runtime.clone(),
-            run_id: run_id.to_string(),
-            parent_run_id: parent_run_id.to_string(),
-            conversation_id: conversation_id.to_string(),
-            model_id: model_id.to_string(),
-            role: role.to_string(),
-            armed: true,
-        }
+        g
     }
 
-    fn finish(&mut self, phase: RunPhase, phase_str: &str, event: &str, summary: &str) {
-        if !self.armed {
-            return;
-        }
-        self.armed = false;
+    fn save_state(&self, phase: RunPhase) {
         let _saved = self.runtime.store().upsert_run_state(
             &self.run_id,
             Some(&self.parent_run_id),
@@ -207,17 +215,27 @@ impl SubRunTraceGuard {
             &self.model_id,
             phase,
         );
-        record_sub_trace_full(
+    }
+
+    fn record(&self, phase: &str, event: &str, code: Option<&str>, summary: &str) {
+        emit_sub_trace(
             &self.runtime,
             &self.run_id,
             Some(&self.parent_run_id),
             &self.conversation_id,
-            Some(&self.role),
-            phase_str,
+            &self.role,
+            phase,
             event,
-            None,
+            code,
             summary,
         );
+    }
+
+    fn finish(&mut self, phase: RunPhase, phase_str: &str, event: &str, summary: &str) {
+        if std::mem::replace(&mut self.armed, false) {
+            self.save_state(phase);
+            self.record(phase_str, event, None, summary);
+        }
     }
 
     fn cancel(&mut self) {
@@ -226,28 +244,6 @@ impl SubRunTraceGuard {
             "cancelled",
             "sub_run_cancelled",
             "cancelled",
-        );
-    }
-
-    fn fail(&mut self, msg: &str) {
-        self.finish(RunPhase::Failed, "failed", "sub_run_failed", msg);
-    }
-
-    fn complete(&mut self, summary: &str) {
-        self.finish(RunPhase::Completed, "completed", "sub_run_end", summary);
-    }
-
-    fn trace(&self, event: &str, code: Option<&str>, summary: &str) {
-        record_sub_trace_full(
-            &self.runtime,
-            &self.run_id,
-            Some(&self.parent_run_id),
-            &self.conversation_id,
-            Some(&self.role),
-            "executing_tool",
-            event,
-            code,
-            summary,
         );
     }
 }
@@ -263,48 +259,66 @@ impl Drop for SubRunTraceGuard {
     }
 }
 
-fn cancelled_delegate_json(
-    role: &str,
-    content: &str,
-    child_run_id: &str,
-    rework_attempts: u32,
-) -> Value {
+fn cancelled_delegate_json(role: &str, content: &str, child_run_id: &str, rework: u32) -> Value {
     json!({
-        "status": "cancelled",
-        "role": role,
-        "summary": content,
-        "conclusion": content,
-        "evidence": [],
-        "childRunId": child_run_id,
-        "reworkAttempts": rework_attempts,
-        "verified": false,
+        "status": "cancelled", "role": role, "summary": content, "conclusion": content,
+        "evidence": [], "childRunId": child_run_id, "reworkAttempts": rework, "verified": false,
     })
 }
 
-struct IsolatedSubRunWorktree {
-    repo_root: String,
-    wt_path: String,
-    branch_name: String,
-    base_sha: String,
+enum GuardedSubTurn {
+    Completed(EphemeralTurnOutcome),
+    Cancelled(String),
+}
+
+async fn run_guarded_ephemeral(
+    runtime: &PiRuntime,
+    sink: &Arc<dyn EventSink>,
+    cancel_rx: &watch::Receiver<bool>,
+    guard: &mut SubRunTraceGuard,
+    spec: EphemeralTurnSpec,
+) -> AppResult<GuardedSubTurn> {
+    match runtime.run_ephemeral_turn(spec, Arc::clone(sink)).await {
+        Ok(out) if !out.cancelled && !*cancel_rx.borrow() => Ok(GuardedSubTurn::Completed(out)),
+        Ok(out) => {
+            guard.cancel();
+            Ok(GuardedSubTurn::Cancelled(out.content))
+        }
+        Err(_) if *cancel_rx.borrow() => {
+            guard.cancel();
+            Ok(GuardedSubTurn::Cancelled(String::new()))
+        }
+        Err(err) => {
+            guard.finish(
+                RunPhase::Failed,
+                "failed",
+                "sub_run_failed",
+                &err.to_string(),
+            );
+            Err(err)
+        }
+    }
 }
 
 struct SubRunWorktreeGuard {
     runtime: PiRuntime,
-    wt: IsolatedSubRunWorktree,
+    repo_root: String,
+    wt_path: String,
+    branch_name: String,
+    base_sha: String,
     armed: bool,
 }
 
 impl Drop for SubRunWorktreeGuard {
     fn drop(&mut self) {
-        if !self.armed {
+        if !std::mem::replace(&mut self.armed, false) {
             return;
         }
-        self.armed = false;
-        let rt = self.runtime.clone();
-        let (repo, path, br) = (
-            self.wt.repo_root.clone(),
-            self.wt.wt_path.clone(),
-            self.wt.branch_name.clone(),
+        let (rt, repo, path, br) = (
+            self.runtime.clone(),
+            self.repo_root.clone(),
+            self.wt_path.clone(),
+            self.branch_name.clone(),
         );
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
@@ -315,12 +329,6 @@ impl Drop for SubRunWorktreeGuard {
             });
         }
     }
-}
-
-enum SubRunMergeDisposition {
-    CleanOrSkipped,
-    Conflict(Vec<String>),
-    Failed(String),
 }
 
 async fn allocate_subrun_worktree(
@@ -343,112 +351,101 @@ async fn allocate_subrun_worktree(
     {
         return None;
     }
-    let wt_parent = runtime.paths().data_dir.join("worktrees");
-    let wt_parent_str = wt_parent.to_string_lossy().into_owned();
-    let branch_name = format!("noexp/subrun/{sub_run_id}");
+    let wt_parent = runtime
+        .paths()
+        .data_dir
+        .join("worktrees")
+        .to_string_lossy()
+        .into_owned();
     let _guard = runtime.lock_repo(&repo_root).await;
     let base_cp = host
         .create_checkpoint(conversation_id, &repo_root, &format!("subrun-{sub_run_id}"))
         .await
         .ok()?;
-    let (wt_path, actual_branch) = host
+    let (wt_path, branch_name) = host
         .create_worktree_in(
             &repo_root,
-            &branch_name,
-            Some(&wt_parent_str),
+            &format!("noexp/subrun/{sub_run_id}"),
+            Some(&wt_parent),
             Some(&base_cp.snapshot_ref),
         )
         .await
         .ok()?;
     Some(SubRunWorktreeGuard {
         runtime: runtime.clone(),
-        wt: IsolatedSubRunWorktree {
-            repo_root,
-            wt_path,
-            branch_name: actual_branch,
-            base_sha: base_cp.snapshot_ref,
-        },
+        repo_root,
+        wt_path,
+        branch_name,
+        base_sha: base_cp.snapshot_ref,
         armed: true,
     })
 }
 
 async fn finalize_subrun_worktree(
     runtime: &PiRuntime,
-    mut guard: SubRunWorktreeGuard,
+    mut g: SubRunWorktreeGuard,
     should_merge: bool,
-) -> SubRunMergeDisposition {
-    guard.armed = false;
-    let wt = &guard.wt;
-    let Some(host) = runtime.workspace_host() else {
-        return SubRunMergeDisposition::CleanOrSkipped;
-    };
-    let _lock = runtime.lock_repo(&wt.repo_root).await;
-    if should_merge && std::path::Path::new(&wt.wt_path).is_dir() {
+) -> Option<(&'static str, String)> {
+    g.armed = false;
+    let host = runtime.workspace_host()?;
+    let _lock = runtime.lock_repo(&g.repo_root).await;
+    if should_merge && std::path::Path::new(&g.wt_path).is_dir() {
+        let loc = format!(
+            "(unmerged worktree preserved at {} on {})",
+            g.wt_path, g.branch_name
+        );
         match host
-            .git_diff_range(&wt.wt_path, &wt.base_sha, Some(&wt.branch_name))
+            .git_diff_range(&g.wt_path, &g.base_sha, Some(&g.branch_name))
             .await
         {
             Ok((_, changed)) if !changed.is_empty() => {
                 match host
-                    .merge_worktree_branch(&wt.repo_root, &wt.branch_name)
+                    .merge_worktree_branch(&g.repo_root, &g.branch_name)
                     .await
                 {
                     Ok(WorktreeMergeOutcome::Merged) => {}
                     Ok(WorktreeMergeOutcome::Conflict { files }) => {
                         let _rm = host
-                            .remove_worktree(&wt.repo_root, &wt.wt_path, Some(&wt.branch_name))
+                            .remove_worktree(&g.repo_root, &g.wt_path, Some(&g.branch_name))
                             .await;
-                        return SubRunMergeDisposition::Conflict(files);
+                        return Some((
+                            "conflict",
+                            format!(
+                                "[Worktree Merge Conflict] Conflicting concurrent edits on: {}",
+                                files.join(", ")
+                            ),
+                        ));
                     }
                     Ok(WorktreeMergeOutcome::Failed { reason }) => {
-                        return SubRunMergeDisposition::Failed(format!(
-                            "merge failed (unmerged worktree preserved at {} on {}): {}",
-                            wt.wt_path,
-                            wt.branch_name,
-                            reason.trim()
+                        return Some((
+                            "failed",
+                            format!(
+                                "[Worktree Merge Failed] merge failed {loc}: {}",
+                                reason.trim()
+                            ),
                         ));
                     }
                     Err(err) => {
-                        return SubRunMergeDisposition::Failed(format!(
-                            "merge error (unmerged worktree preserved at {} on {}): {err}",
-                            wt.wt_path, wt.branch_name
+                        return Some((
+                            "failed",
+                            format!("[Worktree Merge Failed] merge error {loc}: {err}"),
                         ));
                     }
                 }
             }
             Ok(_) => {}
             Err(err) => {
-                return SubRunMergeDisposition::Failed(format!(
-                    "diff inspection failed (unmerged worktree preserved at {} on {}): {err}",
-                    wt.wt_path, wt.branch_name
+                return Some((
+                    "failed",
+                    format!("[Worktree Merge Failed] diff inspection failed {loc}: {err}"),
                 ));
             }
         }
     }
     let _rm = host
-        .remove_worktree(&wt.repo_root, &wt.wt_path, Some(&wt.branch_name))
+        .remove_worktree(&g.repo_root, &g.wt_path, Some(&g.branch_name))
         .await;
-    SubRunMergeDisposition::CleanOrSkipped
-}
-
-fn resolve_role_l3_prompts(runtime: &PiRuntime, role: &str, step_note: &str) -> Vec<String> {
-    let mut prompts = Vec::new();
-    if let Some(builtin) = BuiltInRole::from_str_name(role) {
-        prompts.push(builtin.prompt_template().to_string());
-    } else if let Ok(customs) = runtime.store().list_custom_roles() {
-        if let Some(c) = customs
-            .into_iter()
-            .find(|r| r.id.eq_ignore_ascii_case(role))
-        {
-            if !c.system_prompt.trim().is_empty() {
-                prompts.push(c.system_prompt);
-            }
-        }
-    }
-    prompts.push(format!(
-        "You are a delegated '{role}' sub-agent working on a bounded task.{step_note} Do not attempt further delegation."
-    ));
-    prompts
+    None
 }
 
 pub(crate) async fn execute_delegated_sub_run(
@@ -467,10 +464,9 @@ pub(crate) async fn execute_delegated_sub_run(
         spec.workspace_root.as_ref(),
     )
     .await;
-    if let Some(ref guard) = allocated_wt {
-        let p = PathBuf::from(&guard.wt.wt_path);
-        spec.workspace_cwd = p.clone();
-        spec.workspace_root = Some(p);
+    if let Some(ref g) = allocated_wt {
+        let p = PathBuf::from(&g.wt_path);
+        (spec.workspace_cwd, spec.workspace_root) = (p.clone(), Some(p));
     }
     let res =
         execute_delegated_sub_run_inner(runtime, spec, &sub_run_id, read_only, sink, &cancel_rx)
@@ -480,42 +476,25 @@ pub(crate) async fn execute_delegated_sub_run(
             && res
                 .as_ref()
                 .is_ok_and(|v| v.get("status").and_then(Value::as_str) == Some("completed"));
-        let append_note = |mut val: Value, status: &str, msg: String| {
-            let prev = val
-                .get("conclusion")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
-            let merged_text = if prev.is_empty() {
-                msg
-            } else {
-                format!("{prev}\n{msg}")
-            };
-            val["status"] = json!(status);
-            val["verified"] = json!(false);
-            val["summary"] = json!(merged_text);
-            val["conclusion"] = json!(merged_text);
-            val
-        };
-        match finalize_subrun_worktree(runtime, wt_guard, should_merge).await {
-            SubRunMergeDisposition::CleanOrSkipped => {}
-            SubRunMergeDisposition::Conflict(files) => {
-                if let Ok(val) = res {
-                    let msg = format!(
-                        "[Worktree Merge Conflict] Conflicting concurrent edits on: {}",
-                        files.join(", ")
-                    );
-                    return Ok(append_note(val, "conflict", msg));
-                }
-            }
-            SubRunMergeDisposition::Failed(detail) => {
-                if let Ok(val) = res {
-                    return Ok(append_note(
-                        val,
-                        "failed",
-                        format!("[Worktree Merge Failed] {detail}"),
-                    ));
-                }
+        if let Some((status, note)) =
+            finalize_subrun_worktree(runtime, wt_guard, should_merge).await
+        {
+            if let Ok(mut val) = res {
+                let prev = val
+                    .get("conclusion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let text = if prev.is_empty() {
+                    note
+                } else {
+                    format!("{prev}\n{note}")
+                };
+                val["status"] = json!(status);
+                val["verified"] = json!(false);
+                val["summary"] = json!(&text);
+                val["conclusion"] = json!(text);
+                return Ok(val);
             }
         }
     }
@@ -530,7 +509,6 @@ async fn execute_delegated_sub_run_inner(
     sink: Arc<dyn EventSink>,
     cancel_rx: &watch::Receiver<bool>,
 ) -> AppResult<Value> {
-    let sub_run_id = sub_run_id.to_string();
     let effective_mode = if read_only {
         PermissionMode::Plan
     } else {
@@ -542,211 +520,215 @@ async fn execute_delegated_sub_run_inner(
         .clone()
         .or_else(|| default_acceptance_criteria_for_role(&spec.role).map(str::to_string));
 
-    let mut sub_guard = SubRunTraceGuard::start(
-        runtime,
-        &sub_run_id,
-        &spec.parent_run_id,
-        &spec.conversation_id,
-        &spec.model_id,
-        &spec.role,
-    );
-
+    let mut sub_guard = SubRunTraceGuard::start(runtime, sub_run_id, &spec, &spec.role);
     let step_note = spec.max_tool_steps.map_or_else(String::new, |s| {
         format!(" Stay within at most {s} tool calls.")
     });
-    let worker_prompts = resolve_role_l3_prompts(runtime, &spec.role, &step_note);
+    let mut worker_prompts = Vec::new();
+    if let Some(builtin) = BuiltInRole::from_str_name(&spec.role) {
+        worker_prompts.push(builtin.prompt_template().to_string());
+    } else if let Ok(customs) = runtime.store().list_custom_roles() {
+        if let Some(c) = customs
+            .into_iter()
+            .find(|r| r.id.eq_ignore_ascii_case(&spec.role) && !r.system_prompt.trim().is_empty())
+        {
+            worker_prompts.push(c.system_prompt);
+        }
+    }
+    worker_prompts.push(format!(
+        "You are a delegated '{}' sub-agent working on a bounded task.{step_note} Do not attempt further delegation.",
+        spec.role
+    ));
+
     let base_prompt = match effective_criteria.as_deref() {
-        Some(criteria) => format!("Task:\n{}\n\nAcceptance Criteria:\n{}", spec.task, criteria),
+        Some(criteria) => format!("Task:\n{}\n\nAcceptance Criteria:\n{criteria}", spec.task),
         None => spec.task.clone(),
     };
 
     let mut current_prompt = base_prompt.clone();
-    let mut final_status = "completed".to_string();
-    let mut conclusion = String::new();
-    let mut evidence_ids: Vec<String> = Vec::new();
-    let mut bash_exit_codes: Vec<i32> = Vec::new();
-    let mut verified = false;
-    let mut verifier_summary: Option<String> = None;
-    let mut rework_attempts: u32 = 0;
+    let (mut final_status, mut conclusion, mut evidence_ids) =
+        ("completed".to_string(), String::new(), Vec::new());
+    let (mut bash_exit_codes, mut verified, mut verifier_summary, mut rework_attempts) =
+        (Vec::new(), false, None, 0_u32);
+
+    let make_eph = |run_id: String,
+                    prompt: String,
+                    prompts: Vec<String>,
+                    mode: PermissionMode,
+                    ro: bool,
+                    steps: Option<u32>,
+                    t_out: Duration| {
+        EphemeralTurnSpec {
+            run_id,
+            conversation_id: spec.conversation_id.clone(),
+            model_id: spec.model_id.clone(),
+            prompt,
+            append_system_prompts: prompts,
+            workspace_cwd: spec.workspace_cwd.clone(),
+            workspace_root: spec.workspace_root.clone(),
+            mode_override: Some(mode),
+            exclude_tools: build_exclude_tools(ro),
+            max_tool_steps: steps,
+            timeout: t_out,
+            cancel_rx: cancel_rx.clone(),
+        }
+    };
 
     for rework in 0..=1_u32 {
         rework_attempts = rework;
-        let worker_spec = EphemeralTurnSpec {
-            run_id: if rework == 0 {
-                sub_run_id.clone()
-            } else {
-                format!("{sub_run_id}-rework-{rework}")
-            },
-            conversation_id: spec.conversation_id.clone(),
-            model_id: spec.model_id.clone(),
-            prompt: current_prompt.clone(),
-            append_system_prompts: worker_prompts.clone(),
-            workspace_cwd: spec.workspace_cwd.clone(),
-            workspace_root: spec.workspace_root.clone(),
-            mode_override: Some(effective_mode),
-            exclude_tools: build_exclude_tools(read_only),
-            max_tool_steps: spec.max_tool_steps,
+        let wid = if rework == 0 {
+            sub_run_id.to_string()
+        } else {
+            format!("{sub_run_id}-rework-{rework}")
+        };
+        let worker_spec = make_eph(
+            wid,
+            current_prompt.clone(),
+            worker_prompts.clone(),
+            effective_mode,
+            read_only,
+            spec.max_tool_steps,
             timeout,
-            cancel_rx: cancel_rx.clone(),
-        };
-
-        let worker_out = match runtime
-            .run_ephemeral_turn(worker_spec, Arc::clone(&sink))
-            .await
-        {
-            Ok(out) => out,
-            Err(_) if *cancel_rx.borrow() => {
-                sub_guard.cancel();
-                return Ok(cancelled_delegate_json(
-                    &spec.role,
-                    "",
-                    &sub_run_id,
-                    rework_attempts,
-                ));
-            }
-            Err(err) => {
-                sub_guard.fail(&err.to_string());
-                return Err(err);
-            }
-        };
-        if worker_out.cancelled || *cancel_rx.borrow() {
-            sub_guard.cancel();
-            return Ok(cancelled_delegate_json(
-                &spec.role,
-                &worker_out.content,
-                &sub_run_id,
-                rework_attempts,
-            ));
-        }
+        );
+        let worker_out =
+            match run_guarded_ephemeral(runtime, &sink, cancel_rx, &mut sub_guard, worker_spec)
+                .await?
+            {
+                GuardedSubTurn::Completed(out) => out,
+                GuardedSubTurn::Cancelled(text) => {
+                    return Ok(cancelled_delegate_json(
+                        &spec.role,
+                        &text,
+                        sub_run_id,
+                        rework_attempts,
+                    ));
+                }
+            };
 
         bash_exit_codes = worker_out.bash_exit_codes;
-        let (reported_status, parsed_conc, parsed_ev) =
+        let (rep_st, parsed_conc, parsed_ev) =
             parse_structured_conclusion_with_evidence(&worker_out.content);
-        final_status = reported_status.unwrap_or_else(|| "completed".to_string());
-        conclusion = parsed_conc;
-        evidence_ids = parsed_ev;
-
-        if final_status != "completed" {
-            break;
-        }
-        let Some(ref criteria) = effective_criteria else {
+        final_status = rep_st.unwrap_or_else(|| "completed".to_string());
+        (conclusion, evidence_ids) = (parsed_conc, parsed_ev);
+        let Some(ref criteria) = effective_criteria
+            .as_ref()
+            .filter(|_| final_status == "completed")
+        else {
             break;
         };
 
-        let evidence_str = if evidence_ids.is_empty() {
+        let ev_str = if evidence_ids.is_empty() {
             "(NONE — no stored evidence references exist)".to_string()
         } else {
             evidence_ids.join(", ")
         };
-        let verifier_prompt = format!(
+        let ver_prompt = format!(
             "Evaluate whether the worker output satisfies the acceptance criteria.\n\n\
-             Task:\n{}\n\n\
-             Acceptance Criteria:\n{criteria}\n\n\
-             Worker Role: {}\n\
-             Worker Conclusion:\n{conclusion}\n\n\
-             Verified Stored Evidence Refs: {evidence_str}\n\n\
+             Task:\n{}\n\nAcceptance Criteria:\n{criteria}\n\nWorker Role: {}\nWorker Conclusion:\n{conclusion}\n\n\
+             Verified Stored Evidence Refs: {ev_str}\n\n\
              Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\": [{{\"text\": \"...\", \"result\": \"met\"|\"not_met\"|\"unknown\", \"checked\": \"ref_... or what you inspected\"}}], \"rework\": \"...\"}}",
             spec.task, spec.role
         );
         let ver_run_id = format!("ver-{}", Uuid::new_v4());
-        let mut ver_guard = SubRunTraceGuard::start(
-            runtime,
-            &ver_run_id,
-            &spec.parent_run_id,
-            &spec.conversation_id,
-            &spec.model_id,
-            "verifier",
-        );
-        let ver_spec = EphemeralTurnSpec {
-            run_id: ver_run_id.clone(),
-            conversation_id: spec.conversation_id.clone(),
-            model_id: spec.model_id.clone(),
-            prompt: verifier_prompt,
-            append_system_prompts: vec![
+        let mut ver_guard = SubRunTraceGuard::start(runtime, &ver_run_id, &spec, "verifier");
+        let ver_spec = make_eph(
+            ver_run_id,
+            ver_prompt,
+            vec![
                 BuiltInRole::Verifier.prompt_template().to_string(),
-                "You are an independent read-only verifier sub-agent.".to_string(),
+                "You are an independent read-only verifier sub-agent.".into(),
             ],
-            workspace_cwd: spec.workspace_cwd.clone(),
-            workspace_root: spec.workspace_root.clone(),
-            mode_override: Some(PermissionMode::Plan),
-            exclude_tools: build_exclude_tools(true),
-            max_tool_steps: Some(12),
-            timeout: Duration::from_secs(90).min(timeout),
-            cancel_rx: cancel_rx.clone(),
-        };
-        let ver_out = match runtime
-            .run_ephemeral_turn(ver_spec, Arc::clone(&sink))
-            .await
+            PermissionMode::Plan,
+            true,
+            Some(12),
+            Duration::from_secs(90).min(timeout),
+        );
+        let ver_out = match run_guarded_ephemeral(
+            runtime,
+            &sink,
+            cancel_rx,
+            &mut ver_guard,
+            ver_spec,
+        )
+        .await
         {
-            Ok(out) if !out.cancelled && !*cancel_rx.borrow() => out,
-            Ok(_) | Err(_) if *cancel_rx.borrow() => {
-                ver_guard.cancel();
+            Ok(GuardedSubTurn::Completed(out)) => out,
+            Ok(GuardedSubTurn::Cancelled(_)) => {
                 sub_guard.cancel();
                 return Ok(cancelled_delegate_json(
                     &spec.role,
                     "",
-                    &sub_run_id,
+                    sub_run_id,
                     rework_attempts,
                 ));
             }
-            Ok(_) => {
-                ver_guard.cancel();
-                sub_guard.cancel();
-                return Ok(cancelled_delegate_json(
-                    &spec.role,
-                    "",
-                    &sub_run_id,
-                    rework_attempts,
-                ));
-            }
-            Err(err) => {
-                ver_guard.fail(&err.to_string());
-                break;
-            }
+            Err(_) => break,
         };
 
-        let candidate = strip_code_fence(ver_out.content.trim());
-        if let Ok(verdict) = serde_json::from_str::<VerifierVerdictJson>(candidate) {
+        if let Ok(verdict) =
+            serde_json::from_str::<VerifierVerdictJson>(strip_code_fence(ver_out.content.trim()))
+        {
             if let Some(passed) = verdict.passed {
                 verified = passed;
                 verifier_summary = verdict.rework.or(verdict.summary);
             } else if let Some(st) = verdict.status {
-                let st_low = st.trim().to_ascii_lowercase();
-                verified = st_low != "failed" && st_low != "incomplete";
+                verified = !matches!(
+                    st.trim().to_ascii_lowercase().as_str(),
+                    "failed" | "incomplete"
+                );
                 verifier_summary = verdict.summary.or(verdict.rework);
             }
         } else {
-            verified = false;
             let raw_trimmed = ver_out.content.trim().to_string();
-            ver_guard.trace("verifier_parse_failed", Some("VER-001"), &raw_trimmed);
+            ver_guard.record(
+                "executing_tool",
+                "verifier_parse_failed",
+                Some("VER-001"),
+                &raw_trimmed,
+            );
             verifier_summary = Some(raw_trimmed);
         }
 
         if !verified && rework == 0 {
             let feedback = verifier_summary
                 .clone()
-                .unwrap_or_else(|| "Acceptance criteria were not met.".to_string());
-            ver_guard.trace("verifier_rejected", None, &feedback);
-            ver_guard.complete("rejected");
-            trace_parent_delegate(
+                .unwrap_or_else(|| "Acceptance criteria were not met.".into());
+            ver_guard.record("executing_tool", "verifier_rejected", None, &feedback);
+            ver_guard.finish(RunPhase::Completed, "completed", "sub_run_end", "rejected");
+            emit_sub_trace(
                 runtime,
-                &spec,
+                &spec.parent_run_id,
+                None,
+                &spec.conversation_id,
+                &spec.role,
+                "executing_tool",
                 "delegate_rework",
+                None,
                 &format!("role={} rework=1 feedback={feedback}", spec.role),
             );
             current_prompt = format!("{base_prompt}\n\nVerifier Rework Feedback:\n{feedback}");
             continue;
         }
 
-        ver_guard.complete(&format!("passed={verified}"));
+        ver_guard.finish(
+            RunPhase::Completed,
+            "completed",
+            "sub_run_end",
+            &format!("passed={verified}"),
+        );
         if !verified {
-            final_status = "incomplete".to_string();
+            final_status = "incomplete".into();
         }
         let has_ev = !evidence_ids.is_empty() || !conclusion.trim().is_empty();
-        trace_parent_delegate(
+        emit_sub_trace(
             runtime,
-            &spec,
+            &spec.parent_run_id,
+            None,
+            &spec.conversation_id,
+            &spec.role,
+            "executing_tool",
             "delegate_verified",
+            None,
             &format!(
                 "role={} passed={verified} has_evidence={has_ev} rework={rework}",
                 spec.role
@@ -755,67 +737,18 @@ async fn execute_delegated_sub_run_inner(
         break;
     }
 
-    sub_guard.complete(&format!("status={final_status} verified={verified}"));
-
-    Ok(json!({
-        "status": final_status,
-        "role": spec.role,
-        "summary": conclusion,
-        "conclusion": conclusion,
-        "evidence": evidence_ids,
-        "childRunId": sub_run_id,
-        "reworkAttempts": rework_attempts,
-        "verified": verified,
-        "verificationFeedback": verifier_summary,
-        "verifierSummary": verifier_summary,
-        "bashExitCodes": bash_exit_codes,
-    }))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn record_sub_trace_full(
-    runtime: &PiRuntime,
-    run_id: &str,
-    parent_run_id: Option<&str>,
-    conversation_id: &str,
-    role: Option<&str>,
-    phase: &str,
-    event: &str,
-    error_code: Option<&str>,
-    summary: &str,
-) {
-    let trace = RunTraceEvent {
-        run_id: run_id.to_string(),
-        parent_run_id: parent_run_id.map(str::to_string),
-        conversation_id: conversation_id.to_string(),
-        seq: 0,
-        ts: Utc::now().to_rfc3339(),
-        phase: phase.to_string(),
-        turn: 1,
-        attempt: 1,
-        step: 0,
-        role: role.map(str::to_string),
-        event: event.to_string(),
-        error_code: error_code.map(str::to_string),
-        summary: summary.to_string(),
-    };
-    if let Err(err) = runtime.store().append_run_trace(&trace) {
-        tracing::warn!(code = "TRC-002", run_id, error = %err, "Failed recording delegated sub-run trace");
-    }
-}
-
-fn trace_parent_delegate(runtime: &PiRuntime, spec: &DelegateCallSpec, event: &str, summary: &str) {
-    record_sub_trace_full(
-        runtime,
-        &spec.parent_run_id,
-        None,
-        &spec.conversation_id,
-        Some(&spec.role),
-        "executing_tool",
-        event,
-        None,
-        summary,
+    sub_guard.finish(
+        RunPhase::Completed,
+        "completed",
+        "sub_run_end",
+        &format!("status={final_status} verified={verified}"),
     );
+    Ok(json!({
+        "status": final_status, "role": spec.role, "summary": conclusion, "conclusion": conclusion,
+        "evidence": evidence_ids, "childRunId": sub_run_id, "reworkAttempts": rework_attempts,
+        "verified": verified, "verificationFeedback": verifier_summary,
+        "verifierSummary": verifier_summary, "bashExitCodes": bash_exit_codes,
+    }))
 }
 
 impl PiRuntime {
@@ -837,17 +770,12 @@ impl PiRuntime {
                 turn.direct_delegations.len()
             )),
         );
-        let sem = Arc::new(Semaphore::new(3));
-        let mut set: JoinSet<(usize, Value)> = JoinSet::new();
         let cwd = bound_ws
             .clone()
             .unwrap_or_else(|| self.paths().scratch_workspace_dir.clone());
-
-        for (idx, item) in turn.direct_delegations.clone().into_iter().enumerate() {
-            let sem_c = Arc::clone(&sem);
-            let rt_c = self.clone();
-            let sink_c = Arc::clone(&sink);
-            let cancel_c = turn.cancel_rx.clone();
+        let results = run_bounded_indexed(3, turn.direct_delegations.clone(), |_, item| {
+            let (rt_c, sink_c, cancel_c) =
+                (self.clone(), Arc::clone(&sink), turn.cancel_rx.clone());
             let spec = DelegateCallSpec {
                 parent_run_id: turn.run_id.clone(),
                 conversation_id: turn.conversation_id.clone(),
@@ -862,40 +790,24 @@ impl PiRuntime {
                 max_tool_steps: Some(24),
                 max_duration_secs: Some(180),
             };
-            set.spawn(async move {
-                let _permit = sem_c.acquire_owned().await;
-                let res = match execute_delegated_sub_run(&rt_c, spec, sink_c, cancel_c).await {
-                    Ok(val) => val,
-                    Err(err) => json!({
-                        "status": "failed",
-                        "role": item.role_id,
-                        "summary": err.to_string(),
-                        "conclusion": err.to_string(),
-                        "evidence": [],
-                        "verified": false,
-                    }),
-                };
-                (idx, res)
-            });
-        }
-
-        let mut results: Vec<(usize, Value)> = Vec::new();
-        while let Some(joined) = set.join_next().await {
-            if let Ok(pair) = joined {
-                results.push(pair);
-            }
-        }
-        results.sort_by_key(|(idx, _)| *idx);
+            async move { execute_delegated_sub_run(&rt_c, spec, sink_c, cancel_c).await }
+        })
+        .await;
 
         if *turn.cancel_rx.borrow() {
             return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
         }
 
-        let mut synthesis_cards = Vec::with_capacity(results.len());
-        for (_, val) in &results {
-            if let Ok(pretty) = serde_json::to_string_pretty(val) {
+        let mut cards = Vec::with_capacity(results.len());
+        for (index, result) in results {
+            let val = result.unwrap_or_else(|err| {
+                let message = err.to_string();
+                json!({ "status": "failed", "role": turn.direct_delegations[index].role_id,
+                    "summary": message, "conclusion": message, "evidence": [], "verified": false })
+            });
+            if let Ok(pretty) = serde_json::to_string_pretty(&val) {
                 sequencer.emit_delta(&format!("```json\n{pretty}\n```\n\n"));
-                synthesis_cards.push(pretty);
+                cards.push(pretty);
             }
         }
 
@@ -903,14 +815,9 @@ impl PiRuntime {
         let untrusted_cards = wrap_untrusted_block(
             "untrusted_tool_output",
             r#"tool="direct_delegations""#,
-            &synthesis_cards.join("\n---\n"),
+            &cards.join("\n---\n"),
         );
-        let synth_user = format!(
-            "Synthesize these {} delegated sub-run results into a concise final answer:\n\n{untrusted_cards}",
-            synthesis_cards.len()
-        );
-        let user_item = |text: String| json!({ "role": "user", "content": [{ "type": "input_text", "text": text }] });
-        let mut input = vec![user_item(synth_user)];
+        let mut user_texts = vec![format!("Synthesize these {} delegated sub-run results into a concise final answer:\n\n{untrusted_cards}", cards.len())];
         let mut synth_confirm_ids = Vec::new();
         while let Ok(steered) = turn.steer_rx.try_recv() {
             if let Some(ref qid) = steered.queued_message_id {
@@ -923,36 +830,28 @@ impl PiRuntime {
                 }
             }
             if let Some(ack) = steered.ack_tx {
-                let _sent = ack.send(());
+                let _acked = ack.send(());
             }
-            let (formatted, _) =
-                encode_prompt_and_attachments(&steered.content, &steered.attachments);
-            input.push(user_item(formatted));
+            user_texts
+                .push(encode_prompt_and_attachments(&steered.content, &steered.attachments).0);
         }
 
         sequencer.emit_phase(RunPhase::Streaming, None);
         let mut cancel_rx = turn.cancel_rx.clone();
-        let req = ModelStreamRequest {
-            directory_wait: Duration::ZERO,
-            config: cfg,
-            model: &turn.model_id,
-            instructions: synth_system,
-            input: input.as_slice().into(),
-            tools: &[],
-            reasoning_effort: turn.reasoning_effort,
-            on_accepted: None,
-            on_notice: None,
-            prompt_cache_key: None,
-        };
-        let on_delta = |r: &str, t: &str| {
-            sequencer.emit_reasoning(r);
-            sequencer.emit_delta(t);
-        };
-        let out = self
-            .model_client()
-            .stream_turn(req, &mut cancel_rx, &on_delta)
-            .await
-            .map_err(|f| f.error)?;
+        let out = stream_aux_turn(
+            self,
+            cfg,
+            &turn.model_id,
+            turn.reasoning_effort,
+            synth_system,
+            &user_texts,
+            &mut cancel_rx,
+            &|r, t| {
+                sequencer.emit_reasoning(r);
+                sequencer.emit_delta(t);
+            },
+        )
+        .await?;
         if out.cancelled || *turn.cancel_rx.borrow() {
             return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
         }
@@ -972,9 +871,12 @@ impl PiRuntime {
         let _rewrote =
             self.commit_root_projection(turn, sequencer, *has_confirmed_steers, false)?;
         self.save_root_run_phase(turn, RunPhase::Completed);
-        let usage: Option<TokenUsage> = sequencer.aggregated_token_usage();
         let budget = self.store().get_token_budget(&turn.conversation_id)?;
-        sequencer.finish_completed(usage, budget, sequencer.reasoning_duration_ms());
+        sequencer.finish_completed(
+            sequencer.aggregated_token_usage(),
+            budget,
+            sequencer.reasoning_duration_ms(),
+        );
         Ok(RootTerminalKind::Completed)
     }
 }

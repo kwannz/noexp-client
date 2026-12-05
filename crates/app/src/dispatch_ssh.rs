@@ -2,6 +2,8 @@
 //! 边界与依赖：归属 `crates/app`，协调 `core::SshManager`、`AskGate`、`BackgroundTaskTracker` 与 `drivers::ssh`。
 //! 核心不变量/约束：未知或变更主机指纹必经用户审批后写入 `known_hosts`（拒绝变更指纹报 `SSH-032`）；审批前即登记后台任务以保证随时可停止。
 
+use std::future::Future;
+
 use core::guard::require_ssh_command_mode;
 use core::tools::ssh_manager::SshExecResult;
 use core::{assess_ssh_command, request_trust_host_and_persist, AskOutcome, HostKeyChallenge};
@@ -38,7 +40,7 @@ pub(crate) fn remote_terminal_task_id(exec_id: &str) -> String {
 }
 
 impl AppContext {
-    fn emit_ssh_summary(
+    pub(crate) fn emit_ssh_summary(
         res: AppResult<SshHostSummary>,
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
@@ -53,15 +55,6 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
         Self::emit_ssh_summary(self.ssh.save_profile(profile).await, sink)
-    }
-
-    pub async fn set_ssh_remote_dir(
-        &self,
-        profile_id: &str,
-        remote_dir: Option<&str>,
-        sink: &dyn EventSink,
-    ) -> AppResult<SshHostSummary> {
-        Self::emit_ssh_summary(self.ssh.set_remote_dir(profile_id, remote_dir).await, sink)
     }
 
     pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
@@ -90,7 +83,7 @@ impl AppContext {
         persist_fn: FPersist,
     ) -> AppResult<bool>
     where
-        FScan: std::future::Future<Output = AppResult<drivers::ssh::ScannedHostKey>>,
+        FScan: Future<Output = AppResult<drivers::ssh::ScannedHostKey>>,
         FPersist: FnOnce(&HostKeyChallenge) -> AppResult<()>,
     {
         let scanned = scan_fn.await?;
@@ -137,13 +130,13 @@ impl AppContext {
                 previous_fingerprint.clone(),
                 sink,
                 drivers::ssh::scan_host_key(&host, port),
-                |challenge| {
+                |ch| {
                     let entry = drivers::ssh::ScannedHostKey {
-                        host: challenge.host.clone(),
-                        port: challenge.port,
-                        key_type: challenge.key_type.clone(),
-                        fingerprint: challenge.fingerprint.clone(),
-                        known_hosts_line: challenge.known_hosts_line.clone(),
+                        host: ch.host.clone(),
+                        port: ch.port,
+                        key_type: ch.key_type.clone(),
+                        fingerprint: ch.fingerprint.clone(),
+                        known_hosts_line: ch.known_hosts_line.clone(),
                     };
                     match refusal {
                         HostKeyRefusal::Unknown => {
@@ -169,30 +162,49 @@ impl AppContext {
         }
     }
 
+    async fn run_with_host_key_trust<T, Fut>(
+        &self,
+        first: AppResult<T>,
+        alias: &str,
+        conversation_id: &str,
+        sink: &dyn EventSink,
+        retry: impl FnOnce() -> Fut,
+    ) -> AppResult<T>
+    where
+        Fut: Future<Output = AppResult<T>>,
+    {
+        match first {
+            Ok(val) => Ok(val),
+            Err(err) => match host_key_refusal(&err) {
+                Some(refusal) => match self
+                    .confirm_ssh_host_key(alias, conversation_id, refusal, sink)
+                    .await?
+                {
+                    true => retry().await,
+                    false => Err(AppError::Cancelled(
+                        "SSH host key verification cancelled".to_string(),
+                    )),
+                },
+                None => Err(err),
+            },
+        }
+    }
+
     pub async fn connect_ssh_profile(
         &self,
         profile_id: &str,
         read_only_mode: bool,
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
-        let final_attempt = match self.ssh.connect_profile(profile_id, read_only_mode).await {
-            Ok(profile) => Ok(profile),
-            Err(err) => match host_key_refusal(&err) {
-                Some(refusal) => {
-                    let profile = self.ssh.get_profile(profile_id).await?;
-                    match self
-                        .confirm_ssh_host_key(&profile.alias, "", refusal, sink)
-                        .await
-                    {
-                        Ok(true) => self.ssh.connect_profile(profile_id, read_only_mode).await,
-                        Ok(false) => Err(AppError::Cancelled(
-                            "SSH host key verification cancelled".to_string(),
-                        )),
-                        Err(trust_err) => Err(trust_err),
-                    }
-                }
-                None => Err(err),
-            },
+        let first = self.ssh.connect_profile(profile_id, read_only_mode).await;
+        let final_attempt = if first.as_ref().is_err_and(|e| host_key_refusal(e).is_some()) {
+            let alias = self.ssh.get_profile(profile_id).await?.alias;
+            self.run_with_host_key_trust(first, &alias, "", sink, || {
+                self.ssh.connect_profile(profile_id, read_only_mode)
+            })
+            .await
+        } else {
+            first
         };
         match final_attempt {
             Ok(profile) => Self::emit_ssh_summary(Ok(profile), sink),
@@ -212,36 +224,6 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
         Self::emit_ssh_summary(self.ssh.disconnect_profile(profile_id).await, sink)
-    }
-
-    pub async fn add_ssh_port_forward(
-        &self,
-        profile_id: &str,
-        local_port: u16,
-        remote_port: u16,
-        sink: &dyn EventSink,
-    ) -> AppResult<SshHostSummary> {
-        Self::emit_ssh_summary(
-            self.ssh
-                .add_port_forward(profile_id, local_port, remote_port)
-                .await,
-            sink,
-        )
-    }
-
-    pub async fn cancel_ssh_port_forward(
-        &self,
-        profile_id: &str,
-        local_port: u16,
-        remote_port: u16,
-        sink: &dyn EventSink,
-    ) -> AppResult<SshHostSummary> {
-        Self::emit_ssh_summary(
-            self.ssh
-                .cancel_port_forward(profile_id, local_port, remote_port)
-                .await,
-            sink,
-        )
     }
 
     pub async fn execute_ssh_command(
@@ -272,7 +254,7 @@ impl AppContext {
             .background_tracker
             .list_tasks()
             .iter()
-            .any(|task| task.task_id == task_id && task.cancellable)
+            .any(|t| t.task_id == task_id && t.cancellable)
         {
             return Err(AppError::InvalidInput(format!(
                 "Terminal command {exec_id} is already running"
@@ -280,8 +262,8 @@ impl AppContext {
         }
 
         let finding = assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode);
-        if let Some(finding) = finding.as_ref().filter(|f| f.denied_by_policy) {
-            return Err(AppError::ApprovalRejected(finding.summary.clone()));
+        if let Some(f) = finding.as_ref().filter(|f| f.denied_by_policy) {
+            return Err(AppError::ApprovalRejected(f.summary.clone()));
         }
         let (ssh_task_id, mut cancel_rx) = self.track_ssh_start(
             task_id,
@@ -352,33 +334,17 @@ impl AppContext {
                 Some(cancel_rx.clone()),
             )
             .await;
-
-        let final_res = match exec_res {
-            Ok(res) => Ok(res),
-            Err(err) => match host_key_refusal(&err) {
-                Some(refusal) => match self
-                    .confirm_ssh_host_key(&profile.alias, &conv_id, refusal, sink)
-                    .await
-                {
-                    Ok(true) => {
-                        self.ssh
-                            .execute_command_for_conversation(
-                                req.conversation_id.as_deref(),
-                                &req.profile_id,
-                                &req.command,
-                                DEFAULT_STORED_OUTPUT_INLINE_CHARS,
-                                Some(cancel_rx),
-                            )
-                            .await
-                    }
-                    Ok(false) => Err(AppError::Cancelled(
-                        "SSH host key verification cancelled".to_string(),
-                    )),
-                    Err(trust_err) => Err(trust_err),
-                },
-                None => Err(err),
-            },
-        };
+        let final_res = self
+            .run_with_host_key_trust(exec_res, &profile.alias, &conv_id, sink, || {
+                self.ssh.execute_command_for_conversation(
+                    req.conversation_id.as_deref(),
+                    &req.profile_id,
+                    &req.command,
+                    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+                    Some(cancel_rx),
+                )
+            })
+            .await;
         self.track_ssh_finish(&ssh_task_id, &final_res, sink);
         final_res
     }

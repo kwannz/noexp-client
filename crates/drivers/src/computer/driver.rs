@@ -20,8 +20,8 @@ use crate::computer::image::bound_screenshot;
 use crate::computer::protocol::{
     classify_cua_error, extract_refusal, malformed, parse_cua_permissions, parse_element_token,
     parse_health_report, parse_mcp_initialize_result, parse_mcp_tool_reply, parse_window_list,
-    parse_window_snapshot, snapshot_scope_key, McpToolReply, ParsedWindowEntry,
-    ParsedWindowSnapshot, MCP_PROTOCOL_VERSION,
+    parse_window_snapshot, snapshot_scope_key, McpToolReply, ParsedWindowSnapshot,
+    MCP_PROTOCOL_VERSION,
 };
 use crate::computer::session::{
     cancelled_error, insert_bounded, map_jsonrpc_error, repeated_crash_error, wait_epoch_changed,
@@ -41,21 +41,74 @@ use kernel::{
     ComputerWindowInfo, CuaActionEffect, ErrorClass,
 };
 
+type WindowOwner = (u32, u64, String);
+
+#[derive(Default)]
+struct DriverCaches {
+    windows: HashMap<String, WindowOwner>,
+    owners: HashMap<String, WindowOwner>,
+    baselines: HashMap<String, CachedSnapshot>,
+}
+
+struct DriverShared {
+    op_lock: Mutex<()>,
+    session: Mutex<Option<CuaMcpSession>>,
+    next_call_id: AtomicU64,
+    stop_epoch: AtomicU64,
+    stop_tx: watch::Sender<u64>,
+    pending_ops: AtomicU64,
+    active_cancels: StdMutex<HashMap<u64, watch::Sender<bool>>>,
+    caches: RwLock<DriverCaches>,
+}
+
+fn req_scope_key(
+    req: &ComputerSnapshotRequest,
+    app: Option<&str>,
+    wid: Option<&str>,
+    surface: Option<&str>,
+) -> String {
+    snapshot_scope_key(
+        app,
+        wid,
+        surface.or(req.surface.as_deref()),
+        req.root_ref.as_deref(),
+        req.interactive_only,
+        req.compact,
+        req.skeleton,
+        req.max_depth,
+    )
+}
+
+fn trim_opt(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn require_structured<'a>(
+    reply: &'a McpToolReply,
+    tool: &str,
+    code: &'static str,
+    def_refusal: &str,
+) -> AppResult<&'a Value> {
+    if reply.is_error {
+        let (rc, msg) = extract_refusal(reply, def_refusal)?;
+        return Err(AppError::coded(
+            code,
+            classify_cua_error(Some(&rc)),
+            format!("cua-driver {tool} failed ({rc}): {msg}"),
+        ));
+    }
+    reply
+        .structured
+        .as_ref()
+        .ok_or_else(|| malformed(format!("{tool} returned no structuredContent")))
+}
+
 /// Production [`ComputerDriver`] driving a persistent `cua-driver mcp` subprocess over stdio JSON-RPC 2.0.
 #[derive(Clone)]
 pub struct CuaDriver {
     config: CuaDriverConfig,
     state_root: Option<PathBuf>,
-    op_lock: Arc<Mutex<()>>,
-    session: Arc<Mutex<Option<CuaMcpSession>>>,
-    next_call_id: Arc<AtomicU64>,
-    stop_epoch: Arc<AtomicU64>,
-    stop_tx: Arc<watch::Sender<u64>>,
-    pending_ops: Arc<AtomicU64>,
-    active_cancels: Arc<StdMutex<HashMap<u64, watch::Sender<bool>>>>,
-    window_cache: Arc<RwLock<HashMap<String, (u32, u64, String)>>>,
-    snapshot_owners: Arc<RwLock<HashMap<String, (u32, u64, String)>>>,
-    baselines: Arc<RwLock<HashMap<String, CachedSnapshot>>>,
+    shared: Arc<DriverShared>,
 }
 
 impl Default for CuaDriver {
@@ -70,16 +123,16 @@ impl CuaDriver {
         Self {
             config,
             state_root: None,
-            op_lock: Arc::new(Mutex::new(())),
-            session: Arc::new(Mutex::new(None)),
-            next_call_id: Arc::new(AtomicU64::new(1)),
-            stop_epoch: Arc::new(AtomicU64::new(0)),
-            stop_tx: Arc::new(stop_tx),
-            pending_ops: Arc::new(AtomicU64::new(0)),
-            active_cancels: Arc::new(StdMutex::new(HashMap::new())),
-            window_cache: Arc::new(RwLock::new(HashMap::new())),
-            snapshot_owners: Arc::new(RwLock::new(HashMap::new())),
-            baselines: Arc::new(RwLock::new(HashMap::new())),
+            shared: Arc::new(DriverShared {
+                op_lock: Mutex::new(()),
+                session: Mutex::new(None),
+                next_call_id: AtomicU64::new(1),
+                stop_epoch: AtomicU64::new(0),
+                stop_tx,
+                pending_ops: AtomicU64::new(0),
+                active_cancels: StdMutex::new(HashMap::new()),
+                caches: RwLock::new(DriverCaches::default()),
+            }),
         }
     }
 
@@ -89,34 +142,35 @@ impl CuaDriver {
     }
 
     fn check_epoch(&self, observed: u64) -> AppResult<()> {
-        if self.stop_epoch.load(Ordering::SeqCst) != observed {
-            return Err(cancelled_error());
-        }
-        Ok(())
+        (self.shared.stop_epoch.load(Ordering::SeqCst) == observed)
+            .then_some(())
+            .ok_or_else(cancelled_error)
     }
 
     async fn acquire_op(
         &self,
     ) -> AppResult<(u64, tokio::sync::MutexGuard<'_, ()>, PendingOpGuard<'_>)> {
-        let observed = self.stop_epoch.load(Ordering::SeqCst);
-        self.pending_ops.fetch_add(1, Ordering::SeqCst);
+        let s = &*self.shared;
+        let observed = s.stop_epoch.load(Ordering::SeqCst);
+        s.pending_ops.fetch_add(1, Ordering::SeqCst);
         let pending = PendingOpGuard {
-            counter: &self.pending_ops,
+            counter: &s.pending_ops,
         };
-        let mut rx = self.stop_tx.subscribe();
+        let mut rx = s.stop_tx.subscribe();
         self.check_epoch(observed)?;
         let guard = tokio::select! {
             biased;
             () = wait_epoch_changed(&mut rx, observed) => return Err(cancelled_error()),
-            guard = self.op_lock.lock() => guard,
+            guard = s.op_lock.lock() => guard,
         };
         self.check_epoch(observed)?;
         Ok((observed, guard, pending))
     }
 
     async fn clear_session_caches(&self) {
-        self.window_cache.write().await.clear();
-        self.snapshot_owners.write().await.clear();
+        let mut c = self.shared.caches.write().await;
+        c.windows.clear();
+        c.owners.clear();
     }
 
     async fn spawn_and_handshake(
@@ -130,17 +184,13 @@ impl CuaDriver {
             spec = spec.env("CUA_DRIVER_RS_HOME", root);
         }
         let mut rpc = StdioJsonRpcSession::spawn(spec)?;
+        let init_params = json!({
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": { "name": "noexp", "version": "0.1.0" },
+        });
         let init_res = rpc
-            .request(
-                "initialize",
-                json!({
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": { "name": "noexp", "version": "0.1.0" },
-                }),
-                timeout,
-                Some(cancel_rx.clone()),
-            )
+            .request("initialize", init_params, timeout, Some(cancel_rx.clone()))
             .await?;
         let server_version = match parse_mcp_initialize_result(&init_res) {
             Ok(v) => v,
@@ -161,85 +211,64 @@ impl CuaDriver {
 
     async fn call_tool(
         &self,
-        tool_name: &str,
-        mut arguments: Value,
-        timeout_override_ms: Option<u32>,
-        observed_epoch: u64,
+        tool: &str,
+        mut args: Value,
+        timeout_ms: Option<u32>,
+        epoch: u64,
         retry_on_crash: bool,
-    ) -> AppResult<(McpToolReply, Option<String>, PathBuf)> {
-        self.check_epoch(observed_epoch)?;
+    ) -> AppResult<(McpToolReply, Option<String>)> {
+        self.check_epoch(epoch)?;
         let bin = resolve_cua_driver_binary(&self.config)?;
-        let timeout_ms = timeout_override_ms
-            .map(u64::from)
-            .unwrap_or(self.config.timeout_ms)
-            .clamp(500, 120_000);
-        let timeout = Duration::from_millis(timeout_ms);
-
-        if let Some(sid) = self
-            .config
-            .session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if let Some(obj) = arguments.as_object_mut() {
+        let timeout = Duration::from_millis(
+            timeout_ms
+                .map_or(self.config.timeout_ms, u64::from)
+                .clamp(500, 120_000),
+        );
+        if let Some(sid) = trim_opt(self.config.session_id.as_deref()) {
+            if let Some(obj) = args.as_object_mut() {
                 obj.entry("session".to_string())
                     .or_insert_with(|| Value::String(sid.to_string()));
             }
         }
 
-        let call_id = self.next_call_id.fetch_add(1, Ordering::Relaxed);
+        let s = &*self.shared;
+        let call_id = s.next_call_id.fetch_add(1, Ordering::Relaxed);
         let (cancel_tx, cancel_rx) = watch::channel(false);
         {
-            let mut active = self
-                .active_cancels
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if self.stop_epoch.load(Ordering::SeqCst) != observed_epoch {
-                return Err(cancelled_error());
-            }
+            let mut active = s.active_cancels.lock().unwrap_or_else(|p| p.into_inner());
+            self.check_epoch(epoch)?;
             active.insert(call_id, cancel_tx);
         }
         let _active_guard = ActiveCancelGuard {
-            map: &self.active_cancels,
+            map: &s.active_cancels,
             call_id,
         };
 
         for attempt in 0..2 {
-            if *cancel_rx.borrow() || self.stop_epoch.load(Ordering::SeqCst) != observed_epoch {
+            if *cancel_rx.borrow() || s.stop_epoch.load(Ordering::SeqCst) != epoch {
                 return Err(cancelled_error());
             }
-            let (existing, stale) = {
-                let mut slot = self.session.lock().await;
-                match slot.take() {
-                    Some(mut s) => {
-                        if s.binary_path == bin && s.rpc.is_alive() {
-                            (Some(s), None)
-                        } else {
-                            (None, Some(s))
-                        }
+            let (live, stale) = match s.session.lock().await.take() {
+                Some(mut cur) => {
+                    if cur.binary_path == bin && cur.rpc.is_alive() {
+                        (Some(cur), None)
+                    } else {
+                        (None, Some(cur))
                     }
-                    None => (None, None),
                 }
+                None => (None, None),
             };
-            if let Some(mut dead) = stale {
-                dead.rpc.terminate().await;
-                self.clear_session_caches().await;
-            }
-
-            let mut session = match existing {
-                Some(s) => s,
+            let mut session = match live {
+                Some(cur) => cur,
                 None => {
+                    if let Some(mut dead) = stale {
+                        dead.rpc.terminate().await;
+                    }
                     self.clear_session_caches().await;
                     match self.spawn_and_handshake(&bin, timeout, &cancel_rx).await {
-                        Ok(s) => s,
+                        Ok(fresh) => fresh,
                         Err(JsonRpcError::TransportClosed { stderr_tail }) if attempt == 0 => {
-                            tracing::warn!(
-                                code = "CMP-056",
-                                tool = tool_name,
-                                stderr = %stderr_tail,
-                                "cua-driver mcp exited during initialize; restarting once"
-                            );
+                            tracing::warn!(code = "CMP-056", tool, stderr = %stderr_tail, "cua-driver mcp exited during initialize; restarting once");
                             continue;
                         }
                         Err(err) => return Err(map_jsonrpc_error(err, "initialize")),
@@ -247,101 +276,74 @@ impl CuaDriver {
                 }
             };
 
-            if *cancel_rx.borrow() || self.stop_epoch.load(Ordering::SeqCst) != observed_epoch {
+            if *cancel_rx.borrow() || s.stop_epoch.load(Ordering::SeqCst) != epoch {
                 session.rpc.terminate().await;
                 self.clear_session_caches().await;
                 return Err(cancelled_error());
             }
 
-            let rpc_res = session
+            match session
                 .rpc
                 .request(
                     "tools/call",
-                    json!({
-                        "name": tool_name,
-                        "arguments": arguments,
-                    }),
+                    json!({ "name": tool, "arguments": args }),
                     timeout,
                     Some(cancel_rx.clone()),
                 )
-                .await;
-
-            match rpc_res {
+                .await
+            {
                 Ok(raw_val) => {
-                    let server_ver = session.server_version.clone();
-                    *self.session.lock().await = Some(session);
-                    let reply = parse_mcp_tool_reply(&raw_val)?;
-                    return Ok((reply, server_ver, bin));
+                    let ver = session.server_version.clone();
+                    *s.session.lock().await = Some(session);
+                    return Ok((parse_mcp_tool_reply(&raw_val)?, ver));
                 }
                 Err(JsonRpcError::TransportClosed { stderr_tail })
                     if retry_on_crash && attempt == 0 =>
                 {
                     self.clear_session_caches().await;
-                    tracing::warn!(
-                        code = "CMP-056",
-                        tool = tool_name,
-                        stderr = %stderr_tail,
-                        "cua-driver mcp crashed during read-only tools/call; restarting once"
-                    );
-                    continue;
+                    tracing::warn!(code = "CMP-056", tool, stderr = %stderr_tail, "cua-driver mcp crashed during read-only tools/call; restarting once");
                 }
                 Err(err) => {
                     if matches!(err, JsonRpcError::RemoteError { .. }) {
-                        *self.session.lock().await = Some(session);
+                        *s.session.lock().await = Some(session);
                     } else {
                         self.clear_session_caches().await;
                     }
-                    return Err(map_jsonrpc_error(err, tool_name));
+                    return Err(map_jsonrpc_error(err, tool));
                 }
             }
         }
-
-        Err(repeated_crash_error(tool_name))
+        Err(repeated_crash_error(tool))
     }
 
-    async fn fetch_windows_internal(
+    async fn fetch_windows(
         &self,
         app: Option<&str>,
         epoch: u64,
-    ) -> AppResult<Vec<ParsedWindowEntry>> {
-        let mut args = json!({});
-        let clean_app = app.map(str::trim).filter(|s| !s.is_empty());
-        if let Some(a) = clean_app {
-            args["app"] = Value::String(a.to_string());
-        }
-        let (reply, _, _) = self
+    ) -> AppResult<Vec<(ComputerWindowInfo, u64)>> {
+        let clean_app = trim_opt(app);
+        let args = clean_app.map_or_else(|| json!({}), |a| json!({ "app": a }));
+        let (reply, _) = self
             .call_tool("list_windows", args, Some(8_000), epoch, true)
             .await?;
-        if reply.is_error {
-            let (code, msg) = extract_refusal(&reply, "LIST_WINDOWS_FAILED")?;
-            return Err(AppError::coded(
-                "CMP-063",
-                classify_cua_error(Some(&code)),
-                format!("cua-driver list_windows failed ({code}): {msg}"),
-            ));
+        let parsed = parse_window_list(
+            require_structured(&reply, "list_windows", "CMP-063", "LIST_WINDOWS_FAILED")?,
+            clean_app.is_none(),
+        )?
+        .into_iter()
+        .map(|entry| (entry.info, entry.window_id_num))
+        .collect::<Vec<_>>();
+        let mut caches = self.shared.caches.write().await;
+        if clean_app.is_none() {
+            caches.windows.clear();
         }
-        let sc = reply
-            .structured
-            .as_ref()
-            .ok_or_else(|| malformed("list_windows returned no structuredContent"))?;
-        let parsed = parse_window_list(sc, clean_app.is_none())?;
-        {
-            let mut cache = self.window_cache.write().await;
-            if clean_app.is_none() {
-                cache.clear();
-            }
-            for entry in &parsed {
-                insert_bounded(
-                    &mut cache,
-                    MAX_CACHED_WINDOWS,
-                    entry.info.id.clone(),
-                    (
-                        entry.info.pid,
-                        entry.window_id_num,
-                        entry.info.app_name.clone(),
-                    ),
-                );
-            }
+        for (info, wid_num) in &parsed {
+            insert_bounded(
+                &mut caches.windows,
+                MAX_CACHED_WINDOWS,
+                info.id.clone(),
+                (info.pid, *wid_num, info.app_name.clone()),
+            );
         }
         Ok(parsed)
     }
@@ -353,55 +355,39 @@ impl CuaDriver {
         root_ref: Option<&str>,
         epoch: u64,
     ) -> AppResult<(u32, u64, String, String)> {
-        if let Some(root) = root_ref.map(str::trim).filter(|s| !s.is_empty()) {
-            if let Some((sid, _)) = parse_element_token(root) {
-                if let Some((pid, wid_num, app_name)) =
-                    self.snapshot_owners.read().await.get(sid).cloned()
-                {
+        let clean_wid = trim_opt(window_id);
+        {
+            let caches = self.shared.caches.read().await;
+            if let Some((sid, _)) = trim_opt(root_ref).and_then(parse_element_token) {
+                if let Some((pid, wid_num, app_name)) = caches.owners.get(sid).cloned() {
                     return Ok((pid, wid_num, wid_num.to_string(), app_name));
                 }
             }
-        }
-        let clean_wid = window_id.map(str::trim).filter(|s| !s.is_empty());
-        let clean_app = app.map(str::trim).filter(|s| !s.is_empty());
-
-        if let Some(wid) = clean_wid {
-            if let Some((pid, wid_num, app_name)) = self.window_cache.read().await.get(wid).cloned()
-            {
-                return Ok((pid, wid_num, wid.to_string(), app_name));
+            if let Some(wid) = clean_wid {
+                if let Some((pid, wid_num, app_name)) = caches.windows.get(wid).cloned() {
+                    return Ok((pid, wid_num, wid.to_string(), app_name));
+                }
             }
         }
-
-        let entries = self.fetch_windows_internal(clean_app, epoch).await?;
+        let entries = self.fetch_windows(trim_opt(app), epoch).await?;
         let chosen = if let Some(wid) = clean_wid {
-            entries.into_iter().find(|e| e.info.id == wid)
+            entries.into_iter().find(|(info, _)| info.id == wid)
         } else {
-            let focused_idx = entries.iter().position(|e| e.info.is_focused);
-            let visible_idx = entries.iter().position(|e| e.info.visible);
-            let idx = focused_idx
-                .or(visible_idx)
-                .or((!entries.is_empty()).then_some(0));
-            idx.and_then(|i| entries.into_iter().nth(i))
+            entries
+                .iter()
+                .position(|(w, _)| w.is_focused)
+                .or_else(|| entries.iter().position(|(w, _)| w.visible))
+                .or((!entries.is_empty()).then_some(0))
+                .and_then(|i| entries.into_iter().nth(i))
         };
-
-        let Some(entry) = chosen else {
-            return Err(AppError::coded(
+        let (info, wid_num) = chosen.ok_or_else(|| {
+            AppError::coded(
                 "CMP-062",
                 ErrorClass::UserFixable,
-                "Target desktop window not found in live window inventory".to_string(),
-            ));
-        };
-        Ok((
-            entry.info.pid,
-            entry.window_id_num,
-            entry.info.id,
-            entry.info.app_name,
-        ))
-    }
-
-    async fn store_baseline(&self, key: String, snap: CachedSnapshot) {
-        let mut cache = self.baselines.write().await;
-        insert_bounded(&mut cache, MAX_CACHED_BASELINES, key, snap);
+                "Target desktop window not found in live window inventory",
+            )
+        })?;
+        Ok((info.pid, wid_num, info.id, info.app_name))
     }
 
     async fn capture_raw_snapshot(
@@ -417,53 +403,36 @@ impl CuaDriver {
                 epoch,
             )
             .await?;
-
-        let mut args = json!({
-            "pid": pid,
-            "window_id": wid_num,
-            "tree_format": "both",
-            "include_screenshot": false,
-        });
+        let mut args = json!({ "pid": pid, "window_id": wid_num, "tree_format": "both", "include_screenshot": false });
         if let Some(depth) = req.max_depth {
             args["max_depth"] = Value::from(depth.clamp(1, 32));
         }
         if let Some(tms) = req.timeout_ms {
             args["timeout_ms"] = Value::from(tms.clamp(500, 60_000));
         }
-
-        let (reply, _, _) = self
+        let (reply, _) = self
             .call_tool("get_window_state", args, req.timeout_ms, epoch, true)
             .await?;
-        if reply.is_error {
-            let (code, msg) = extract_refusal(&reply, "SNAPSHOT_FAILED")?;
-            return Err(AppError::coded(
-                "CMP-062",
-                classify_cua_error(Some(&code)),
-                format!("cua-driver get_window_state failed ({code}): {msg}"),
-            ));
-        }
-        let sc = reply
-            .structured
-            .as_ref()
-            .ok_or_else(|| malformed("get_window_state returned no structuredContent"))?;
+        let sc = require_structured(&reply, "get_window_state", "CMP-062", "SNAPSHOT_FAILED")?;
         let parsed = parse_window_snapshot(
             sc,
-            Some(resolved_app.as_str()),
-            Some(wid_str.as_str()),
+            Some(&resolved_app),
+            Some(&wid_str),
             req.interactive_only,
             req.skeleton,
             req.max_depth,
             req.include_bounds,
         )?;
         let owner = (parsed.pid, parsed.window_id_num, parsed.app.clone());
+        let mut caches = self.shared.caches.write().await;
         insert_bounded(
-            &mut *self.snapshot_owners.write().await,
+            &mut caches.owners,
             MAX_SNAPSHOT_OWNERS,
             parsed.snapshot_id.clone(),
             owner.clone(),
         );
         insert_bounded(
-            &mut *self.window_cache.write().await,
+            &mut caches.windows,
             MAX_CACHED_WINDOWS,
             parsed.window_id.clone(),
             owner,
@@ -476,54 +445,32 @@ impl CuaDriver {
         req: &ComputerActionRequest,
         epoch: u64,
     ) -> AppResult<Option<(u32, u64)>> {
-        let action_wid = match &req.action {
+        let wid_opt = trim_opt(match &req.action {
             ComputerAction::PressKey { window_id, .. }
             | ComputerAction::FocusWindow { window_id, .. } => {
                 window_id.as_deref().or(req.window_id.as_deref())
             }
             _ => req.window_id.as_deref(),
-        }
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-        let action_app = match &req.action {
+        });
+        let app_opt = trim_opt(match &req.action {
             ComputerAction::PressKey { app, .. } | ComputerAction::FocusWindow { app, .. } => {
                 app.as_deref().or(req.app.as_deref())
             }
             ComputerAction::CloseApp { app, .. } => Some(app.as_str()),
             ComputerAction::LaunchApp { .. } => return Ok(None),
             _ => req.app.as_deref(),
-        }
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+        });
 
-        if let Some(target_ref) = action_element_token(&req.action) {
-            if let Some((sid, _)) = parse_element_token(target_ref) {
-                if let Some((pid, wid_num)) = self
-                    .snapshot_owners
-                    .read()
-                    .await
-                    .get(sid)
-                    .map(|&(p, w, _)| (p, w))
-                {
-                    return Ok(Some((pid, wid_num)));
+        if let Some(tok) = action_element_token(&req.action) {
+            let caches = self.shared.caches.read().await;
+            if let Some((sid, _)) = parse_element_token(tok) {
+                if let Some(&(p, w, _)) = caches.owners.get(sid) {
+                    return Ok(Some((p, w)));
                 }
             }
-            if let Some(wid) = action_wid {
-                if let Some((pid, wid_num)) = self
-                    .window_cache
-                    .read()
-                    .await
-                    .get(wid)
-                    .map(|&(p, w, _)| (p, w))
-                {
-                    return Ok(Some((pid, wid_num)));
-                }
-            }
-            return Ok(None);
+            return Ok(wid_opt.and_then(|wid| caches.windows.get(wid).map(|&(p, w, _)| (p, w))));
         }
-
-        if action_wid.is_none() && action_app.is_none() {
+        if wid_opt.is_none() && app_opt.is_none() {
             return Ok(None);
         }
         if let ComputerAction::CloseApp { app, .. } = &req.action {
@@ -532,9 +479,18 @@ impl CuaDriver {
             }
         }
         let (pid, wid_num, _, _) = self
-            .resolve_window_target(action_app, action_wid, None, epoch)
+            .resolve_window_target(app_opt, wid_opt, None, epoch)
             .await?;
         Ok(Some((pid, wid_num)))
+    }
+
+    async fn store_baseline(&self, key: String, snap: CachedSnapshot) {
+        insert_bounded(
+            &mut self.shared.caches.write().await.baselines,
+            MAX_CACHED_BASELINES,
+            key,
+            snap,
+        );
     }
 }
 
@@ -545,19 +501,19 @@ impl ComputerDriver for CuaDriver {
     }
 
     async fn status(&self) -> AppResult<ComputerStatus> {
-        let unavailable = |bin: Option<&Path>, ver: Option<String>, perms, detail| ComputerStatus {
+        let unavail = |bin: Option<&Path>, version, permissions, detail| ComputerStatus {
             available: false,
             binary_path: bin.map(|p| p.display().to_string()),
-            version: ver,
+            version,
             platform: None,
-            permissions: perms,
+            permissions,
             supported_surfaces: Vec::new(),
             detail: Some(detail),
         };
         let bin = match resolve_cua_driver_binary(&self.config) {
-            Ok(p) => p,
+            Ok(b) => b,
             Err(err) => {
-                return Ok(unavailable(
+                return Ok(unavail(
                     None,
                     None,
                     ComputerPermissions::default(),
@@ -567,7 +523,7 @@ impl ComputerDriver for CuaDriver {
         };
 
         let (epoch, _guard, _pending) = self.acquire_op().await?;
-        let (perm_reply, init_ver, _) = self
+        let (perm_reply, init_ver) = self
             .call_tool(
                 "check_permissions",
                 json!({ "prompt": false }),
@@ -578,31 +534,33 @@ impl ComputerDriver for CuaDriver {
             .await?;
         if perm_reply.is_error {
             let (_, msg) = extract_refusal(&perm_reply, "PERM_DENIED")?;
-            return Ok(unavailable(
+            return Ok(unavail(
                 Some(&bin),
                 init_ver,
                 ComputerPermissions::default(),
                 msg,
             ));
         }
-        let perm_sc = perm_reply
-            .structured
-            .as_ref()
-            .ok_or_else(|| malformed("check_permissions returned no structuredContent"))?;
-        let permissions = parse_cua_permissions(perm_sc)?;
+        let permissions = parse_cua_permissions(
+            perm_reply
+                .structured
+                .as_ref()
+                .ok_or_else(|| malformed("check_permissions returned no structuredContent"))?,
+        )?;
 
-        let (health_reply, _, _) = self
+        let (health_reply, _) = self
             .call_tool("health_report", json!({}), Some(5_000), epoch, true)
             .await?;
         if health_reply.is_error {
             let (_, msg) = extract_refusal(&health_reply, "HEALTH_FAILED")?;
-            return Ok(unavailable(Some(&bin), init_ver, permissions, msg));
+            return Ok(unavail(Some(&bin), init_ver, permissions, msg));
         }
-        let health_sc = health_reply
-            .structured
-            .as_ref()
-            .ok_or_else(|| malformed("health_report returned no structuredContent"))?;
-        let health = parse_health_report(health_sc)?;
+        let health = parse_health_report(
+            health_reply
+                .structured
+                .as_ref()
+                .ok_or_else(|| malformed("health_report returned no structuredContent"))?,
+        )?;
 
         let ax_denied = permissions.accessibility == ComputerPermissionState::Denied;
         let available = !ax_denied && health.overall != "failed";
@@ -610,7 +568,7 @@ impl ComputerDriver for CuaDriver {
             .then(|| {
                 health
                     .failure_detail
-                    .or_else(|| ax_denied.then(|| "Accessibility permission is denied".to_string()))
+                    .or_else(|| ax_denied.then(|| "Accessibility permission is denied".into()))
             })
             .flatten();
 
@@ -621,7 +579,7 @@ impl ComputerDriver for CuaDriver {
             platform: health.platform,
             permissions,
             supported_surfaces: if available {
-                vec!["window".to_string(), "desktop".to_string()]
+                vec!["window".into(), "desktop".into()]
             } else {
                 Vec::new()
             },
@@ -631,8 +589,12 @@ impl ComputerDriver for CuaDriver {
 
     async fn list_windows(&self, app: Option<&str>) -> AppResult<Vec<ComputerWindowInfo>> {
         let (epoch, _guard, _pending) = self.acquire_op().await?;
-        let entries = self.fetch_windows_internal(app, epoch).await?;
-        Ok(entries.into_iter().map(|e| e.info).collect())
+        Ok(self
+            .fetch_windows(app, epoch)
+            .await?
+            .into_iter()
+            .map(|(info, _)| info)
+            .collect())
     }
 
     async fn snapshot(&self, req: &ComputerSnapshotRequest) -> AppResult<ComputerSnapshotResult> {
@@ -642,47 +604,24 @@ impl ComputerDriver for CuaDriver {
             .surface
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "window".to_string());
+            .unwrap_or_else(|| "window".into());
+        let eff_app = (!snap.app.is_empty())
+            .then_some(snap.app.as_str())
+            .or(req.app.as_deref());
+        let key = req_scope_key(req, eff_app, Some(&snap.window_id), Some(&surface));
 
-        let cache_key = snapshot_scope_key(
-            if snap.app.is_empty() {
-                req.app.as_deref()
-            } else {
-                Some(snap.app.as_str())
-            },
-            Some(snap.window_id.as_str()),
-            Some(surface.as_str()),
-            req.root_ref.as_deref(),
-            req.interactive_only,
-            req.compact,
-            req.skeleton,
-            req.max_depth,
-        );
-
-        let previous = self.baselines.read().await.get(&cache_key).cloned();
-        let (returned_tree, diff) = if req.diff_from_last {
-            if let Some(prev) = previous {
-                (
-                    None,
-                    Some(compute_tree_diff(
-                        &prev.snapshot_id,
-                        &prev.tree,
-                        &snap.snapshot_id,
-                        &snap.tree,
-                    )),
-                )
-            } else {
-                (Some(snap.tree.clone()), None)
-            }
-        } else {
-            let optional_diff = previous.map(|prev| {
-                compute_tree_diff(&prev.snapshot_id, &prev.tree, &snap.snapshot_id, &snap.tree)
-            });
-            (Some(snap.tree.clone()), optional_diff)
-        };
-
+        let previous = self.shared.caches.read().await.baselines.get(&key).cloned();
+        let diff = previous.map(|previous| {
+            compute_tree_diff(
+                &previous.snapshot_id,
+                &previous.tree,
+                &snap.snapshot_id,
+                &snap.tree,
+            )
+        });
+        let tree = (!(req.diff_from_last && diff.is_some())).then(|| snap.tree.clone());
         self.store_baseline(
-            cache_key,
+            key,
             CachedSnapshot {
                 snapshot_id: snap.snapshot_id.clone(),
                 tree: snap.tree,
@@ -697,7 +636,7 @@ impl ComputerDriver for CuaDriver {
             surface,
             complete: snap.complete,
             ref_count: snap.ref_count,
-            tree: returned_tree,
+            tree,
             diff,
             captured_at: Utc::now().to_rfc3339(),
         })
@@ -740,7 +679,7 @@ impl ComputerDriver for CuaDriver {
                     snap_req.skeleton,
                     snap_req.max_depth,
                 );
-                let cached = self.baselines.read().await.get(&key).cloned();
+                let cached = self.shared.caches.read().await.baselines.get(&key).cloned();
                 let pre = match cached {
                     Some(prev) => Some(prev),
                     None => match self.capture_raw_snapshot(&snap_req, epoch).await {
@@ -768,7 +707,7 @@ impl ComputerDriver for CuaDriver {
         };
 
         self.check_epoch(epoch)?;
-        let (reply, _, _) = self
+        let (reply, _) = self
             .call_tool(
                 action_call.tool_name,
                 action_call.arguments,
@@ -783,7 +722,7 @@ impl ComputerDriver for CuaDriver {
         if parsed.ok && action_call.activate_after_launch {
             if let Some(pid) = parsed.launched_pid {
                 self.check_epoch(epoch)?;
-                let (act_reply, _, _) = self
+                let (act_reply, _) = self
                     .call_tool(
                         "bring_to_front",
                         json!({ "pid": pid }),
@@ -875,69 +814,43 @@ impl ComputerDriver for CuaDriver {
         req: &ComputerScreenshotRequest,
     ) -> AppResult<ComputerScreenshotResult> {
         let (epoch, _guard, _pending) = self.acquire_op().await?;
-        let (tool_name, args, resolved_app, resolved_wid) = if req.screen.is_some() {
+        let (tool, args, resolved_app, resolved_wid) = if req.screen.is_some() {
             ("get_desktop_state", json!({}), None, None)
         } else {
             let (pid, wid_num, wid_str, app_name) = self
                 .resolve_window_target(req.app.as_deref(), req.window_id.as_deref(), None, epoch)
                 .await?;
-            (
-                "get_window_state",
-                json!({
-                    "pid": pid,
-                    "window_id": wid_num,
-                    "include_screenshot": true,
-                    "include_accessibility_tree": false,
-                    "display_only": true,
-                }),
-                Some(app_name),
-                Some(wid_str),
-            )
+            let q = json!({ "pid": pid, "window_id": wid_num, "include_screenshot": true, "include_accessibility_tree": false, "display_only": true });
+            ("get_window_state", q, Some(app_name), Some(wid_str))
         };
 
-        let (reply, _, _) = self
-            .call_tool(tool_name, args, Some(10_000), epoch, true)
+        let (reply, _) = self
+            .call_tool(tool, args, Some(10_000), epoch, true)
             .await?;
-        if reply.is_error {
-            let (code, msg) = extract_refusal(&reply, "SCREENSHOT_FAILED")?;
-            return Err(AppError::coded(
-                "CMP-066",
-                classify_cua_error(Some(&code)),
-                format!("cua-driver {tool_name} screenshot failed ({code}): {msg}"),
-            ));
-        }
-
-        let sc = reply
-            .structured
-            .as_ref()
-            .ok_or_else(|| malformed(format!("{tool_name} returned no structuredContent")))?;
-        let Some(sc_obj) = sc.as_object() else {
-            return Err(malformed(format!(
-                "{tool_name} structuredContent is not an object"
-            )));
-        };
-
+        let sc = require_structured(&reply, tool, "CMP-066", "SCREENSHOT_FAILED")?;
+        let sc_obj = sc
+            .as_object()
+            .ok_or_else(|| malformed("screenshot metadata is not an object"))?;
         let base64_png = reply.image_png_base64.as_deref().ok_or_else(|| {
             AppError::coded(
                 "CMP-067",
                 ErrorClass::Bug,
-                format!("cua-driver {tool_name} succeeded without an image/png content block"),
+                format!("cua-driver {tool} succeeded without an image/png content block"),
             )
         })?;
         let bounded = bound_screenshot(base64_png)?;
-
         let raw_scale = match sc_obj
             .get("screenshot_scale")
             .or_else(|| sc_obj.get("scale_factor"))
         {
             None | Some(Value::Null) => None,
-            Some(v) => Some(
-                v.as_f64()
-                    .filter(|s| *s > 0.0 && s.is_finite())
-                    .ok_or_else(|| malformed(format!("invalid screenshot scale {v}")))?,
+            Some(value) => Some(
+                value
+                    .as_f64()
+                    .filter(|scale| *scale > 0.0 && scale.is_finite())
+                    .ok_or_else(|| malformed(format!("invalid screenshot scale {value}")))?,
             ),
         };
-        let scale_factor = raw_scale.map(|scale| scale * bounded.ratio);
 
         Ok(ComputerScreenshotResult {
             app: req.app.clone().or(resolved_app),
@@ -945,38 +858,99 @@ impl ComputerDriver for CuaDriver {
             mime_type: "image/png".to_string(),
             width: Some(bounded.width),
             height: Some(bounded.height),
-            scale_factor,
+            scale_factor: raw_scale.map(|scale| scale * bounded.ratio),
             base64_png: bounded.base64_png,
             captured_at: Utc::now().to_rfc3339(),
         })
     }
 
     async fn cancel_active(&self) -> AppResult<bool> {
+        let s = &*self.shared;
         let had_active = {
-            let active = self
-                .active_cancels
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let next = self.stop_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            self.stop_tx.send_replace(next);
+            let active = s.active_cancels.lock().unwrap_or_else(|p| p.into_inner());
+            let next = s.stop_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            s.stop_tx.send_replace(next);
             for tx in active.values() {
                 if let Err(err) = tx.send(true) {
                     tracing::debug!(code = "CMP-058", error = %err, "Cancel receiver already dropped");
                 }
             }
-            !active.is_empty() || self.pending_ops.load(Ordering::SeqCst) > 0
+            !active.is_empty() || s.pending_ops.load(Ordering::SeqCst) > 0
         };
-        if let Ok(mut guard) = self.session.try_lock() {
+        if let Ok(mut guard) = s.session.try_lock() {
             if let Some(mut idle) = guard.take() {
                 idle.rpc.terminate().await;
-                if let Ok(mut wc) = self.window_cache.try_write() {
-                    wc.clear();
-                }
-                if let Ok(mut so) = self.snapshot_owners.try_write() {
-                    so.clear();
-                }
             }
         }
+        self.clear_session_caches().await;
         Ok(had_active)
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn cancellation_waits_for_cached_target_readers_and_invalidates_targets() {
+        let driver = CuaDriver::default();
+        {
+            let mut caches = driver.shared.caches.write().await;
+            caches
+                .windows
+                .insert("window".into(), (42, 7, "app".into()));
+            caches
+                .owners
+                .insert("snapshot".into(), (42, 7, "app".into()));
+        }
+        let reader = driver.shared.caches.read().await;
+        let cancelling = driver.clone();
+        let task = tokio::spawn(async move { cancelling.cancel_active().await });
+        tokio::task::yield_now().await;
+        assert!(
+            !task.is_finished(),
+            "cancellation must wait for cache invalidation"
+        );
+        drop(reader);
+        task.await.unwrap().unwrap();
+        let caches = driver.shared.caches.read().await;
+        assert!(caches.windows.is_empty());
+        assert!(caches.owners.is_empty());
+    }
+
+    #[test]
+    fn action_reply_rejects_malformed_shapes_counts_and_evidence() {
+        let base = json!({"effect": "confirmed", "route": "accessibility",
+            "delivery": {"mode": "background"}, "evidence": [{"kind": "value_readback"}]});
+        let mut invalid = Vec::new();
+        for (key, value) in [
+            (
+                "delivery",
+                json!({"mode": "background", "delivered_count": "1"}),
+            ),
+            (
+                "evidence",
+                json!([{"kind": "value_readback", "detail": 123}]),
+            ),
+            ("delivery", json!(["background"])),
+            ("evidence", json!([["value_readback"]])),
+            ("effect", json!({"confirmed": null})),
+        ] {
+            let mut value_with_error = base.clone();
+            value_with_error[key] = value;
+            invalid.push(value_with_error);
+        }
+        for value in invalid {
+            let reply = McpToolReply {
+                is_error: false,
+                text: None,
+                image_png_base64: None,
+                structured: Some(value.clone()),
+            };
+            let result = parse_cua_action_reply("click", &reply, extract_opened_surfaces);
+            assert!(result.is_err(), "malformed action was accepted: {value}");
+            assert_eq!(result.unwrap_err().code(), "CMP-068");
+        }
     }
 }

@@ -12,7 +12,7 @@ worktree, and no push or tag is authorized.
 - [x] Merge the supplied Phase 8A and Phase 8B revisions without conflicts.
 - [ ] Obtain the three master plan files, absent from this checkout and its Git tree.
 - [x] Verify exhaustive event metadata matching with a compiler mutation.
-- [ ] Audit and complete the saved Phase 8C refactor, then run all Phase 8 gates.
+- [x] Audit and complete the saved Phase 8C refactor, then run all Phase 8 gates.
 - [ ] Implement and test the same-kernel CLI and JSONL RPC protocol.
 - [ ] Implement and test interactive PTY sessions and approved detachment.
 - [ ] Implement workspace mentions and dynamic ancestor/glob context rules.
@@ -35,3 +35,26 @@ access are recorded as untested, never as successful acceptance.
 The decision log is [overhaul-decisions.tsv](overhaul-decisions.tsv). Local command
 logs live under ignored `bench/results/overhaul/`. Phase boundaries are verified
 before starting the next unit; final integration repeats the complete gates.
+
+## Phase 8 accepted result
+
+The accepted refactor preserves strict computer-response parsing, restores the
+256-token context boundary and fan-out error reporting, retains tool-result file
+markup, and reports every bounded worker outcome including panics. Cancellation
+waits for cache readers before invalidating computer targets. Regression tests
+failed on the affected candidate implementations and passed after correction.
+
+The full accepted test run passed 515 Node tests and the Rust suites. Strict
+checks passed all 22 enforced rules. Formal verification passed the bounded and
+runtime-trace checks; native Kani and TLC remain unavailable and are explicitly
+reported as skipped. Product LOC is 107,556 (72,591 Rust + 33,674 frontend + 1,291
+pi extension), 837 below the verified Phase 1–7 tip.
+
+## Phase 9 work units
+
+CLI/RPC, terminal lifecycle, and undo/review can be developed in isolated worker
+worktrees. Context mentions and application chrome remain in the integration
+worktree. Each worker owns its tree, provides runtime checks and a commit, and
+its result is inspected before integration. Shared kernel exports, dependency
+locks, ledgers and bindings are reconciled by the integration owner. Final
+verification runs on the combined tree with no concurrent edits.

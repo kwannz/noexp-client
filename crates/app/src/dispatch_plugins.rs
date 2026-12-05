@@ -10,7 +10,7 @@ use kernel::{
 use crate::diagnose::{run_all_health_probes, DiagnoseReport};
 use crate::pi::mcp::{
     discover_mcp_tools, enforce_record_integrity, stamp_manifest_hashes,
-    validate_mcp_manifest_paths, verify_manifest_integrity, IntegrityCheck,
+    validate_mcp_manifest_paths,
 };
 use crate::wiring::AppContext;
 
@@ -51,6 +51,26 @@ impl ListedPlugin {
 }
 
 impl AppContext {
+    fn load_verified_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> {
+        let mut record = self.store.get_plugin(plugin_id)?;
+        if enforce_record_integrity(&mut record)? {
+            self.store.upsert_plugin(&record)?;
+            self.pi.evict_idle_processes();
+            let detail = record.last_error.unwrap_or_else(|| {
+                "Plugin manifest or entry file changed since registration.".to_string()
+            });
+            return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, detail));
+        }
+        if record.status == PluginStatus::Tampered {
+            return Err(AppError::coded(
+                "PLG-010",
+                ErrorClass::UserFixable,
+                "Plugin files changed since registration; re-verify manifest before enabling.",
+            ));
+        }
+        Ok(record)
+    }
+
     pub fn list_plugins(&self) -> AppResult<Vec<ListedPlugin>> {
         let mut records = self.store.list_plugins()?;
         let mut any_tampered = false;
@@ -89,15 +109,7 @@ impl AppContext {
     }
 
     pub async fn approve_plugin_start(&self, plugin_id: &str) -> AppResult<PluginRecord> {
-        let mut record = self.store.get_plugin(plugin_id)?;
-        if enforce_record_integrity(&mut record)? {
-            self.store.upsert_plugin(&record)?;
-            self.pi.evict_idle_processes();
-            let detail = record.last_error.unwrap_or_else(|| {
-                "Plugin manifest or entry file changed since registration.".to_string()
-            });
-            return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, detail));
-        }
+        let mut record = self.load_verified_plugin(plugin_id)?;
         self.pi.evict_idle_processes();
         let config = self.store.get_config_without_secret()?;
         let bg_sink = self.broadcast_sink();
@@ -144,24 +156,7 @@ impl AppContext {
     }
 
     pub fn enable_plugin_tools(&self, plugin_id: &str) -> AppResult<PluginRecord> {
-        let mut record = self.store.get_plugin(plugin_id)?;
-        if let IntegrityCheck::Tampered { reason } = verify_manifest_integrity(&record.manifest)? {
-            record.status = PluginStatus::Tampered;
-            for tool in &mut record.tools {
-                tool.auto_approve = false;
-            }
-            record.last_error = Some(reason.clone());
-            self.store.upsert_plugin(&record)?;
-            self.pi.evict_idle_processes();
-            return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
-        }
-        if record.status == PluginStatus::Tampered {
-            return Err(AppError::coded(
-                "PLG-010",
-                ErrorClass::UserFixable,
-                "Plugin files changed since registration; re-verify manifest before enabling.",
-            ));
-        }
+        let mut record = self.load_verified_plugin(plugin_id)?;
         record.status = PluginStatus::Enabled;
         record.last_error = None;
         let saved = self.store.upsert_plugin(&record)?;
@@ -169,7 +164,7 @@ impl AppContext {
         Ok(saved)
     }
 
-    pub async fn disable_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> {
+    pub(crate) async fn disable_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> {
         let mut record = self.store.get_plugin(plugin_id)?;
         record.status = PluginStatus::Disabled;
         let saved = self.store.upsert_plugin(&record)?;
@@ -181,14 +176,6 @@ impl AppContext {
             self.broadcast_sink().as_ref(),
         );
         Ok(saved)
-    }
-
-    pub async fn delete_plugin(&self, plugin_id: &str) -> AppResult<bool> {
-        let deleted = self.store.delete_plugin(plugin_id)?;
-        if deleted {
-            self.pi.evict_idle_processes();
-        }
-        Ok(deleted)
     }
 
     pub fn set_plugin_tool_auto_approve(

@@ -1,5 +1,7 @@
 # noexp
 
+Phase 8C shares pi launch and bridge setup, command dispatch and tool-record codecs. Bounded parallel workers retain failures, tool output preserves literal file markup, and desktop protocol parsing retains its strict object and field validation. [P8-STRUCTURE](docs/fix-ledger.md#p8-structure) records the regressions found while auditing the handoff snapshot.
+
 Phase 8 integration restores exhaustive classification of run-event metadata. Adding an event now requires an explicit decision about its run ID and sequence. See [P8-EVENT-META](docs/fix-ledger.md#p8-event-meta) and the [Phase 8/9 execution record](docs/overhaul-execution.md) for verification status.
 
 **noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, Computer Use desktop automation (`cua-driver`), OpenSSH remote execution, and MCP stdio plugins.

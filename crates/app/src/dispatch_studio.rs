@@ -1,5 +1,5 @@
-//! 职责：Preview 工作室本地媒体能力分发（语音播报、离线转写、FFmpeg MP4 导出）。
-//! 边界与依赖：归属 `crates/app`，仅调用 `drivers::{narration, transcription, video_export}` 与 `AppContext::video_exports`。
+//! 职责：Preview 工作室本地媒体能力契约类型与辅助函数（语音播报、离线转写、FFmpeg MP4 导出）。
+//! 边界与依赖：归属 `crates/app`，仅调用 `drivers::{narration, transcription, video_export}`，供 `command_registry` 与 `ts-rs` 复用。
 //! 核心不变量/约束：用户主动取消导出不计作告警；所有二进制载荷统一以标准 Base64 返回前端。
 
 use std::path::Path;
@@ -8,8 +8,6 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use kernel::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-use crate::AppContext;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +40,7 @@ fn bin_name(path: &Path) -> String {
     )
 }
 
-fn log_video_err(err: &AppError, what: &str) {
+pub(crate) fn log_video_err(err: &AppError, what: &str) {
     if matches!(err, AppError::Cancelled(_)) {
         tracing::info!(error = %err, "Video export stopped");
     } else {
@@ -50,79 +48,47 @@ fn log_video_err(err: &AppError, what: &str) {
     }
 }
 
-impl AppContext {
-    pub fn check_narration_engine(&self) -> AppResult<NarrationEngine> {
-        let engine = drivers::narration::speech_engine().inspect_err(|err| {
-            tracing::warn!(code = %err.code(), error = %err, "No local speech engine for narration");
-        })?;
-        Ok(NarrationEngine {
-            name: bin_name(&engine),
-            max_chars: drivers::narration::MAX_NARRATION_CHARS as u32,
-        })
-    }
+pub(crate) fn check_narration() -> AppResult<NarrationEngine> {
+    let engine = drivers::narration::speech_engine()
+        .inspect_err(|err| tracing::warn!(code = %err.code(), error = %err, "No local speech engine for narration"))?;
+    Ok(NarrationEngine {
+        name: bin_name(&engine),
+        max_chars: drivers::narration::MAX_NARRATION_CHARS as u32,
+    })
+}
 
-    pub async fn render_narration(&self, text: &str) -> AppResult<String> {
-        let wav = drivers::narration::render_wav(text)
-            .await
-            .inspect_err(|err| {
-                tracing::warn!(code = %err.code(), error = %err, "Narration render failed");
-            })?;
-        Ok(B64.encode(wav))
-    }
+pub(crate) async fn render_narration(text: &str) -> AppResult<String> {
+    drivers::narration::render_wav(text)
+        .await
+        .map(|wav| B64.encode(wav))
+        .inspect_err(
+            |err| tracing::warn!(code = %err.code(), error = %err, "Narration render failed"),
+        )
+}
 
-    pub fn check_transcription_engine(&self) -> AppResult<TranscriptionEngine> {
-        let found = drivers::transcription::recognizer().inspect_err(|err| {
-            tracing::warn!(code = %err.code(), error = %err, "No offline transcription engine");
-        })?;
-        Ok(TranscriptionEngine {
-            name: bin_name(&found.program),
-            model: bin_name(&found.model),
-            max_seconds: drivers::transcription::MAX_TRANSCRIPTION_SECONDS,
-        })
-    }
+pub(crate) fn check_transcription() -> AppResult<TranscriptionEngine> {
+    let found = drivers::transcription::recognizer().inspect_err(
+        |err| tracing::warn!(code = %err.code(), error = %err, "No offline transcription engine"),
+    )?;
+    Ok(TranscriptionEngine {
+        name: bin_name(&found.program),
+        model: bin_name(&found.model),
+        max_seconds: drivers::transcription::MAX_TRANSCRIPTION_SECONDS,
+    })
+}
 
-    pub async fn transcribe_audio(&self, wav: &str) -> AppResult<String> {
-        drivers::transcription::transcribe_base64(wav)
-            .await
-            .inspect_err(|err| {
-                tracing::warn!(code = %err.code(), error = %err, "Offline transcription failed");
-            })
-    }
+pub(crate) async fn check_video_encoder() -> AppResult<VideoEncoderInfo> {
+    let found = drivers::video_export::video_encoder()
+        .await
+        .inspect_err(|err| log_video_err(err, "No local video encoder"))?;
+    Ok(VideoEncoderInfo {
+        name: bin_name(&found.program),
+        codec: found.codec.to_owned(),
+        max_images: drivers::video_export::MAX_VIDEO_IMAGES,
+        max_seconds: drivers::video_export::MAX_VIDEO_MILLIS / 1000,
+    })
+}
 
-    pub async fn check_video_encoder(&self) -> AppResult<VideoEncoderInfo> {
-        let found = drivers::video_export::video_encoder()
-            .await
-            .inspect_err(|err| log_video_err(err, "No local video encoder"))?;
-        Ok(VideoEncoderInfo {
-            name: bin_name(&found.program),
-            codec: found.codec.to_owned(),
-            max_images: drivers::video_export::MAX_VIDEO_IMAGES,
-            max_seconds: drivers::video_export::MAX_VIDEO_MILLIS / 1000,
-        })
-    }
-
-    pub fn begin_video_export(&self, image_count: u32, total_millis: u32) -> AppResult<String> {
-        self.video_exports
-            .begin(image_count, total_millis)
-            .inspect_err(|err| log_video_err(err, "Video export could not start"))
-    }
-
-    pub fn append_video_frame(&self, export_id: &str, millis: u32, png: &str) -> AppResult<()> {
-        self.video_exports
-            .append_png(export_id, millis, png)
-            .inspect_err(|err| log_video_err(err, "Video export refused an image"))
-    }
-
-    pub async fn finish_video_export(&self, export_id: &str) -> AppResult<String> {
-        let mp4 = self
-            .video_exports
-            .finish(export_id)
-            .await
-            .inspect_err(|err| log_video_err(err, "Video export failed"))?;
-        Ok(B64.encode(mp4))
-    }
-
-    pub fn cancel_video_export(&self, export_id: &str) -> AppResult<bool> {
-        self.video_exports.cancel(export_id)
-    }
+pub(crate) fn encode_b64(bytes: Vec<u8>) -> String {
+    B64.encode(bytes)
 }

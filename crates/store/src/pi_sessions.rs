@@ -9,14 +9,16 @@ use std::path::{Path, PathBuf};
 
 use kernel::{
     estimate_message_tokens, estimate_tokens, sha256_hex, AppError, AppResult, ErrorClass,
-    MessageRole, RunItem, SessionProjectionCursor, TranscriptEvent,
+    MessageRole, SessionProjectionCursor, TranscriptEvent,
 };
-use rusqlite::{params, OptionalExtension, Row, Transaction};
+use rusqlite::{params, OptionalExtension, Params, Row, Transaction};
 
 use crate::context_store::{bump_context_epoch, run_items_tokens};
 use crate::conversations::upsert_search_fts;
 use crate::messages::{insert_message_node, load_branches, touch_conversation, write_branches};
-use crate::pi_jsonl::{parse_complete_jsonl_slice, ExportedMessageMeta, ParsedJsonlRecord};
+use crate::pi_jsonl::{
+    parse_complete_jsonl_slice, raw_tool_to_run_item, ExportedMessageMeta, ParsedJsonlRecord,
+};
 use crate::repo::{
     exec_bool, exists_by_id, now_iso, query_one, query_opt, query_vec, ts_or_now, RowExt,
 };
@@ -111,6 +113,10 @@ pub(crate) struct PiSessionTx<'a> {
 }
 
 impl PiSessionTx<'_> {
+    pub(crate) fn exec(&self, sql: &str, p: impl Params) -> AppResult<usize> {
+        self.tx.execute(sql, p).db()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn put_entry(
         &self,
@@ -122,18 +128,18 @@ impl PiSessionTx<'_> {
         sum: Option<&str>,
         ts: &str,
     ) -> AppResult<()> {
-        self.tx
-            .execute(
-                "INSERT INTO pi_entries (session_id, conversation_id, entry_id, parent_entry_id, message_id, compaction_id, kind, summary, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT(session_id, entry_id) DO UPDATE SET
-                    parent_entry_id = excluded.parent_entry_id, message_id = excluded.message_id,
-                    compaction_id = excluded.compaction_id, kind = excluded.kind, summary = excluded.summary",
-                params![self.sid, self.conv_id, eid, pid, mid, cid, kind, sum, ts],
-            )
-            .db()
-            .map(|_| ())
+        let sql = "INSERT INTO pi_entries (session_id, conversation_id, entry_id, parent_entry_id, message_id, compaction_id, kind, summary, created_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                   ON CONFLICT(session_id, entry_id) DO UPDATE SET
+                      parent_entry_id = excluded.parent_entry_id, message_id = excluded.message_id,
+                      compaction_id = excluded.compaction_id, kind = excluded.kind, summary = excluded.summary";
+        self.exec(
+            sql,
+            params![self.sid, self.conv_id, eid, pid, mid, cid, kind, sum, ts],
+        )
+        .map(|_| ())
     }
+
     fn put_plain(
         &self,
         eid: &str,
@@ -167,13 +173,21 @@ pub(crate) fn write_projection_cursor(
         updated_at: ts_or_now(&cursor.updated_at, &now_iso()),
         ..cursor.clone()
     };
+    let sql = "INSERT INTO pi_projection_cursors (session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+               ON CONFLICT(session_id) DO UPDATE SET
+                  conversation_id = excluded.conversation_id, jsonl_path = excluded.jsonl_path,
+                  indexed_byte_offset = excluded.indexed_byte_offset, last_entry_id = excluded.last_entry_id, updated_at = excluded.updated_at";
     tx.execute(
-        "INSERT INTO pi_projection_cursors (session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(session_id) DO UPDATE SET
-            conversation_id = excluded.conversation_id, jsonl_path = excluded.jsonl_path,
-            indexed_byte_offset = excluded.indexed_byte_offset, last_entry_id = excluded.last_entry_id, updated_at = excluded.updated_at",
-        params![s.session_id, s.conversation_id, s.jsonl_path, off, s.last_entry_id, s.updated_at],
+        sql,
+        params![
+            s.session_id,
+            s.conversation_id,
+            s.jsonl_path,
+            off,
+            s.last_entry_id,
+            s.updated_at
+        ],
     )
     .db()?;
     Ok(s)
@@ -182,18 +196,10 @@ pub(crate) fn write_projection_cursor(
 impl SqliteStore {
     // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies pi session link binding.
     pub fn set_pi_session(&self, conv_id: &str, file: &str, session_id: &str) -> AppResult<()> {
-        if !self.with_conn(|c| {
-            exec_bool(
-                c,
-                "UPDATE conversations SET pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
-                params![conv_id, file, session_id],
-            )
-        })? {
-            return Err(AppError::NotFound(format!(
-                "Conversation not found: {conv_id}"
-            )));
-        }
-        Ok(())
+        let sql = "UPDATE conversations SET pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1";
+        self.with_conn(|c| exec_bool(c, sql, params![conv_id, file, session_id]))?
+            .then_some(())
+            .ok_or_else(|| AppError::NotFound(format!("Conversation not found: {conv_id}")))
     }
 
     pub fn pi_session(&self, conv_id: &str) -> AppResult<Option<PiSessionLink>> {
@@ -213,14 +219,8 @@ impl SqliteStore {
     }
 
     pub fn get_projection_cursor(&self, sid: &str) -> AppResult<Option<SessionProjectionCursor>> {
-        self.with_read(|c| {
-            query_opt(
-                c,
-                "SELECT session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at FROM pi_projection_cursors WHERE session_id = ?1",
-                params![sid],
-                map_cursor,
-            )
-        })
+        let sql = "SELECT session_id, conversation_id, jsonl_path, indexed_byte_offset, last_entry_id, updated_at FROM pi_projection_cursors WHERE session_id = ?1";
+        self.with_read(|c| query_opt(c, sql, params![sid], map_cursor))
     }
 
     // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies conversation cursor lookup.
@@ -228,17 +228,11 @@ impl SqliteStore {
         &self,
         conv_id: &str,
     ) -> AppResult<Option<SessionProjectionCursor>> {
-        self.with_read(|c| {
-            query_opt(
-                c,
-                "SELECT p.session_id, p.conversation_id, p.jsonl_path, p.indexed_byte_offset, p.last_entry_id, p.updated_at
-                 FROM pi_projection_cursors p LEFT JOIN conversations c ON c.id = p.conversation_id
-                 WHERE p.conversation_id = ?1
-                 ORDER BY (p.session_id = COALESCE(c.pi_session_id, '')) DESC, p.updated_at DESC LIMIT 1",
-                params![conv_id],
-                map_cursor,
-            )
-        })
+        let sql = "SELECT p.session_id, p.conversation_id, p.jsonl_path, p.indexed_byte_offset, p.last_entry_id, p.updated_at
+                   FROM pi_projection_cursors p LEFT JOIN conversations c ON c.id = p.conversation_id
+                   WHERE p.conversation_id = ?1
+                   ORDER BY (p.session_id = COALESCE(c.pi_session_id, '')) DESC, p.updated_at DESC LIMIT 1";
+        self.with_read(|c| query_opt(c, sql, params![conv_id], map_cursor))
     }
 
     pub(crate) fn with_session_tx<T>(
@@ -299,7 +293,7 @@ impl SqliteStore {
         self.with_session_tx(conv_id, sid, |ctx| {
             let (path_ref, empty_meta) = (
                 next_cursor.map(|c| c.jsonl_path.as_str()),
-                ExportedMessageMeta::empty(),
+                ExportedMessageMeta::default(),
             );
             for ev in events {
                 apply_transcript_event(ctx, path_ref, ev, &empty_meta)?;
@@ -376,7 +370,6 @@ impl SqliteStore {
         } else {
             0
         };
-
         Ok(ProjectionBatchReport {
             session_id: sid,
             conversation_id: conv_id.to_string(),
@@ -404,23 +397,17 @@ impl SqliteStore {
         })?;
 
         let projected_entries = self.with_session_tx(conv_id, &sid, |ctx| {
-            ctx.tx
-                .execute(
-                    "DELETE FROM session_search_fts WHERE rowid IN (SELECT rowid FROM message_nodes WHERE conversation_id = ?1)",
-                    params![conv_id],
-                )
-                .db()?;
+            ctx.exec(
+                "DELETE FROM session_search_fts WHERE rowid IN (SELECT rowid FROM message_nodes WHERE conversation_id = ?1)",
+                params![conv_id],
+            )?;
             for tbl in ["pi_entries", "pi_projection_cursors", "compaction_segments", "message_nodes"] {
-                ctx.tx
-                    .execute(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id])
-                    .db()?;
+                ctx.exec(&format!("DELETE FROM {tbl} WHERE conversation_id = ?1"), params![conv_id])?;
             }
-            ctx.tx
-                .execute(
-                    "UPDATE conversations SET root_message_id = NULL, pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
-                    params![conv_id, &path_str, &sid],
-                )
-                .db()?;
+            ctx.exec(
+                "UPDATE conversations SET root_message_id = NULL, pi_session_file = ?2, pi_session_id = ?3 WHERE id = ?1",
+                params![conv_id, &path_str, &sid],
+            )?;
             apply_records_and_cursor(ctx, &path_str, &records, None, consumed as u64)
         })?;
 
@@ -437,24 +424,19 @@ impl SqliteStore {
 
     // integration-test-hook: crates/store/tests/pi_sessions_migration.rs verifies projected pi_entries inspection.
     pub fn list_pi_entries(&self, session_id: &str) -> AppResult<Vec<PiEntryRecord>> {
+        let sql = "SELECT session_id, conversation_id, entry_id, parent_entry_id, message_id, kind, created_at FROM pi_entries WHERE session_id = ?1 ORDER BY rowid ASC";
         self.with_read(|c| {
-            query_vec(
-                c,
-                "SELECT session_id, conversation_id, entry_id, parent_entry_id, message_id, kind, created_at
-                 FROM pi_entries WHERE session_id = ?1 ORDER BY rowid ASC",
-                params![session_id],
-                |r| {
-                    Ok(PiEntryRecord {
-                        session_id: r.col(0)?,
-                        conversation_id: r.col(1)?,
-                        entry_id: r.col(2)?,
-                        parent_entry_id: r.col(3)?,
-                        message_id: r.col(4)?,
-                        kind: r.col(5)?,
-                        created_at: r.col(6)?,
-                    })
-                },
-            )
+            query_vec(c, sql, params![session_id], |r| {
+                Ok(PiEntryRecord {
+                    session_id: r.col(0)?,
+                    conversation_id: r.col(1)?,
+                    entry_id: r.col(2)?,
+                    parent_entry_id: r.col(3)?,
+                    message_id: r.col(4)?,
+                    kind: r.col(5)?,
+                    created_at: r.col(6)?,
+                })
+            })
         })
     }
 }
@@ -526,18 +508,15 @@ fn apply_parsed_record(
             if let Some(t_msg) = lookup_entry_col(ctx, target, "message_id")? {
                 match replacement {
                     None => {
-                        ctx.tx
-                            .execute("UPDATE message_nodes SET muted_from_context = 1 WHERE id = ?1 AND conversation_id = ?2", params![t_msg, ctx.conv_id])
-                            .db()?;
+                        ctx.exec("UPDATE message_nodes SET muted_from_context = 1 WHERE id = ?1 AND conversation_id = ?2", params![t_msg, ctx.conv_id])?;
                     }
                     Some(text) => {
+                        let sql = "UPDATE message_nodes SET muted_from_context = 0, content = ?3 WHERE id = ?1 AND conversation_id = ?2 RETURNING rowid";
                         if let Some(rowid) = ctx
                             .tx
-                            .query_row(
-                                "UPDATE message_nodes SET muted_from_context = 0, content = ?3 WHERE id = ?1 AND conversation_id = ?2 RETURNING rowid",
-                                params![t_msg, ctx.conv_id, text],
-                                |r| r.get::<_, i64>(0),
-                            )
+                            .query_row(sql, params![t_msg, ctx.conv_id, text], |r| {
+                                r.get::<_, i64>(0)
+                            })
                             .optional()
                             .db()?
                         {
@@ -581,12 +560,10 @@ fn apply_transcript_event(
                 } else {
                     hdr_id
                 };
-                ctx.tx
-                    .execute(
-                        "UPDATE conversations SET pi_session_file = COALESCE(pi_session_file, ?2), pi_session_id = COALESCE(pi_session_id, ?3) WHERE id = ?1",
-                        params![ctx.conv_id, path, eff_id],
-                    )
-                    .db()?;
+                ctx.exec(
+                    "UPDATE conversations SET pi_session_file = COALESCE(pi_session_file, ?2), pi_session_id = COALESCE(pi_session_id, ?3) WHERE id = ?1",
+                    params![ctx.conv_id, path, eff_id],
+                )?;
             }
             Ok(None)
         }
@@ -594,10 +571,78 @@ fn apply_transcript_event(
             entry_id,
             parent_entry_id,
             role,
+            model,
+            content,
+            reasoning,
+            attachments,
+            token_usage,
             created_at,
-            ..
         } => {
-            let mid = upsert_projected_message_node(ctx, event, meta)?;
+            let mid = resolve_scoped_row_id(ctx, entry_id, "message_id", "message_nodes")?;
+            let mut node = crate::messages::blank_node(
+                mid.clone(),
+                ctx.conv_id.into(),
+                *role,
+                content.clone(),
+            );
+            node.parent_id = resolve_nearest_message_id(ctx, parent_entry_id.as_deref())?;
+            node.model = model.clone();
+            node.bot_id = meta.bot_id.clone();
+            node.reasoning = reasoning.clone();
+            node.reasoning_duration_ms = meta.reasoning_duration_ms;
+            node.attachments = if meta.attachments.is_empty() {
+                attachments.clone()
+            } else {
+                meta.attachments.clone()
+            };
+            node.token_usage = (meta.has_token_usage != Some(false))
+                .then(|| token_usage.clone())
+                .flatten();
+            node.created_at = created_at.clone();
+
+            if !exists_by_id(ctx.tx, "message_nodes", "id", &mid)? {
+                insert_message_node(ctx.tx, &node)?;
+            } else {
+                let att_json = serde_json::to_string(&node.attachments)?;
+                let use_json = node
+                    .token_usage
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?;
+                let tokens = i64::from(
+                    estimate_message_tokens(&node).saturating_add(run_items_tokens(ctx.tx, &mid)?),
+                );
+                let sql = "UPDATE message_nodes SET role = ?1, model = ?2, content = ?3, reasoning = ?4,
+                                  reasoning_duration_ms = COALESCE(?5, reasoning_duration_ms), attachments_json = ?6,
+                                  token_usage_json = ?7, token_count = ?8, bot_id = COALESCE(?9, bot_id)
+                           WHERE id = ?10 AND conversation_id = ?11 RETURNING rowid";
+                let dur = meta.reasoning_duration_ms.map(|d| d as i64);
+                if let Some(rowid) = ctx
+                    .tx
+                    .query_row(
+                        sql,
+                        params![
+                            role.as_str(),
+                            model,
+                            content,
+                            reasoning,
+                            dur,
+                            att_json,
+                            use_json,
+                            tokens,
+                            meta.bot_id,
+                            &mid,
+                            ctx.conv_id
+                        ],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()
+                    .db()?
+                {
+                    upsert_search_fts(ctx.tx, rowid, ctx.conv_id, content)?;
+                }
+                touch_conversation(ctx.tx, ctx.conv_id, created_at)?;
+            }
             if *role == MessageRole::Assistant {
                 attach_preceding_tool_items(ctx, &mid, parent_entry_id.as_deref(), created_at)?;
             }
@@ -629,13 +674,11 @@ fn apply_transcript_event(
                 first_kept_entry_id.as_deref(),
             )?;
             let (comp, tb) = (estimate_tokens(summary), *tokens_before);
-            ctx.tx
-                .execute(
-                    "INSERT OR REPLACE INTO compaction_segments (id, conversation_id, level, start_message_id, end_message_id, message_count, original_tokens, compacted_tokens, saved_tokens, summary_text, restored, created_at)
-                     VALUES (?1, ?2, 'summary', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
-                    params![cid, ctx.conv_id, s_id, e_id, i64::from(cnt), i64::from(tb), i64::from(comp), i64::from(tb.saturating_sub(comp)), summary, created_at],
-                )
-                .db()?;
+            ctx.exec(
+                "INSERT OR REPLACE INTO compaction_segments (id, conversation_id, level, start_message_id, end_message_id, message_count, original_tokens, compacted_tokens, saved_tokens, summary_text, restored, created_at)
+                 VALUES (?1, ?2, 'summary', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
+                params![cid, ctx.conv_id, s_id, e_id, i64::from(cnt), i64::from(tb), i64::from(comp), i64::from(tb.saturating_sub(comp)), summary, created_at],
+            )?;
             bump_context_epoch(ctx.tx, ctx.conv_id)?;
             ctx.put_entry(
                 entry_id,
@@ -667,82 +710,6 @@ fn apply_transcript_event(
             Ok(Some(entry_id.clone()))
         }
     }
-}
-
-fn upsert_projected_message_node(
-    ctx: &PiSessionTx<'_>,
-    event: &TranscriptEvent,
-    meta: &ExportedMessageMeta,
-) -> AppResult<String> {
-    let TranscriptEvent::MessageEntry {
-        entry_id,
-        parent_entry_id,
-        role,
-        model,
-        content,
-        reasoning,
-        attachments,
-        token_usage,
-        created_at,
-    } = event
-    else {
-        return Err(session_err("Expected MessageEntry variant"));
-    };
-    let mid = resolve_scoped_row_id(ctx, entry_id, "message_id", "message_nodes")?;
-    let parent_id = resolve_nearest_message_id(ctx, parent_entry_id.as_deref())?;
-    let mut node =
-        crate::messages::blank_node(mid.clone(), ctx.conv_id.into(), *role, content.clone());
-    (
-        node.parent_id,
-        node.model,
-        node.bot_id,
-        node.reasoning,
-        node.reasoning_duration_ms,
-    ) = (
-        parent_id,
-        model.clone(),
-        meta.bot_id.clone(),
-        reasoning.clone(),
-        meta.reasoning_duration_ms,
-    );
-    node.attachments = if meta.attachments.is_empty() {
-        attachments.clone()
-    } else {
-        meta.attachments.clone()
-    };
-    node.token_usage = (meta.has_token_usage != Some(false))
-        .then(|| token_usage.clone())
-        .flatten();
-    node.created_at = created_at.clone();
-    if !exists_by_id(ctx.tx, "message_nodes", "id", &mid)? {
-        insert_message_node(ctx.tx, &node)?;
-        return Ok(mid);
-    }
-    let att_json = serde_json::to_string(&node.attachments)?;
-    let use_json = node
-        .token_usage
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()?;
-    let tokens =
-        i64::from(estimate_message_tokens(&node).saturating_add(run_items_tokens(ctx.tx, &mid)?));
-    if let Some(rowid) = ctx
-        .tx
-        .query_row(
-            "UPDATE message_nodes SET role = ?1, model = ?2, content = ?3, reasoning = ?4,
-                    reasoning_duration_ms = COALESCE(?5, reasoning_duration_ms), attachments_json = ?6,
-                    token_usage_json = ?7, token_count = ?8, bot_id = COALESCE(?9, bot_id)
-             WHERE id = ?10 AND conversation_id = ?11 RETURNING rowid",
-            params![role.as_str(), model, content, reasoning, meta.reasoning_duration_ms.map(|d| d as i64), att_json, use_json, tokens, meta.bot_id, mid, ctx.conv_id],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()
-        .db()?
-    {
-        upsert_search_fts(ctx.tx, rowid, ctx.conv_id, content)?;
-    }
-    touch_conversation(ctx.tx, ctx.conv_id, created_at)?;
-    Ok(mid)
 }
 
 fn lookup_entry_col(ctx: &PiSessionTx<'_>, eid: &str, col: &str) -> AppResult<Option<String>> {
@@ -855,12 +822,10 @@ fn attach_preceding_tool_items(
         return Ok(());
     }
     batches.reverse();
-    ctx.tx
-        .execute(
-            "DELETE FROM run_items WHERE message_id = ?1",
-            params![msg_id],
-        )
-        .db()?;
+    ctx.exec(
+        "DELETE FROM run_items WHERE message_id = ?1",
+        params![msg_id],
+    )?;
     let (mut cur_turn, mut added) = (0_u32, 0_u32);
     let sql = "INSERT INTO run_items (message_id, run_id, turn, kind, call_id, name, body, tokens, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
     for (entry_kind, items) in batches {
@@ -869,40 +834,21 @@ fn attach_preceding_tool_items(
         }
         let turn = cur_turn.max(1);
         for (cid, name_opt, body) in items {
-            let (kind, item) = match &name_opt {
-                Some(name) => (
-                    "function_call",
-                    RunItem::FunctionCall {
-                        call_id: cid.clone(),
-                        name: name.clone(),
-                        arguments: body.clone(),
-                    },
-                ),
-                None => (
-                    "function_call_output",
-                    RunItem::FunctionCallOutput {
-                        call_id: cid.clone(),
-                        output: body.clone(),
-                    },
-                ),
-            };
+            let (kind, name_col, body_col, item) =
+                raw_tool_to_run_item(cid.clone(), name_opt, body);
             let t = item.estimated_tokens();
             added = added.saturating_add(t);
-            ctx.tx
-                .execute(
-                    sql,
-                    params![msg_id, ctx.sid, turn, kind, cid, name_opt, body, t, ts],
-                )
-                .db()?;
+            ctx.exec(
+                sql,
+                params![msg_id, ctx.sid, turn, kind, cid, name_col, body_col, t, ts],
+            )?;
         }
     }
     if added > 0 {
-        ctx.tx
-            .execute(
-                "UPDATE message_nodes SET token_count = token_count + ?2 WHERE id = ?1",
-                params![msg_id, i64::from(added)],
-            )
-            .db()?;
+        ctx.exec(
+            "UPDATE message_nodes SET token_count = token_count + ?2 WHERE id = ?1",
+            params![msg_id, i64::from(added)],
+        )?;
     }
     Ok(())
 }

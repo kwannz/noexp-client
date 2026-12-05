@@ -756,6 +756,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn window_sharing_indicator_is_filtered_before_window_validation() {
+        let windows = parse_window_list(
+            &json!({"windows": [
+                {"kind": "window_sharing_indicator"},
+                {"window_id": 7, "id": 8, "app_name": "Notes", "focused": true, "is_focused": false}
+            ]}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].info.app_name, "Notes");
+        assert_eq!(windows[0].window_id_num, 7);
+    }
+
+    #[test]
     fn snapshot_dag_pruning_accepts_all_acyclic_forests_and_rejects_hidden_cycles() {
         // Exhaustively verify all parent assignments for 4 nodes where node i's parent in {None} U 0..i (all 4! = 24 valid DAGs)
         // across every (interactive_only, skeleton, max_depth) combination, plus cyclic graphs hidden below depth 1.

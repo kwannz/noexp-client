@@ -1,25 +1,25 @@
 //! 职责：在 `PiRuntime` 上实现 GC-01 多 Bot 群聊（`RoundRobin`、`Mention`、`Parallel`、`Moderator`），为每个成员维护独立 `pi` 会话与隔离记忆宫殿。
-//! 边界与依赖：位于 `crates/app/src/pi`，复用 `PiRuntime::run_group_member_turn`、`core::context`、`ModelClient` 与 `store::SqliteStore`。
+//! 边界与依赖：位于 `crates/app/src/pi`，复用 `PiRuntime::run_group_member_turn`、`super::runner`、`core::context` 与 `store::SqliteStore`。
 //! 核心不变量/约束：成员从不递归 `delegate`；其他成员发言一律经 `wrap_untrusted_block` 隔离；`Parallel` 模式强制只读工具集与 `Plan` 权限。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use core::context::{auto_distill_pure_user_memories, wrap_untrusted_block, DistillableTurn};
+use core::context::wrap_untrusted_block;
 use kernel::{
     AppError, AppResult, EventSink, GroupBot, GroupMessageRequest, GroupMode, GroupNotice,
     GroupRoundPayload, GroupRoundStarted, GroupStop, GroupTurn, GroupTurnEnd, MemoryStore,
-    MessageNode, MessageRole, ModelSpec, ModelStreamRequest, PermissionMode, RunEvent, Store,
-    TokenUsage,
+    MessageNode, MessageRole, ModelSpec, PermissionMode, RunEvent, Store, TokenUsage,
 };
-use serde_json::{json, Value};
-use tokio::sync::{watch, Semaphore};
-use tokio::task::JoinSet;
+use serde_json::Value;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::delegate::build_exclude_tools;
-use super::fanout::resolve_active_workspace_path;
+use super::runner::{
+    distill_single_user_turn, reported_to_token_usage, resolve_workspace_cwd, run_bounded_indexed,
+    stream_aux_turn,
+};
 use super::runtime::{lock_std, GroupMemberTurnSpec, PiRuntime};
 use super::side_chat::write_bot_session_history;
 
@@ -43,20 +43,40 @@ fn find_member<'a>(bots: &'a [GroupBot], id: &str) -> AppResult<&'a GroupBot> {
         .ok_or_else(|| AppError::InvalidInput(format!("{id} is not a member of this group")))
 }
 
+fn failed_turn(
+    bot: &GroupBot,
+    run_id: Option<String>,
+    message_id: Option<String>,
+    error: &AppError,
+) -> GroupTurn {
+    tracing::warn!(code = %error.code(), bot_id = %bot.id, error = %error, "Group member turn failed");
+    GroupTurn {
+        bot_id: bot.id.clone(),
+        run_id,
+        message_id,
+        end: GroupTurnEnd::Failed {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+        },
+        usage: None,
+    }
+}
+
 impl PiGroupController {
     pub(crate) fn has_active_round(&self, conversation_id: &str) -> bool {
         lock_std(&self.rounds)
             .values()
-            .any(|round| round.conversation_id == conversation_id)
+            .any(|r| r.conversation_id == conversation_id)
     }
+}
 
-    pub(crate) fn start(
+impl PiRuntime {
+    pub fn send_group_message(
         &self,
-        runtime: &PiRuntime,
         req: GroupMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<GroupRoundStarted> {
-        let store = runtime.store();
+        let store = self.store();
         if req.content.trim().is_empty() {
             return Err(AppError::InvalidInput(
                 "Message content must be provided".into(),
@@ -84,12 +104,12 @@ impl PiGroupController {
             }
             GroupMode::RoundRobin | GroupMode::Parallel => {}
         }
-        if self.has_active_round(&req.conversation_id) {
+        if self.inner.group.has_active_round(&req.conversation_id) {
             return Err(AppError::InvalidInput(
                 "A group round is still running in this conversation".into(),
             ));
         }
-        if runtime.is_conversation_active(&req.conversation_id) {
+        if self.is_conversation_active(&req.conversation_id) {
             return Err(AppError::InvalidInput(
                 "A reply is still running in this conversation".into(),
             ));
@@ -97,7 +117,7 @@ impl PiGroupController {
         let parent = store
             .get_active_path(&req.conversation_id)?
             .last()
-            .map(|node| node.id.clone());
+            .map(|n| n.id.clone());
         let user = store.add_message_branch(
             &req.conversation_id,
             parent,
@@ -111,7 +131,7 @@ impl PiGroupController {
         let round_id = Uuid::new_v4().to_string();
         let (cancel, cancel_rx) = watch::channel(false);
         let runs = Arc::new(Mutex::new(Vec::new()));
-        lock_std(&self.rounds).insert(
+        lock_std(&self.inner.group.rounds).insert(
             round_id.clone(),
             RoundControl {
                 conversation_id: req.conversation_id.clone(),
@@ -120,21 +140,23 @@ impl PiGroupController {
             },
         );
         let round = GroupRoundRunner {
-            runtime: runtime.clone(),
-            sink,
+            ctx: GroupBotCtx {
+                runtime: self.clone(),
+                conversation_id: req.conversation_id,
+                roster: bots,
+                user_question: req.content,
+                cancel: cancel_rx,
+                sink,
+            },
             round_id: round_id.clone(),
-            conversation_id: req.conversation_id,
             user_message_id: user.id.clone(),
-            user_question: req.content,
-            roster: bots,
-            cancel: cancel_rx,
             runs,
             turns: Vec::new(),
             used: 0,
             distilled: Vec::new(),
             notices: Vec::new(),
         };
-        let rounds = Arc::clone(&self.rounds);
+        let rounds = Arc::clone(&self.inner.group.rounds);
         tokio::spawn(async move {
             let id = round.round_id.clone();
             round.run(req.mode).await;
@@ -146,14 +168,14 @@ impl PiGroupController {
         })
     }
 
-    pub(crate) fn cancel(&self, runtime: &PiRuntime, round_id: &str) -> bool {
-        let rounds = lock_std(&self.rounds);
+    pub fn cancel_group_round(&self, round_id: &str) -> bool {
+        let rounds = lock_std(&self.inner.group.rounds);
         let Some(control) = rounds.get(round_id) else {
             return false;
         };
         let _sent = control.cancel.send(true);
         for run_id in lock_std(&control.runs).iter() {
-            let _cancelled = runtime.cancel_run(run_id);
+            let _cancelled = self.cancel_run(run_id);
         }
         true
     }
@@ -172,16 +194,13 @@ fn parse_moderator_decision(raw: &str, roster: &[GroupBot]) -> Result<ModeratorD
             raw.trim().chars().take(200).collect::<String>()
         )
     })?;
-    let object = value
+    let (key, val) = value
         .as_object()
-        .filter(|object| object.len() == 1)
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.iter().next())
         .ok_or_else(|| {
             "Moderator reply must be one of {\"next\"}, {\"end\"} or {\"ask\"}".to_owned()
         })?;
-    let (key, val) = object
-        .iter()
-        .next()
-        .ok_or_else(|| "Moderator reply was empty".to_owned())?;
     let text = val
         .as_str()
         .map(str::trim)
@@ -200,15 +219,126 @@ fn parse_moderator_decision(raw: &str, roster: &[GroupBot]) -> Result<ModeratorD
     }
 }
 
-struct GroupRoundRunner {
+#[derive(Clone)]
+struct GroupBotCtx {
     runtime: PiRuntime,
-    sink: Arc<dyn EventSink>,
-    round_id: String,
     conversation_id: String,
-    user_message_id: String,
-    user_question: String,
     roster: Vec<GroupBot>,
+    user_question: String,
     cancel: watch::Receiver<bool>,
+    sink: Arc<dyn EventSink>,
+}
+
+impl GroupBotCtx {
+    async fn execute_bot_turn(
+        &self,
+        bot: &GroupBot,
+        history_end_id: &str,
+        run_id: &str,
+        assistant_message_id: &str,
+        read_only: bool,
+    ) -> GroupTurn {
+        let fail = |e: &AppError| {
+            failed_turn(
+                bot,
+                Some(run_id.to_owned()),
+                Some(assistant_message_id.to_owned()),
+                e,
+            )
+        };
+        let store = self.runtime.store();
+        let conv = match store.get_conversation(&self.conversation_id) {
+            Ok(c) => c,
+            Err(e) => return fail(&e),
+        };
+        let active_path = match store.get_active_path(&self.conversation_id) {
+            Ok(p) => p,
+            Err(e) => return fail(&e),
+        };
+        let end_idx = active_path
+            .iter()
+            .position(|n| n.id == history_end_id)
+            .unwrap_or_else(|| active_path.len().saturating_sub(1));
+        let slice: Vec<&MessageNode> = active_path[..=end_idx]
+            .iter()
+            .filter(|n| !n.muted_from_context && n.id != assistant_message_id)
+            .collect();
+
+        let session_path = self
+            .runtime
+            .paths()
+            .group_bot_session_path(&self.conversation_id, &bot.id);
+        let (cwd, bound_ws) = resolve_workspace_cwd(&conv, self.runtime.paths());
+        let prompt_text = match write_bot_session_history(
+            store,
+            &session_path,
+            &cwd,
+            bot,
+            &self.roster,
+            &slice,
+        ) {
+            Ok(p) => p,
+            Err(e) => return fail(&e),
+        };
+
+        let peers: Vec<String> = self
+            .roster
+            .iter()
+            .filter(|m| m.id != bot.id)
+            .map(|m| format!("{} ({})", m.name, m.model_id))
+            .collect();
+        let mut identity = format!(
+            "You are {} ({}) participating in a multi-assistant group conversation.",
+            bot.name, bot.model_id
+        );
+        if !peers.is_empty() {
+            identity.push_str(&format!(" Other members: {}.", peers.join(", ")));
+        }
+        if let Some(ref role_hint) = bot.role {
+            identity.push_str(&format!(" Your role perspective: {role_hint}."));
+        }
+
+        let spec = GroupMemberTurnSpec {
+            run_id: run_id.to_owned(),
+            conversation_id: self.conversation_id.clone(),
+            assistant_message_id: assistant_message_id.to_owned(),
+            bot: bot.clone(),
+            session_path,
+            prompt_text,
+            recall_query: self.user_question.clone(),
+            append_system_prompts: vec![identity],
+            workspace_cwd: cwd,
+            has_bound_workspace: bound_ws.is_some(),
+            mode_override: read_only.then_some(PermissionMode::Plan),
+            exclude_tools: build_exclude_tools(read_only),
+            cancel_rx: self.cancel.clone(),
+        };
+
+        match self
+            .runtime
+            .run_group_member_turn(spec, Arc::clone(&self.sink))
+            .await
+        {
+            Ok((cancelled, usage)) => GroupTurn {
+                bot_id: bot.id.clone(),
+                run_id: Some(run_id.to_owned()),
+                message_id: Some(assistant_message_id.to_owned()),
+                end: if cancelled {
+                    GroupTurnEnd::Cancelled
+                } else {
+                    GroupTurnEnd::Completed
+                },
+                usage,
+            },
+            Err(e) => fail(&e),
+        }
+    }
+}
+
+struct GroupRoundRunner {
+    ctx: GroupBotCtx,
+    round_id: String,
+    user_message_id: String,
     runs: Arc<Mutex<Vec<String>>>,
     turns: Vec<GroupTurn>,
     used: usize,
@@ -218,54 +348,55 @@ struct GroupRoundRunner {
 
 impl GroupRoundRunner {
     async fn run(mut self, mode: GroupMode) {
-        let stop = match self.fetch_directory().await {
+        let dir_res = match self.ctx.runtime.store().get_config() {
+            Ok(cfg) => {
+                self.ctx
+                    .runtime
+                    .model_client()
+                    .sync_gateway_models(&cfg)
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+        let stop = match dir_res {
             Err(error) => {
-                for bot in self.roster.clone() {
+                let reason = error.to_string();
+                for bot in self.ctx.roster.clone() {
                     self.turns.push(GroupTurn {
                         bot_id: bot.id,
                         run_id: None,
                         message_id: None,
                         end: GroupTurnEnd::Unavailable {
-                            reason: error.to_string(),
+                            reason: reason.clone(),
                         },
                         usage: None,
                     });
                 }
                 GroupStop::Finished
             }
-            Ok(directory) => match mode {
-                GroupMode::Mention { bots } => self.run_in_order(&bots, &directory).await,
+            Ok(dir) => match mode {
+                GroupMode::Mention { bots } => self.run_in_order(&bots, &dir).await,
                 GroupMode::RoundRobin => {
-                    let ids: Vec<String> = self.roster.iter().map(|bot| bot.id.clone()).collect();
-                    self.run_in_order(&ids, &directory).await
+                    let ids: Vec<String> = self.ctx.roster.iter().map(|b| b.id.clone()).collect();
+                    self.run_in_order(&ids, &dir).await
                 }
-                GroupMode::Parallel => self.run_parallel(&directory).await,
-                GroupMode::Moderator { moderator } => {
-                    self.run_moderated(&moderator, &directory).await
-                }
+                GroupMode::Parallel => self.run_parallel(&dir).await,
+                GroupMode::Moderator { moderator } => self.run_moderated(&moderator, &dir).await,
             },
         };
-        let stop = if *self.cancel.borrow() {
+        let stop = if *self.ctx.cancel.borrow() {
             GroupStop::Cancelled
         } else {
             stop
         };
         tracing::info!(code = "PI-080", round_id = %self.round_id, turns = self.turns.len(), stop = ?stop, "Group round finished");
-        self.sink.emit(RunEvent::GroupRound(GroupRoundPayload {
+        self.ctx.sink.emit(RunEvent::GroupRound(GroupRoundPayload {
             round_id: self.round_id,
-            conversation_id: self.conversation_id,
+            conversation_id: self.ctx.conversation_id,
             turns: self.turns,
             stop,
             notices: self.notices,
         }));
-    }
-
-    async fn fetch_directory(&self) -> AppResult<Vec<ModelSpec>> {
-        let config = self.runtime.store().get_config()?;
-        self.runtime
-            .model_client()
-            .sync_gateway_models(&config)
-            .await
     }
 
     fn check_available(&mut self, bot: &GroupBot, directory: &[ModelSpec]) -> bool {
@@ -277,11 +408,9 @@ impl GroupRoundRunner {
         } else if let Some(palace) = bot
             .palace_id
             .as_deref()
-            .filter(|id| self.runtime.store().get_palace(id).is_err())
+            .filter(|id| self.ctx.runtime.store().get_palace(id).is_err())
         {
-            format!(
-                "memory palace {palace} was deleted; save the members again to give this member a new one"
-            )
+            format!("memory palace {palace} was deleted; save the members again to give this member a new one")
         } else {
             return true;
         };
@@ -296,51 +425,71 @@ impl GroupRoundRunner {
     }
 
     fn current_tip(&self) -> AppResult<String> {
-        self.runtime
+        self.ctx
+            .runtime
             .store()
-            .get_active_path(&self.conversation_id)?
+            .get_active_path(&self.ctx.conversation_id)?
             .last()
-            .map(|node| node.id.clone())
+            .map(|n| n.id.clone())
             .ok_or_else(|| AppError::Storage("Group conversation lost its messages".into()))
     }
 
+    fn add_bot_node(
+        &self,
+        parent_id: &str,
+        bot: &GroupBot,
+        content: String,
+    ) -> AppResult<MessageNode> {
+        (self.ctx.runtime.store().as_ref() as &dyn Store).add_bot_reply(
+            &self.ctx.conversation_id,
+            parent_id,
+            bot,
+            content,
+        )
+    }
+
     fn spend_turn(&mut self) -> Option<GroupStop> {
-        if *self.cancel.borrow() {
-            return Some(GroupStop::Cancelled);
+        if *self.ctx.cancel.borrow() {
+            Some(GroupStop::Cancelled)
+        } else if self.used >= MAX_GROUP_TURNS {
+            Some(GroupStop::TurnLimit)
+        } else {
+            self.used += 1;
+            None
         }
-        if self.used >= MAX_GROUP_TURNS {
-            return Some(GroupStop::TurnLimit);
-        }
-        self.used += 1;
-        None
     }
 
     async fn distill_user_memory_for(&mut self, bot: &GroupBot) {
-        let Some(ref palace) = bot.palace_id else {
+        let Some(ref palace) = bot
+            .palace_id
+            .as_ref()
+            .filter(|_| !self.distilled.contains(&bot.id))
+            .cloned()
+        else {
             return;
         };
-        if self.distilled.contains(&bot.id) {
-            return;
-        }
         self.distilled.push(bot.id.clone());
         let tainted = super::bridge::conversation_has_untrusted_tool_history(
-            self.runtime.store(),
-            &self.conversation_id,
+            self.ctx.runtime.store(),
+            &self.ctx.conversation_id,
         );
-        let res = match self.runtime.store().get_message_node(&self.user_message_id) {
-            Ok(node) => auto_distill_pure_user_memories(
-                palace,
-                &self.conversation_id,
-                &[DistillableTurn {
-                    message_id: node.id,
-                    role: node.role,
-                    content: node.content,
-                    tainted_by_untrusted: tainted,
-                }],
-                self.runtime.memory_store().as_ref() as &dyn MemoryStore,
-            )
-            .await
-            .map(|_| ()),
+        let res = match self
+            .ctx
+            .runtime
+            .store()
+            .get_message_node(&self.user_message_id)
+        {
+            Ok(n) => {
+                distill_single_user_turn(
+                    self.ctx.runtime.inner.memory.as_ref() as &dyn MemoryStore,
+                    palace,
+                    &self.ctx.conversation_id,
+                    &n.id,
+                    &n.content,
+                    tainted,
+                )
+                .await
+            }
             Err(err) => Err(err),
         };
         if let Err(error) = res {
@@ -353,31 +502,16 @@ impl GroupRoundRunner {
     }
 
     async fn speak_member(&mut self, bot: &GroupBot, parent_id: &str) -> GroupTurn {
-        let placeholder = match (self.runtime.store().as_ref() as &dyn Store).add_bot_reply(
-            &self.conversation_id,
-            parent_id,
-            bot,
-            String::new(),
-        ) {
+        let placeholder = match self.add_bot_node(parent_id, bot, String::new()) {
             Ok(node) => node,
             Err(err) => return failed_turn(bot, None, None, &err),
         };
         let run_id = Uuid::new_v4().to_string();
         lock_std(&self.runs).push(run_id.clone());
-        let turn = execute_bot_turn_into_node(
-            &self.runtime,
-            &self.conversation_id,
-            bot,
-            &self.roster,
-            parent_id,
-            &self.user_question,
-            &run_id,
-            &placeholder.id,
-            false,
-            self.cancel.clone(),
-            Arc::clone(&self.sink),
-        )
-        .await;
+        let turn = self
+            .ctx
+            .execute_bot_turn(bot, parent_id, &run_id, &placeholder.id, false)
+            .await;
         if turn.end == GroupTurnEnd::Completed {
             self.distill_user_memory_for(bot).await;
         }
@@ -386,7 +520,7 @@ impl GroupRoundRunner {
 
     async fn run_in_order(&mut self, ids: &[String], directory: &[ModelSpec]) -> GroupStop {
         for id in ids {
-            let Some(bot) = self.roster.iter().find(|b| &b.id == id).cloned() else {
+            let Some(bot) = self.ctx.roster.iter().find(|b| &b.id == id).cloned() else {
                 continue;
             };
             if !self.check_available(&bot, directory) {
@@ -395,36 +529,32 @@ impl GroupRoundRunner {
             if let Some(stop) = self.spend_turn() {
                 return stop;
             }
-            let parent = match self.current_tip() {
-                Ok(p) => p,
+            match self.current_tip() {
+                Ok(parent) => {
+                    let turn = self.speak_member(&bot, &parent).await;
+                    self.turns.push(turn);
+                }
                 Err(err) => {
                     self.turns.push(failed_turn(&bot, None, None, &err));
                     return GroupStop::Finished;
                 }
-            };
-            let turn = self.speak_member(&bot, &parent).await;
-            self.turns.push(turn);
+            }
         }
         GroupStop::Finished
     }
 
     async fn run_parallel(&mut self, directory: &[ModelSpec]) -> GroupStop {
-        let mut prepared: Vec<(GroupBot, String, String)> = Vec::new();
-        let mut chain_parent = self.user_message_id.clone();
-        for bot in self.roster.clone() {
+        let (mut prepared, mut chain_parent, mut hit_stop) =
+            (Vec::new(), self.user_message_id.clone(), None);
+        for bot in self.ctx.roster.clone() {
             if !self.check_available(&bot, directory) {
                 continue;
             }
             if let Some(stop) = self.spend_turn() {
-                self.execute_parallel_batch(prepared).await;
-                return stop;
+                hit_stop = Some(stop);
+                break;
             }
-            match (self.runtime.store().as_ref() as &dyn Store).add_bot_reply(
-                &self.conversation_id,
-                &chain_parent,
-                &bot,
-                String::new(),
-            ) {
+            match self.add_bot_node(&chain_parent, &bot, String::new()) {
                 Ok(node) => {
                     let run_id = Uuid::new_v4().to_string();
                     chain_parent = node.id.clone();
@@ -434,65 +564,48 @@ impl GroupRoundRunner {
                 Err(err) => self.turns.push(failed_turn(&bot, None, None, &err)),
             }
         }
-        self.execute_parallel_batch(prepared).await;
-        GroupStop::Finished
-    }
-
-    async fn execute_parallel_batch(&mut self, batch: Vec<(GroupBot, String, String)>) {
-        let gate = Arc::new(Semaphore::new(PARALLEL_LIMIT));
-        let mut set = JoinSet::new();
-        for (idx, (bot, run_id, msg_id)) in batch.into_iter().enumerate() {
-            let rt = self.runtime.clone();
-            let conv_id = self.conversation_id.clone();
-            let roster = self.roster.clone();
-            let history_end = self.user_message_id.clone();
-            let question = self.user_question.clone();
-            let cancel_rx = self.cancel.clone();
-            let sink = Arc::clone(&self.sink);
-            let gate_c = Arc::clone(&gate);
-            set.spawn(async move {
-                let _permit = gate_c.acquire_owned().await;
-                (
-                    idx,
-                    execute_bot_turn_into_node(
-                        &rt,
-                        &conv_id,
-                        &bot,
-                        &roster,
-                        &history_end,
-                        &question,
-                        &run_id,
-                        &msg_id,
-                        true,
-                        cancel_rx,
-                        sink,
-                    )
-                    .await,
-                )
-            });
-        }
-        let mut finished = Vec::new();
-        while let Some(joined) = set.join_next().await {
-            match joined {
-                Ok(pair) => finished.push(pair),
-                Err(err) => {
-                    tracing::error!(code = "PI-081", error = %err, "Parallel group member task ended unexpectedly")
+        let owners = prepared.clone();
+        let ctx_c = self.ctx.clone();
+        let hist_end = self.user_message_id.clone();
+        let finished =
+            run_bounded_indexed(PARALLEL_LIMIT, prepared, move |_, (bot, run_id, msg_id)| {
+                let (ctx, end_id) = (ctx_c.clone(), hist_end.clone());
+                async move {
+                    Ok(ctx
+                        .execute_bot_turn(&bot, &end_id, &run_id, &msg_id, true)
+                        .await)
                 }
-            }
-        }
-        finished.sort_by_key(|(idx, _)| *idx);
-        for (_, turn) in finished {
+            })
+            .await;
+        for (index, outcome) in finished {
+            let turn = outcome.unwrap_or_else(|err| {
+                let (bot, run_id, message_id) = &owners[index];
+                failed_turn(bot, Some(run_id.clone()), Some(message_id.clone()), &err)
+            });
             if turn.end == GroupTurnEnd::Completed {
-                if let Some(bot) = self.roster.iter().find(|b| b.id == turn.bot_id).cloned() {
+                if let Some(bot) = self
+                    .ctx
+                    .roster
+                    .iter()
+                    .find(|b| b.id == turn.bot_id)
+                    .cloned()
+                {
                     self.distill_user_memory_for(&bot).await;
                 }
             }
             self.turns.push(turn);
         }
+        hit_stop.unwrap_or(GroupStop::Finished)
     }
 
     async fn run_moderated(&mut self, moderator_id: &str, directory: &[ModelSpec]) -> GroupStop {
-        let Some(moderator) = self.roster.iter().find(|b| b.id == moderator_id).cloned() else {
+        let Some(moderator) = self
+            .ctx
+            .roster
+            .iter()
+            .find(|b| b.id == moderator_id)
+            .cloned()
+        else {
             return GroupStop::ModeratorError {
                 message: format!("{moderator_id} is not a member of this group"),
             };
@@ -511,7 +624,7 @@ impl GroupRoundRunner {
             }
             let (raw, usage) = match self.ask_moderator(&moderator).await {
                 Ok(reply) => reply,
-                Err(error) if *self.cancel.borrow() => {
+                Err(error) if *self.ctx.cancel.borrow() => {
                     tracing::info!(code = "PI-082", error = %error, "Moderator cancelled");
                     return GroupStop::Cancelled;
                 }
@@ -521,7 +634,7 @@ impl GroupRoundRunner {
                     }
                 }
             };
-            let decision = match parse_moderator_decision(&raw, &self.roster) {
+            let decision = match parse_moderator_decision(&raw, &self.ctx.roster) {
                 Ok(d) => d,
                 Err(message) => {
                     tracing::warn!(code = "PI-083", round_id = %self.round_id, %message, "Moderator reply rejected");
@@ -537,7 +650,7 @@ impl GroupRoundRunner {
             });
             let (text, stop) = match decision {
                 ModeratorDecision::Next(id) => {
-                    let Some(bot) = self.roster.iter().find(|b| b.id == id).cloned() else {
+                    let Some(bot) = self.ctx.roster.iter().find(|b| b.id == id).cloned() else {
                         continue;
                     };
                     if !self.check_available(&bot, directory) {
@@ -546,29 +659,26 @@ impl GroupRoundRunner {
                     if let Some(stop) = self.spend_turn() {
                         return stop;
                     }
-                    let parent = match self.current_tip() {
-                        Ok(p) => p,
+                    match self.current_tip() {
+                        Ok(parent) => {
+                            let turn = self.speak_member(&bot, &parent).await;
+                            self.turns.push(turn);
+                            continue;
+                        }
                         Err(err) => {
                             return GroupStop::ModeratorError {
                                 message: err.to_string(),
                             }
                         }
-                    };
-                    let turn = self.speak_member(&bot, &parent).await;
-                    self.turns.push(turn);
-                    continue;
+                    }
                 }
                 ModeratorDecision::End(summary) => (summary, GroupStop::Finished),
                 ModeratorDecision::Ask(question) => (question, GroupStop::NeedsUser),
             };
-            return match self.current_tip().and_then(|parent| {
-                (self.runtime.store().as_ref() as &dyn Store).add_bot_reply(
-                    &self.conversation_id,
-                    &parent,
-                    &moderator,
-                    text,
-                )
-            }) {
+            return match self
+                .current_tip()
+                .and_then(|parent| self.add_bot_node(&parent, &moderator, text))
+            {
                 Ok(node) => {
                     if let Some(last) = self.turns.last_mut() {
                         last.message_id = Some(node.id);
@@ -583,9 +693,9 @@ impl GroupRoundRunner {
     }
 
     async fn ask_moderator(&self, moderator: &GroupBot) -> AppResult<(String, Option<TokenUsage>)> {
-        let store = self.runtime.store();
+        let store = self.ctx.runtime.store();
         let config = store.get_config()?;
-        let path = store.get_active_path(&self.conversation_id)?;
+        let path = store.get_active_path(&self.ctx.conversation_id)?;
         let start = path
             .iter()
             .position(|n| n.id == self.user_message_id)
@@ -596,16 +706,18 @@ impl GroupRoundRunner {
                 let speaker = match (&node.role, node.bot_id.as_deref()) {
                     (MessageRole::User, _) => "user".to_owned(),
                     (_, Some(id)) => self
+                        .ctx
                         .roster
                         .iter()
                         .find(|b| b.id == id)
-                        .map_or(id.to_owned(), |b| b.name.clone()),
+                        .map_or_else(|| id.to_owned(), |b| b.name.clone()),
                     (_, None) => "assistant".to_owned(),
                 };
                 format!("[{speaker}]: {}", node.content)
             })
             .collect();
         let members: Vec<String> = self
+            .ctx
             .roster
             .iter()
             .map(|b| format!("- id {}: {} ({})", b.id, b.name, b.model_id))
@@ -625,184 +737,21 @@ impl GroupRoundRunner {
             r#"kind="group_round""#,
             &transcript.join("\n\n"),
         );
-        let input = [json!({"role": "user", "content": [{"type": "input_text", "text": quoted}]})];
-        let request = ModelStreamRequest {
-            directory_wait: Duration::ZERO,
-            config: &config,
-            model: &moderator.model_id,
-            instructions: &instructions,
-            input: input.as_slice().into(),
-            tools: &[],
-            reasoning_effort: moderator.reasoning_effort,
-            on_accepted: None,
-            on_notice: None,
-            prompt_cache_key: None,
-        };
-        let mut cancel = self.cancel.clone();
-        let output = self
-            .runtime
-            .model_client()
-            .stream_turn(request, &mut cancel, &|_, _| {})
-            .await
-            .map_err(|f| f.error)?;
-        if output.cancelled {
+        let mut cancel = self.ctx.cancel.clone();
+        let out = stream_aux_turn(
+            &self.ctx.runtime,
+            &config,
+            &moderator.model_id,
+            moderator.reasoning_effort,
+            &instructions,
+            &[quoted],
+            &mut cancel,
+            &|_, _| {},
+        )
+        .await?;
+        if out.cancelled {
             return Err(AppError::Cancelled("Group round stopped".into()));
         }
-        let usage = output.reported_usage.prompt_tokens.map(|prompt| {
-            let comp = output.reported_usage.completion_tokens.unwrap_or(0);
-            TokenUsage {
-                prompt_tokens: Some(prompt),
-                completion_tokens: Some(comp),
-                total_tokens: Some(
-                    output
-                        .reported_usage
-                        .total_tokens
-                        .unwrap_or_else(|| prompt.saturating_add(comp)),
-                ),
-                cached_tokens: output.reported_usage.cached_tokens,
-                reasoning_tokens: output.reported_usage.reasoning_tokens,
-                cost_usd: None,
-            }
-        });
-        Ok((output.content, usage))
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn execute_bot_turn_into_node(
-    runtime: &PiRuntime,
-    conversation_id: &str,
-    bot: &GroupBot,
-    roster: &[GroupBot],
-    history_end_id: &str,
-    user_question: &str,
-    run_id: &str,
-    assistant_message_id: &str,
-    read_only: bool,
-    cancel_rx: watch::Receiver<bool>,
-    sink: Arc<dyn EventSink>,
-) -> GroupTurn {
-    let store = runtime.store();
-    let conv = match store.get_conversation(conversation_id) {
-        Ok(c) => c,
-        Err(err) => {
-            return failed_turn(
-                bot,
-                Some(run_id.to_owned()),
-                Some(assistant_message_id.to_owned()),
-                &err,
-            )
-        }
-    };
-    let active_path = match store.get_active_path(conversation_id) {
-        Ok(p) => p,
-        Err(err) => {
-            return failed_turn(
-                bot,
-                Some(run_id.to_owned()),
-                Some(assistant_message_id.to_owned()),
-                &err,
-            )
-        }
-    };
-    let end_idx = active_path
-        .iter()
-        .position(|n| n.id == history_end_id)
-        .unwrap_or_else(|| active_path.len().saturating_sub(1));
-    let slice: Vec<&MessageNode> = active_path
-        .iter()
-        .take(end_idx + 1)
-        .filter(|n| !n.muted_from_context && n.id != assistant_message_id)
-        .collect();
-
-    let session_path = runtime
-        .paths()
-        .group_bot_session_path(conversation_id, &bot.id);
-    let bound_ws = resolve_active_workspace_path(&conv);
-    let cwd = bound_ws
-        .clone()
-        .unwrap_or_else(|| runtime.paths().scratch_workspace_dir.clone());
-    let prompt_text =
-        match write_bot_session_history(store, &session_path, &cwd, bot, roster, &slice) {
-            Ok(p) => p,
-            Err(err) => {
-                return failed_turn(
-                    bot,
-                    Some(run_id.to_owned()),
-                    Some(assistant_message_id.to_owned()),
-                    &err,
-                )
-            }
-        };
-
-    let peer_list: Vec<String> = roster
-        .iter()
-        .filter(|m| m.id != bot.id)
-        .map(|m| format!("{} ({})", m.name, m.model_id))
-        .collect();
-    let mut identity = format!(
-        "You are {} ({}) participating in a multi-assistant group conversation.",
-        bot.name, bot.model_id
-    );
-    if !peer_list.is_empty() {
-        identity.push_str(&format!(" Other members: {}.", peer_list.join(", ")));
-    }
-    if let Some(ref role_hint) = bot.role {
-        identity.push_str(&format!(" Your role perspective: {role_hint}."));
-    }
-
-    let spec = GroupMemberTurnSpec {
-        run_id: run_id.to_owned(),
-        conversation_id: conversation_id.to_owned(),
-        assistant_message_id: assistant_message_id.to_owned(),
-        bot: bot.clone(),
-        session_path,
-        prompt_text,
-        recall_query: user_question.to_owned(),
-        append_system_prompts: vec![identity],
-        workspace_cwd: cwd,
-        has_bound_workspace: bound_ws.is_some(),
-        mode_override: read_only.then_some(PermissionMode::Plan),
-        exclude_tools: build_exclude_tools(read_only),
-        cancel_rx,
-    };
-
-    match runtime.run_group_member_turn(spec, sink).await {
-        Ok((cancelled, usage)) => GroupTurn {
-            bot_id: bot.id.clone(),
-            run_id: Some(run_id.to_owned()),
-            message_id: Some(assistant_message_id.to_owned()),
-            end: if cancelled {
-                GroupTurnEnd::Cancelled
-            } else {
-                GroupTurnEnd::Completed
-            },
-            usage,
-        },
-        Err(err) => failed_turn(
-            bot,
-            Some(run_id.to_owned()),
-            Some(assistant_message_id.to_owned()),
-            &err,
-        ),
-    }
-}
-
-fn failed_turn(
-    bot: &GroupBot,
-    run_id: Option<String>,
-    message_id: Option<String>,
-    error: &AppError,
-) -> GroupTurn {
-    tracing::warn!(code = %error.code(), bot_id = %bot.id, error = %error, "Group member turn failed");
-    GroupTurn {
-        bot_id: bot.id.clone(),
-        run_id,
-        message_id,
-        end: GroupTurnEnd::Failed {
-            code: error.code().to_owned(),
-            message: error.to_string(),
-        },
-        usage: None,
+        Ok((out.content, reported_to_token_usage(&out.reported_usage)))
     }
 }

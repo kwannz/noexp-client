@@ -1,16 +1,16 @@
 //! 职责：实现 `PiRuntime` 的根对话流式回合执行器（`execute_root_turn`）及根/子回合共享的工具白名单、温池准备与错误分类原语。
-//! 边界与依赖：位于 `crates/app/src/pi`，编排 `drivers::pi::PiProcessPool`、`net::pi_gateway_proxy::PiGatewayProxy`、`PiTurnBridgeContext`、`PiRunSequencer` 与 `projector`；子回合见 `turn_sub.rs`。
+//! 边界与依赖：位于 `crates/app/src/pi`，编排 `drivers::pi::PiProcessPool`、`net::pi_gateway_proxy::PiGatewayProxy`、`PiTurnBridgeContext`、`PiRunSequencer`、`runner` 与 `projector`。
 //! 核心不变量/约束：（1）按活跃内置+桥接+MCP 工具精确签发 `declared_tools`；（2）中期插入失败保持 `Pending` 草稿不丢消息；（3）终态事件严格在落库与子进程树回收后发出。
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use drivers::pi::{PiPoolLease, PiSessionTarget};
 use kernel::pi::{PiBuiltinTool, PiProxyEvent, PiSessionEvent};
 use kernel::{
-    AppError, AppResult, Attachment, DirectDelegation, ErrorClass, EventSink, GatewayReportedUsage,
+    AppResult, DirectDelegation, ErrorClass, EventSink, GatewayReportedUsage, MessageNode,
     ReasoningEffort, RunPhase,
 };
 use net::pi_gateway_proxy::{PiProxyRunLease, PiProxyRunSpec};
@@ -18,17 +18,15 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::bridge::{
-    bridged_tool_names, DelegateCallSpec, DelegateSubRunCallback, SshExecCallback,
+    bridged_tool_names, DelegateCallSpec, DelegateSubRunCallback, PiTurnBridgeContext,
+    SshExecCallback,
 };
-use super::config::{
-    build_launch_spec, sync_managed_agent_profile, thinking_level_str, write_managed_skills,
-    LaunchSpecParams,
-};
+use super::config::{thinking_level_str, write_managed_skills};
 use super::delegate::execute_delegated_sub_run;
-use super::fanout::resolve_active_workspace_path;
 use super::projector::{
     encode_prompt_and_attachments, finalize_turn_projection, PreparedPiSession, TurnFinalizeInput,
 };
+use super::runner::{resolve_active_workspace_path, PiLaunchOpts};
 use super::runtime::{PiRuntime, RootTerminalKind, SteerInjection};
 use super::sequencer::PiRunSequencer;
 use super::side_chat::format_active_plan_section;
@@ -36,10 +34,8 @@ use super::side_chat::format_active_plan_section;
 pub(crate) struct PreparedRootTurn {
     pub(crate) run_id: String,
     pub(crate) conversation_id: String,
-    pub(crate) user_message_id: String,
+    pub(crate) user_node: MessageNode,
     pub(crate) assistant_message_id: String,
-    pub(crate) user_content: String,
-    pub(crate) user_attachments: Vec<Attachment>,
     pub(crate) model_id: String,
     pub(crate) reasoning_effort: ReasoningEffort,
     pub(crate) enable_thinking: bool,
@@ -57,8 +53,8 @@ pub(crate) fn active_declared_tools(
     enabled_mcp_tools: &[String],
     exclude_tools: &[String],
 ) -> Vec<String> {
-    let names = bridged_tool_names();
-    let mut out: Vec<String> = [
+    let n = bridged_tool_names();
+    [
         PiBuiltinTool::Read.as_str(),
         PiBuiltinTool::Write.as_str(),
         PiBuiltinTool::Edit.as_str(),
@@ -66,60 +62,49 @@ pub(crate) fn active_declared_tools(
         "grep",
         "find",
         "ls",
-        names.browser,
-        names.ssh,
-        names.remember,
-        names.computer_observe,
-        names.computer_act,
-        names.computer_screenshot,
-        names.delegate,
+        n.browser,
+        n.ssh,
+        n.remember,
+        n.computer_observe,
+        n.computer_act,
+        n.computer_screenshot,
+        n.delegate,
     ]
     .into_iter()
     .map(str::to_string)
-    .collect();
-    out.extend(enabled_mcp_tools.iter().cloned());
-    out.retain(|name| !exclude_tools.iter().any(|ex| ex == name));
-    out
+    .chain(enabled_mcp_tools.iter().cloned())
+    .filter(|name| !exclude_tools.contains(name))
+    .collect()
 }
 
 pub(super) async fn prepare_warm_lease(lease: &PiPoolLease, switch_to: Option<&Path>) {
     if !lease.reused_warm() {
         return;
     }
+    let timeout = Duration::from_secs(15);
     if let Some(path) = switch_to {
-        let _switched = lease
-            .process()
-            .switch_session(path, Duration::from_secs(15))
-            .await;
+        let _switched = lease.process().switch_session(path, timeout).await;
     }
-    let _r1 = lease
-        .process()
-        .set_auto_retry(false, Duration::from_secs(15))
-        .await;
-    let _r2 = lease
-        .process()
-        .set_auto_compaction(false, Duration::from_secs(15))
-        .await;
+    let _ar = lease.process().set_auto_retry(false, timeout).await;
+    let _ac = lease.process().set_auto_compaction(false, timeout).await;
 }
 
 pub(super) fn extract_bash_exit_code(is_error: bool, result: &Value) -> i32 {
     result
-        .get("details")
-        .and_then(|d| d.get("exitCode"))
+        .pointer("/details/exitCode")
         .and_then(Value::as_i64)
         .map_or(i32::from(is_error), |c| c as i32)
 }
 
 pub(super) fn extract_agent_end_error(raw: &Value) -> Option<String> {
-    let last_asst = raw
+    let last = raw
         .get("messages")?
         .as_array()?
         .iter()
         .rev()
         .find(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?;
-    (last_asst.get("stopReason").and_then(Value::as_str) == Some("error")).then(|| {
-        last_asst
-            .get("errorMessage")
+    (last.get("stopReason").and_then(Value::as_str) == Some("error")).then(|| {
+        last.get("errorMessage")
             .and_then(Value::as_str)
             .unwrap_or("Model turn terminated with error")
             .to_string()
@@ -144,12 +129,10 @@ pub(crate) fn classify_proxy_error_code(code: &str, detail: &str) -> (String, Er
     {
         return ("NET-001".to_string(), ErrorClass::UserFixable);
     }
-    if code.starts_with("CTX-")
-        || code.starts_with("PRM-")
-        || code.starts_with("GRD-")
-        || detail.contains("HTTP 400")
-        || detail.contains("HTTP 404")
-        || detail.contains("HTTP 422")
+    if ["CTX-", "PRM-", "GRD-"].iter().any(|p| code.starts_with(p))
+        || ["HTTP 400", "HTTP 404", "HTTP 422"]
+            .iter()
+            .any(|s| detail.contains(s))
     {
         return (code.to_string(), ErrorClass::UserFixable);
     }
@@ -160,8 +143,8 @@ fn parse_retry_after_from_detail(detail: &str) -> Option<Duration> {
     let marker = "(retry-after: ";
     let rest = &detail[detail.find(marker)? + marker.len()..];
     let token = rest[..rest.find(')')?].trim();
-    if let Some(ms_str) = token.strip_suffix("ms") {
-        return ms_str.trim().parse::<u64>().ok().map(Duration::from_millis);
+    if let Some(ms) = token.strip_suffix("ms") {
+        return ms.trim().parse::<u64>().ok().map(Duration::from_millis);
     }
     token
         .strip_suffix('s')?
@@ -208,6 +191,58 @@ pub(super) fn drain_sideband(
     }
 }
 
+pub(super) fn apply_common_rpc_event(
+    ev: &PiSessionEvent,
+    seq: &PiRunSequencer,
+    bridge_ctx: &PiTurnBridgeContext,
+    emit_reasoning: bool,
+    record_steps: bool,
+) {
+    match ev {
+        PiSessionEvent::ReasoningDelta { delta } if emit_reasoning => {
+            seq.emit_phase(RunPhase::Streaming, None);
+            seq.emit_reasoning(delta);
+        }
+        PiSessionEvent::MessageDelta { delta } => {
+            if emit_reasoning {
+                seq.emit_phase(RunPhase::Streaming, None);
+            }
+            seq.emit_delta(delta);
+        }
+        PiSessionEvent::ToolExecutionStart { tool_name, .. } => {
+            if tool_name != bridged_tool_names().remember {
+                bridge_ctx.mark_tainted_by_untrusted();
+            }
+            if record_steps {
+                let _step = seq.advance_step();
+                seq.emit_phase(RunPhase::ExecutingTool, Some(tool_name.clone()));
+                seq.record_trace("tool_start", None, tool_name);
+            }
+        }
+        PiSessionEvent::ToolExecutionEnd {
+            tool_name,
+            is_error,
+            result,
+            ..
+        } => {
+            if !record_steps && tool_name != bridged_tool_names().remember {
+                bridge_ctx.mark_tainted_by_untrusted();
+            }
+            if tool_name == PiBuiltinTool::Bash.as_str() {
+                bridge_ctx.record_bash_exit(extract_bash_exit_code(*is_error, result));
+            }
+            if record_steps {
+                seq.record_trace(
+                    if *is_error { "tool_error" } else { "tool_end" },
+                    None,
+                    tool_name,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
 impl PiRuntime {
     pub(crate) async fn execute_root_turn(
         &self,
@@ -215,26 +250,27 @@ impl PiRuntime {
         start_rx: oneshot::Receiver<()>,
         sink: Arc<dyn EventSink>,
     ) {
-        let _gate_ok = start_rx.await;
-        let run_id = turn.run_id.clone();
+        let _gate = start_rx.await;
+        let (run_id, conv_id, sequencer) = (
+            turn.run_id.clone(),
+            turn.conversation_id.clone(),
+            turn.sequencer.clone(),
+        );
         let run_guard = self.active_run_drop_guard(&run_id);
-        let conv_id = turn.conversation_id.clone();
-        let sequencer = turn.sequencer.clone();
 
         sequencer.record_trace("run_start", None, &format!("model={}", turn.model_id));
         sequencer.emit_phase(RunPhase::CompilingPrompt, None);
 
         let mut confirmed_steers = false;
-        let outcome = self
+        let terminal_kind = match self
             .drive_root_turn_inner(
                 &mut turn,
                 &sequencer,
                 &mut confirmed_steers,
                 Arc::clone(&sink),
             )
-            .await;
-
-        let terminal_kind = match outcome {
+            .await
+        {
             Ok(kind) => kind,
             Err(err) => {
                 if self
@@ -243,7 +279,7 @@ impl PiRuntime {
                 {
                     let (sc, sr) = sequencer.streamed_snapshot();
                     if !sc.is_empty() || !sr.is_empty() {
-                        let _fallback = self.store().update_message_content_and_usage(
+                        let _updated = self.store().update_message_content_and_usage(
                             &turn.assistant_message_id,
                             &sc,
                             (!sr.is_empty()).then_some(sr.as_str()),
@@ -278,9 +314,7 @@ impl PiRuntime {
         let mut catalog_cancel = turn.cancel_rx.clone();
         let model_spec = tokio::select! {
             res = self.model_client().model_spec(&cfg, &turn.model_id, false) => res?,
-            Ok(_) = catalog_cancel.wait_for(|c| *c) => {
-                return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
-            }
+            Ok(_) = catalog_cancel.wait_for(|c| *c) => return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers),
         };
 
         let ctx_win = model_spec.context_window.unwrap_or(200_000).max(4_096);
@@ -344,29 +378,23 @@ impl PiRuntime {
             cancel_rx: Some(turn.cancel_rx.clone()),
         })?;
 
-        let rt_for_del = self.clone();
-        let sink_for_del = Arc::clone(&sink);
-        let cancel_for_del = turn.cancel_rx.clone();
+        let (rt_del, sk_del, crx_del) = (self.clone(), Arc::clone(&sink), turn.cancel_rx.clone());
         let delegate_cb: DelegateSubRunCallback = Arc::new(move |dspec: DelegateCallSpec| {
-            let rt = rt_for_del.clone();
-            let sk = Arc::clone(&sink_for_del);
-            let crx = cancel_for_del.clone();
+            let (rt, sk, crx) = (rt_del.clone(), Arc::clone(&sk_del), crx_del.clone());
             Box::pin(async move { execute_delegated_sub_run(&rt, dspec, sk, crx).await })
         });
 
-        let bridge_ctx = self.make_bridge_context(
-            turn.ssh_cb.clone(),
-            Some(delegate_cb),
+        let mut bridge_ctx = self.base_bridge_context(
             sequencer.clone(),
             grant,
             turn.conversation_id.clone(),
             cwd,
             bound_ws.is_some(),
-            None,
-            None,
-            true,
             turn.cancel_rx.clone(),
         );
+        bridge_ctx.ssh_exec_cb = turn.ssh_cb.clone();
+        bridge_ctx.delegate_cb = Some(delegate_cb);
+        bridge_ctx.allow_delegation = true;
 
         let lease = self
             .inner
@@ -386,16 +414,9 @@ impl PiRuntime {
         .await;
 
         let (prompt_text, images) =
-            encode_prompt_and_attachments(&turn.user_content, &turn.user_attachments);
+            encode_prompt_and_attachments(&turn.user_node.content, &turn.user_node.attachments);
         sequencer.emit_phase(RunPhase::Streaming, None);
-        let _state_saved = self.store().upsert_run_state(
-            &turn.run_id,
-            None,
-            &turn.conversation_id,
-            &turn.assistant_message_id,
-            &turn.model_id,
-            RunPhase::Streaming,
-        );
+        self.save_root_run_phase(turn, RunPhase::Streaming);
 
         let mut last_usage = GatewayReportedUsage::default();
         let mut cancel_rx = turn.cancel_rx.clone();
@@ -405,10 +426,8 @@ impl PiRuntime {
         let mut self_heal_attempt: u32 = 0;
 
         loop {
-            let mut agent_end_err: Option<String> = None;
-            let mut cancelled_in_loop = false;
-            let mut storage_receipt_err: Option<AppError> = None;
-
+            let (mut agent_end_err, mut cancelled_in_loop, mut storage_receipt_err) =
+                (None, false, None);
             lease
                 .process()
                 .prompt(&prompt_text, &images, None, Duration::from_secs(15))
@@ -421,9 +440,7 @@ impl PiRuntime {
                 }
                 tokio::select! {
                     biased;
-                    _ = cancel_rx.changed() => {
-                        if *cancel_rx.borrow() { cancelled_in_loop = true; break; }
-                    }
+                    _ = cancel_rx.changed() => if *cancel_rx.borrow() { cancelled_in_loop = true; break; },
                     Some(steer) = turn.steer_rx.recv() => {
                         let (st_text, st_imgs) = encode_prompt_and_attachments(&steer.content, &steer.attachments);
                         let mut payload = json!({ "message": st_text });
@@ -433,104 +450,64 @@ impl PiRuntime {
                         match lease.process().send_command("steer", payload, Duration::from_secs(5)).await {
                             Ok(_) => staged_steers.push_back(steer.queued_message_id),
                             Err(err) => {
-                                tracing::warn!(module = "PI", run_id = %turn.run_id, error = %err, "Failed delivering mid-run steer command; keeping queued message pending");
+                                tracing::warn!(module = "PI", run_id = %turn.run_id, error = %err, "Failed delivering mid-run steer command");
                                 if let Some(ref qid) = steer.queued_message_id {
                                     self.unstage_scheduled_queue_id(&turn.run_id, qid);
                                 }
                             }
                         }
                         if let Some(ack) = steer.ack_tx {
-                            let _sent = ack.send(());
+                            let _acked = ack.send(());
                         }
                     }
-                    maybe_proxy = sideband_rx.recv() => {
-                        if let Some(pev) = maybe_proxy {
-                            let abort_now = matches!(
-                                &pev,
-                                PiProxyEvent::TerminalError { code, detail, upstream_accepted }
-                                    if !*upstream_accepted
-                                        && (self_heal_attempt >= max_retries
-                                            || !is_pre_delta_retryable(code, detail))
-                            );
-                            if let PiProxyEvent::Usage(ref u) = pev { last_usage = u.clone(); }
-                            sequencer.handle_proxy_event(pev);
-                            if abort_now { break; }
-                        }
-                    }
+                    maybe_proxy = sideband_rx.recv() => if let Some(pev) = maybe_proxy {
+                        let abort_now = matches!(
+                            &pev,
+                            PiProxyEvent::TerminalError { code, detail, upstream_accepted }
+                                if !*upstream_accepted && (self_heal_attempt >= max_retries || !is_pre_delta_retryable(code, detail))
+                        );
+                        if let PiProxyEvent::Usage(ref u) = pev { last_usage = u.clone(); }
+                        sequencer.handle_proxy_event(pev);
+                        if abort_now { break; }
+                    },
                     ev_res = lease.process().next_event(Duration::from_secs(300)) => {
                         drain_sideband(&mut sideband_rx, sequencer, &mut last_usage);
                         let Some(rpc_ev) = ev_res? else { break; };
                         if rpc_ev.record_type == "agent_end" {
-                            if let Some(err_msg) = extract_agent_end_error(&rpc_ev.raw) {
-                                agent_end_err = Some(err_msg);
-                            }
+                            if let Some(m) = extract_agent_end_error(&rpc_ev.raw) { agent_end_err = Some(m); }
                         }
                         match rpc_ev.normalized {
-                            Some(PiSessionEvent::TurnStart) => {
-                                if sequencer.advance_turn() > 1 {
-                                    sequencer.emit_phase(RunPhase::Streaming, None);
-                                    let mut claimed_any = false;
-                                    while let Some(maybe_qid) = staged_steers.pop_front() {
-                                        if let Some(qid) = maybe_qid {
-                                            if let Ok(Some(claimed)) = self.store().claim_queued_message(
-                                                &turn.conversation_id,
-                                                &turn.run_id,
-                                                Some(&qid),
-                                            ) {
-                                                awaiting_confirm_ids.push(claimed.id);
-                                                claimed_any = true;
-                                            }
+                            Some(PiSessionEvent::TurnStart) if sequencer.advance_turn() > 1 => {
+                                sequencer.emit_phase(RunPhase::Streaming, None);
+                                let mut claimed_any = false;
+                                while let Some(maybe_qid) = staged_steers.pop_front() {
+                                    if let Some(qid) = maybe_qid {
+                                        if let Ok(Some(c)) = self.store().claim_queued_message(&turn.conversation_id, &turn.run_id, Some(&qid)) {
+                                            awaiting_confirm_ids.push(c.id);
+                                            claimed_any = true;
                                         }
                                     }
-                                    if claimed_any {
-                                        self.emit_queue_snapshot(&turn.conversation_id, sink.as_ref());
-                                    }
+                                }
+                                if claimed_any {
+                                    self.emit_queue_snapshot(&turn.conversation_id, sink.as_ref());
                                 }
                             }
-                            Some(PiSessionEvent::ReasoningDelta { delta }) => {
-                                if let Err(err) = self.confirm_steers_if_pending(turn, &mut awaiting_confirm_ids, has_confirmed_steers, &sink) {
-                                    storage_receipt_err = Some(err);
+                            Some(ref ev @ (PiSessionEvent::ReasoningDelta { .. }
+                                | PiSessionEvent::MessageDelta { .. }
+                                | PiSessionEvent::ToolExecutionStart { .. })) => {
+                                if let Err(e) = self.confirm_steers_if_pending(turn, &mut awaiting_confirm_ids, has_confirmed_steers, &sink) {
+                                    storage_receipt_err = Some(e);
                                     break;
                                 }
-                                sequencer.emit_phase(RunPhase::Streaming, None);
-                                sequencer.emit_reasoning(&delta);
+                                apply_common_rpc_event(ev, sequencer, &bridge_ctx, true, true);
                             }
-                            Some(PiSessionEvent::MessageDelta { delta }) => {
-                                if let Err(err) = self.confirm_steers_if_pending(turn, &mut awaiting_confirm_ids, has_confirmed_steers, &sink) {
-                                    storage_receipt_err = Some(err);
+                            Some(ref ev @ PiSessionEvent::ToolExecutionEnd { .. }) => {
+                                apply_common_rpc_event(ev, sequencer, &bridge_ctx, true, true);
+                            }
+                            Some(PiSessionEvent::TurnEnd) if agent_end_err.is_none() && sequencer.terminal_proxy_error().is_none() => {
+                                if let Err(e) = self.confirm_steers_if_pending(turn, &mut awaiting_confirm_ids, has_confirmed_steers, &sink) {
+                                    storage_receipt_err = Some(e);
                                     break;
-                                }
-                                sequencer.emit_phase(RunPhase::Streaming, None);
-                                sequencer.emit_delta(&delta);
-                            }
-                            Some(PiSessionEvent::ToolExecutionStart { tool_name, .. }) => {
-                                if let Err(err) = self.confirm_steers_if_pending(turn, &mut awaiting_confirm_ids, has_confirmed_steers, &sink) {
-                                    storage_receipt_err = Some(err);
-                                    break;
-                                }
-                                if tool_name != bridged_tool_names().remember {
-                                    bridge_ctx.mark_tainted_by_untrusted();
-                                }
-                                let _step = sequencer.advance_step();
-                                sequencer.emit_phase(RunPhase::ExecutingTool, Some(tool_name.clone()));
-                                sequencer.record_trace("tool_start", None, &tool_name);
-                            }
-                            Some(PiSessionEvent::ToolExecutionEnd { tool_name, is_error, result, .. }) => {
-                                if tool_name == PiBuiltinTool::Bash.as_str() {
-                                    bridge_ctx.record_bash_exit(extract_bash_exit_code(is_error, &result));
-                                }
-                                sequencer.record_trace(
-                                    if is_error { "tool_error" } else { "tool_end" },
-                                    None,
-                                    &tool_name,
-                                );
-                            }
-                            Some(PiSessionEvent::TurnEnd) => {
-                                if agent_end_err.is_none() && sequencer.terminal_proxy_error().is_none() {
-                                    if let Err(err) = self.confirm_steers_if_pending(turn, &mut awaiting_confirm_ids, has_confirmed_steers, &sink) {
-                                        storage_receipt_err = Some(err);
-                                        break;
-                                    }
                                 }
                             }
                             Some(PiSessionEvent::AgentSettled) => break,
@@ -541,31 +518,13 @@ impl PiRuntime {
             }
 
             if let Some(receipt_err) = storage_receipt_err {
-                drop(proxy_lease);
-                let _cleared = lease
-                    .process()
-                    .send_command("clear_queue", json!({}), Duration::from_millis(200))
-                    .await;
-                lease
-                    .process()
-                    .cancel_and_kill_tree(Duration::from_millis(200))
-                    .await;
-                drop(lease);
+                Self::abort_root_lease(lease, proxy_lease, Duration::from_millis(200)).await;
                 return Err(receipt_err);
             }
-
             if cancelled_in_loop {
-                return self
-                    .finalize_cancelled_root_turn(
-                        turn,
-                        sequencer,
-                        lease,
-                        proxy_lease,
-                        &mut sideband_rx,
-                        &mut last_usage,
-                        *has_confirmed_steers,
-                    )
-                    .await;
+                Self::abort_root_lease(lease, proxy_lease, Duration::from_millis(200)).await;
+                drain_sideband(&mut sideband_rx, sequencer, &mut last_usage);
+                return self.finalize_cancelled_without_pi(turn, sequencer, *has_confirmed_steers);
             }
 
             drain_sideband(&mut sideband_rx, sequencer, &mut last_usage);
@@ -587,17 +546,14 @@ impl PiRuntime {
                         res = cancel_rx.wait_for(|c| *c) => res.is_ok(),
                     };
                     if cancelled {
-                        return self
-                            .finalize_cancelled_root_turn(
-                                turn,
-                                sequencer,
-                                lease,
-                                proxy_lease,
-                                &mut sideband_rx,
-                                &mut last_usage,
-                                *has_confirmed_steers,
-                            )
+                        Self::abort_root_lease(lease, proxy_lease, Duration::from_millis(200))
                             .await;
+                        drain_sideband(&mut sideband_rx, sequencer, &mut last_usage);
+                        return self.finalize_cancelled_without_pi(
+                            turn,
+                            sequencer,
+                            *has_confirmed_steers,
+                        );
                     }
                     sequencer.handle_proxy_event(PiProxyEvent::AttemptReset {
                         attempt: self_heal_attempt + 1,
@@ -607,7 +563,7 @@ impl PiRuntime {
                         .write(true)
                         .open(&turn.session_prep.jsonl_path)
                     {
-                        let _trunc = file.set_len(turn.session_prep.offset_before_turn);
+                        let _truncated = file.set_len(turn.session_prep.offset_before_turn);
                     }
                     let _switched = lease
                         .process()
@@ -632,8 +588,7 @@ impl PiRuntime {
             }
 
             if let Some(err_msg) = agent_end_err {
-                drop(proxy_lease);
-                drop(lease);
+                drop((proxy_lease, lease));
                 return self.finalize_failed_root_turn(
                     turn,
                     sequencer,
@@ -662,8 +617,8 @@ impl PiRuntime {
             self.save_root_run_phase(turn, RunPhase::Completed);
             self.distill_root_turn_memories(
                 &turn.conversation_id,
-                &turn.user_message_id,
-                &turn.user_content,
+                &turn.user_node.id,
+                &turn.user_node.content,
                 bridge_ctx.is_tainted_by_untrusted(),
             )
             .await;
@@ -676,6 +631,16 @@ impl PiRuntime {
             );
             return Ok(RootTerminalKind::Completed);
         }
+    }
+
+    async fn abort_root_lease(lease: PiPoolLease, proxy_lease: PiProxyRunLease, grace: Duration) {
+        drop(proxy_lease);
+        let _cleared = lease
+            .process()
+            .send_command("clear_queue", json!({}), grace)
+            .await;
+        lease.process().cancel_and_kill_tree(grace).await;
+        drop(lease);
     }
 
     fn confirm_steers_if_pending(
@@ -722,10 +687,10 @@ impl PiRuntime {
             isolated_branch_file: turn.session_prep.isolated_branch_file,
             has_confirmed_steers,
             sync_canonical_jsonl: other_active == 0,
-            user_message_id: &turn.user_message_id,
+            user_message_id: &turn.user_node.id,
             assistant_message_id: &turn.assistant_message_id,
-            user_content: &turn.user_content,
-            user_attachments: &turn.user_attachments,
+            user_content: &turn.user_node.content,
+            user_attachments: &turn.user_node.attachments,
             model_id: &turn.model_id,
             bot_id: None,
             streamed_content: &streamed_content,
@@ -757,7 +722,7 @@ impl PiRuntime {
         detail: String,
     ) -> AppResult<RootTerminalKind> {
         let (norm_code, err_class) = classify_proxy_error_code(raw_code, &detail);
-        self.commit_root_projection(turn, sequencer, has_confirmed_steers, true)?;
+        let _rewrote = self.commit_root_projection(turn, sequencer, has_confirmed_steers, true)?;
         self.save_root_run_phase(turn, RunPhase::Failed);
         sequencer.finish_failed(&norm_code, err_class, detail, None, None);
         Ok(RootTerminalKind::Failed)
@@ -776,63 +741,39 @@ impl PiRuntime {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn finalize_cancelled_root_turn(
-        &self,
-        turn: &PreparedRootTurn,
-        sequencer: &PiRunSequencer,
-        lease: PiPoolLease,
-        proxy_lease: PiProxyRunLease,
-        sideband_rx: &mut mpsc::UnboundedReceiver<PiProxyEvent>,
-        last_usage: &mut GatewayReportedUsage,
-        has_confirmed_steers: bool,
-    ) -> AppResult<RootTerminalKind> {
-        drop(proxy_lease);
-        let _cleared = lease
-            .process()
-            .send_command("clear_queue", json!({}), Duration::from_millis(200))
-            .await;
-        lease
-            .process()
-            .cancel_and_kill_tree(Duration::from_millis(200))
-            .await;
-        drop(lease);
-        drain_sideband(sideband_rx, sequencer, last_usage);
-        self.finalize_cancelled_without_pi(turn, sequencer, has_confirmed_steers)
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn prepare_root_launch(
         &self,
         cfg: &kernel::GlobalConfig,
         conv: &kernel::Conversation,
-        bound_ws: Option<std::path::PathBuf>,
+        bound_ws: Option<PathBuf>,
         model_id: &str,
         effort: ReasoningEffort,
         enable_thinking: bool,
         jsonl_path: &Path,
         proxy: &net::pi_gateway_proxy::PiGatewayProxy,
-    ) -> AppResult<(Vec<String>, std::path::PathBuf, drivers::pi::PiLaunchSpec)> {
-        let mut system_extras: Vec<String> = Vec::new();
+    ) -> AppResult<(Vec<String>, PathBuf, drivers::pi::PiLaunchSpec)> {
+        let mut extras = Vec::new();
         if conv.permission_mode == kernel::PermissionMode::Plan {
-            system_extras.push(
-                "[PLAN MODE — 3-PHASE DECISION-COMPLETE PROTOCOL]\nYou are in read-only Plan mode. Inspect files and search context, never mutate files or run mutating commands, and produce a decision-complete plan with explicit verification steps."
-                    .to_string(),
+            extras.push(
+                "[PLAN MODE — 3-PHASE DECISION-COMPLETE PROTOCOL]\nYou are in read-only Plan mode. Inspect files and search context, never mutate files or run mutating commands, and produce a decision-complete plan with explicit verification steps.".to_string(),
             );
         }
         if !cfg.global_user_rules.trim().is_empty() {
-            system_extras.push(cfg.global_user_rules.trim().to_string());
+            extras.push(cfg.global_user_rules.trim().to_string());
         }
-        if let Some(ref sid) = conv.skill_id {
-            if let Ok(Some(sk)) = self.store().get_skill(sid) {
-                if !sk.system_prompt.trim().is_empty() {
-                    system_extras.push(sk.system_prompt.trim().to_string());
-                }
+        if let Some(sk) = conv
+            .skill_id
+            .as_deref()
+            .and_then(|sid| self.store().get_skill(sid).ok().flatten())
+        {
+            if !sk.system_prompt.trim().is_empty() {
+                extras.push(sk.system_prompt.trim().to_string());
             }
         }
         if conv.context_end_message_id.is_none() {
             if let Ok(wf) = self.store().get_workflow_state(&conv.id) {
                 if let Some(plan_block) = format_active_plan_section(wf.as_ref()) {
-                    system_extras.push(plan_block);
+                    extras.push(plan_block);
                 }
             }
         }
@@ -840,57 +781,43 @@ impl PiRuntime {
             if !ssh_hosts.is_empty() {
                 let mut block = String::from("## Configured SSH Hosts (`ssh_exec`)\n");
                 for h in ssh_hosts {
-                    let mode_tag = if h.read_only_mode {
+                    let tag = if h.read_only_mode {
                         "read-only"
                     } else {
                         "read-write"
                     };
                     block.push_str(&format!(
-                        "- profile_id=`{}` alias=`{}` label={:?} state={:?} ({mode_tag})\n",
+                        "- profile_id=`{}` alias=`{}` label={:?} state={:?} ({tag})\n",
                         h.id, h.alias, h.label, h.state
                     ));
                 }
-                system_extras.push(block);
+                extras.push(block);
             }
         }
-        let joined_instr = system_extras.join("\n\n");
-        let skills = self.store().list_skills()?;
-        let profile = sync_managed_agent_profile(
-            self.paths(),
-            self.store(),
-            cfg,
-            &proxy.base_url(),
-            &[model_id],
-            (!joined_instr.trim().is_empty()).then_some(joined_instr.as_str()),
-        )?;
-        if profile.any_tampered {
-            self.evict_idle_processes();
-        }
-        let skill_files = write_managed_skills(self.paths(), &skills)?;
+
         let cwd = bound_ws
             .clone()
             .unwrap_or_else(|| self.paths().scratch_workspace_dir.clone());
-        let spec = build_launch_spec(LaunchSpecParams {
-            paths: self.paths(),
-            agent_dir_override: Some(profile.agent_dir),
-            cwd: cwd.clone(),
-            workspace_root: bound_ws,
+        let (profile, spec) = self.build_pi_launch(PiLaunchOpts {
+            cfg,
+            proxy,
+            model_id,
+            thinking_level: thinking_level_str(effort, enable_thinking),
             session: PiSessionTarget::Persistent {
                 session_file: jsonl_path.to_path_buf(),
                 session_dir: jsonl_path.parent().map(Path::to_path_buf),
             },
             mode: conv.permission_mode,
-            model_id,
-            thinking_level: thinking_level_str(effort, enable_thinking),
-            tools: Vec::new(),
+            cwd: cwd.clone(),
+            workspace_root: bound_ws,
+            append_system_prompts: extras,
             exclude_tools: Vec::new(),
-            system_prompt: None,
-            append_system_prompts: system_extras,
-            skills: skill_files,
-            enable_builtin_mcp: profile.has_enabled_mcp,
-            proxy_port: Some(proxy.port()),
-            proxy_uds_path: proxy.unix_socket_path().map(Path::to_path_buf),
+            skills: write_managed_skills(self.paths(), &self.store().list_skills()?)?,
+            allow_mcp: true,
         })?;
+        if profile.any_tampered {
+            self.evict_idle_processes();
+        }
         Ok((profile.enabled_mcp_tools, cwd, spec))
     }
 }

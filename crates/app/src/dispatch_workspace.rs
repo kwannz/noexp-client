@@ -1,4 +1,4 @@
-//! 职责：本地工作区状态、Git worktree、检查点、权限模式切换、受控本地终端与工作区 Hooks 分发（`dispatch_workspace.rs`）。
+//! 职责：本地工作区状态、Git worktree、检查点、权限模式切换与受控本地终端分发（`dispatch_workspace.rs`）。
 //! 边界与依赖：归属 `crates/app`，协调 `WorkspaceHost`、`core::guard`、`AskGate`、`BackgroundTaskTracker` 与 `store::SqliteStore`。
 //! 核心不变量/约束：进入 `Yolo` 强制校验独立 Git worktree 与安全检查点（`PRM-020`）；系统沙箱不可用时手动终端一律升级为 `Ask`。
 
@@ -6,24 +6,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Utc;
-use core::guard::hooks::{
-    approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary,
-};
 use core::guard::mode_policy::{mode_allows, ModeCapability};
 use core::guard::{
     evaluate_workspace_action, resolve_terminal_cwd, AskOutcome, PermissionVerdict, WorkspaceAction,
 };
 use core::tools::routed_task_id::RoutedTaskId;
 use kernel::{
-    AppError, AppResult, AskKind, AskRequest, BackgroundTaskKind, BackgroundTaskStatus,
-    Conversation, ErrorClass, EventSink, GitCheckpoint, PermissionMode, RiskCategory, RuleLayer,
-    RunEvent, RunTraceEvent, SandboxAvailability, StoredOutput, TerminalExecRequest,
-    TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload, WorkspaceHost,
-    WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, Conversation, ErrorClass,
+    EventSink, GitCheckpoint, PermissionMode, RiskCategory, RuleLayer, RunEvent,
+    SandboxAvailability, StoredOutput, TerminalExecRequest, TerminalExecResult,
+    TerminalSandboxPolicy, TerminalStreamChunkPayload, WorkspaceHost, WorkspaceStatus,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::dispatch::guard_ask_request;
 use crate::wiring::AppContext;
 
 type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
@@ -44,9 +42,7 @@ impl AppContext {
             .clone()
             .or_else(|| conv.workspace_root.clone())
             .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                AppError::InvalidInput("No workspace bound to this conversation".to_string())
-            })
+            .ok_or_else(|| AppError::InvalidInput("No workspace bound to this conversation".into()))
     }
 
     pub async fn get_workspace_status(&self, conversation_id: &str) -> AppResult<WorkspaceStatus> {
@@ -136,22 +132,13 @@ impl AppContext {
         }
     }
 
-    pub async fn get_git_diff(&self, conversation_id: &str) -> AppResult<String> {
-        let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_workspace_dir(&conv)?;
-        match &self.workspace_host {
-            Some(host) => host.git_diff(&active_cwd).await,
-            None => Ok(String::new()),
-        }
-    }
-
     pub async fn create_checkpoint(
         &self,
         conversation_id: &str,
         label: &str,
     ) -> AppResult<GitCheckpoint> {
-        let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_workspace_dir(&conv)?;
+        let active_cwd =
+            Self::active_workspace_dir(&self.store.get_conversation(conversation_id)?)?;
         let cp = match &self.workspace_host {
             Some(host) => {
                 host.create_checkpoint(conversation_id, &active_cwd, label)
@@ -167,15 +154,6 @@ impl AppContext {
             },
         };
         self.store.save_git_checkpoint(&cp)
-    }
-
-    pub async fn rollback_checkpoint(
-        &self,
-        conversation_id: &str,
-        checkpoint_id: &str,
-    ) -> AppResult<String> {
-        self.rollback_checkpoint_with_options(conversation_id, checkpoint_id, false)
-            .await
     }
 
     pub async fn set_conversation_permission(
@@ -198,18 +176,17 @@ impl AppContext {
             let mut missing = Vec::new();
             match bound_root {
                 None => {
-                    missing.push("workspace not bound");
-                    missing.push("workspace is not a git repository");
+                    missing.extend(["workspace not bound", "workspace is not a git repository"]);
                 }
                 Some(root) => {
                     let is_git = match &self.workspace_host {
-                        Some(host) => match host.inspect_workspace(root, wt_path).await {
-                            Ok(st) => st.is_git_repo,
-                            Err(err) => {
+                        Some(host) => host.inspect_workspace(root, wt_path).await.map_or_else(
+                            |err| {
                                 tracing::warn!(module = "PRM", code = "PRM-020", conversation_id, error = %err, "Workspace inspection failed while checking YOLO preconditions");
                                 false
-                            }
-                        },
+                            },
+                            |st| st.is_git_repo,
+                        ),
                         None => Path::new(root).join(".git").exists(),
                     };
                     if !is_git {
@@ -217,8 +194,8 @@ impl AppContext {
                     }
                 }
             }
-            let dedicated_wt = matches!((bound_root, wt_path), (Some(r), Some(w)) if Path::new(w).exists() && Path::new(w) != Path::new(r));
-            if !dedicated_wt {
+            if !matches!((bound_root, wt_path), (Some(r), Some(w)) if Path::new(w).exists() && Path::new(w) != Path::new(r))
+            {
                 missing.push("not switched to a dedicated git worktree");
             }
             if !missing.is_empty() {
@@ -249,7 +226,7 @@ impl AppContext {
                         format!("Cannot enter YOLO mode: missing precondition: checkpoint creation failed: {err}"),
                     )
                 })?;
-            let _saved_cp = self.store.save_git_checkpoint(&cp)?;
+            let _saved = self.store.save_git_checkpoint(&cp)?;
         }
 
         let updated = self
@@ -399,22 +376,16 @@ impl AppContext {
             if let Some(ref p) = suggested_prefix {
                 actions_preview.push(format!("session_prefix:{p}"));
             }
-            let ask_req = AskRequest {
-                request_id: Uuid::new_v4().to_string(),
-                conversation_id: session_key.to_string(),
-                space_id: None,
-                kind: AskKind::GuardAction,
+            let ask_req = guard_ask_request(
+                session_key,
                 category,
-                summary: format!("Run terminal command: {cmd}"),
-                why_asked: reason,
-                rule_id: Some(rule_id),
-                rule_layer: Some(rule_layer),
-                matched_snippet: suggested_prefix,
-                merged_items: Vec::new(),
-                target_url: None,
+                format!("Run terminal command: {cmd}"),
+                reason,
+                rule_id,
+                rule_layer,
+                suggested_prefix,
                 actions_preview,
-                created_at: Utc::now().to_rfc3339(),
-            };
+            );
             let request_id = ask_req.request_id.clone();
             let failure = match self
                 .approval_gate
@@ -471,9 +442,8 @@ impl AppContext {
             }
         }
 
-        let chunk_sink = Arc::clone(&sink);
-        let chunk_exec_id = exec_id.clone();
-        let chunk_conv_id = conv_id_opt.clone();
+        let (chunk_sink, chunk_exec_id, chunk_conv_id) =
+            (Arc::clone(&sink), exec_id.clone(), conv_id_opt.clone());
         let on_chunk: TerminalChunkCallback = Arc::new(move |stream, chunk| {
             chunk_sink.emit(RunEvent::TerminalStreamChunk(TerminalStreamChunkPayload {
                 exec_id: chunk_exec_id.clone(),
@@ -510,9 +480,10 @@ impl AppContext {
                 result
             }
             Err(err) => {
-                let st = match err {
-                    AppError::Cancelled(_) => BackgroundTaskStatus::Cancelled,
-                    _ => BackgroundTaskStatus::Failed,
+                let st = if matches!(err, AppError::Cancelled(_)) {
+                    BackgroundTaskStatus::Cancelled
+                } else {
+                    BackgroundTaskStatus::Failed
                 };
                 self.background_tracker.finish_task(
                     &bg_task_id,
@@ -553,21 +524,14 @@ impl AppContext {
         {
             tracing::warn!(code = "STO-031", error = %err, "Failed to persist terminal history");
         }
-        if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
-            run_id: exec_id,
-            parent_run_id: None,
-            conversation_id: conv_id_opt.unwrap_or_else(|| "terminal".to_string()),
-            seq: 0,
-            ts: Utc::now().to_rfc3339(),
-            phase: "executing_tool".to_string(),
-            turn: 0,
-            attempt: 0,
-            step: 0,
-            role: Some("user".to_string()),
-            event: "terminal_exec".to_string(),
-            error_code: (res.exit_code != 0).then(|| "TRM-006".to_string()),
-            summary: format!("exit={} ms={} cmd={}", res.exit_code, res.duration_ms, cmd),
-        }) {
+        if let Err(err) = self.record_user_trace(
+            exec_id,
+            conv_id_opt.unwrap_or_else(|| "terminal".to_string()),
+            "executing_tool",
+            "terminal_exec",
+            (res.exit_code != 0).then(|| "TRM-006".to_string()),
+            format!("exit={} ms={} cmd={}", res.exit_code, res.duration_ms, cmd),
+        ) {
             tracing::warn!(code = "TRC-003", error = %err, "Failed to append terminal run_trace");
         }
         Ok(res)
@@ -590,33 +554,5 @@ impl AppContext {
             Some(host) => host.cancel_terminal(exec_id).await,
             None => Ok(false),
         }
-    }
-
-    pub fn list_workspace_hooks(
-        &self,
-        conversation_id: &str,
-    ) -> AppResult<Vec<WorkspaceHookSummary>> {
-        let active_dir =
-            Self::active_workspace_dir(&self.store.get_conversation(conversation_id)?)?;
-        list_workspace_hooks_for_dir(
-            self.store.as_ref(),
-            Path::new(&active_dir),
-            Some(self.data_dir.as_path()),
-        )
-    }
-
-    pub fn approve_workspace_hooks(
-        &self,
-        conversation_id: &str,
-        config_sha256: &str,
-    ) -> AppResult<Vec<WorkspaceHookSummary>> {
-        let active_dir =
-            Self::active_workspace_dir(&self.store.get_conversation(conversation_id)?)?;
-        approve_workspace_hooks_for_dir(
-            self.store.as_ref(),
-            Path::new(&active_dir),
-            Some(self.data_dir.as_path()),
-            config_sha256,
-        )
     }
 }
