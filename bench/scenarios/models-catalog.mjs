@@ -46,6 +46,7 @@ export async function runModelsCatalog(ctx) {
     const live = (lunaName) => ({ object: "list", data: [
       ...LIVE_TEXT_MODELS.map((id) => directoryEntry(id, id === "gpt-6-luna" ? lunaName : id)),
       ...LIVE_IMAGE_MODELS.map((id) => directoryEntry(id)),
+      ...["tts-1", "gpt-4o-mini-tts", "text-embedding-3-small"].map((id) => directoryEntry(id)),
     ] });
     directory = live("Luna first");
     const initial = metadata(await query(), "Luna first");

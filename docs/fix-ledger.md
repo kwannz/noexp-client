@@ -3237,3 +3237,7 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### BENCH-100-GIT-01：Git 提及丢失真实基准提交标识
 
 来源：Track 3 S023，真实 Git 仓库的 dirty diff 附件缺少其 HEAD 来源。复用 `StructuredDiff.base_ref` 和 `notice` 生成附件上下文，保留实际最新提交标识与空仓库等说明。独立真实应用回归先验证缺失，再验证修复后的提交 SHA 与工作区新旧正文；不另建 Git 读取实现。
+
+### BENCH-100-MODELS-01：目录错误地提供 TTS 和嵌入模型
+
+来源：Track 3 S011 实际 HTTP 目录加入 TTS / embedding 后，七个文本模型断言失败。在唯一目录过滤器排除已知非聊天模型家族；真实 HTTP 回归覆盖 24 组版本化模型与聊天别名，及全非聊天目录的 NET-011 拒绝。

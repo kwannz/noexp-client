@@ -473,3 +473,5 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `BENCH-100-MCP-01` | 10 | `contract` | `tests/http-mcp-real.test.mjs::BENCH-100-MCP-01` | 真实受限 pi 的匿名 HTTP MCP 往返与认证挑战拒绝 |
 
 | `BENCH-100-GIT-01` | 10 | `contract` | `tests/workspace-diff-commit-real.test.mjs::BENCH-100-GIT-01` | 实际 Git 提及包含真实 HEAD 来源与工作区新旧正文 |
+
+| `BENCH-100-MODELS-01` | 10 | `contract` | `crates/net/tests/model_sync.rs::bench_100_models_filters_image_speech_and_embedding_families_over_http` | 真实目录 24 组版本化非聊天模型过滤及普通别名保留 |

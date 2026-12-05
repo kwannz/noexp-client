@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- `BENCH-100-MODELS-01`：聊天目录排除 TTS 与嵌入模型，真实 HTTP 家族变体回归保留聊天别名。
+
 - `BENCH-100-GIT-01`：Git 提及上下文保留真实基准提交标识和来源说明，补真实仓库回归。
 
 - `BENCH-100-MCP-01`：修复匿名 HTTP MCP 探测误入 OAuth 存储导致沙箱拒绝；真实 pi 回归同时验证工具计算和认证挑战拒绝。
