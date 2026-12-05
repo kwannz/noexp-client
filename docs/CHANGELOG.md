@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **SSH-CANCEL-START-01, 2026-12-05.** Cancelled SSH commands cannot enter through the verified late-registration window. Complete PID publication, real group-exit confirmation and replayable stop/file-cleanup receipts preserve retry ownership under the original total deadline. User command umask remains unchanged. Local sshd regressions cover the demonstrated interleavings; arbitrary remote delivery delays and native Linux remain outside that evidence. [Ledger](fix-ledger.md#ssh-cancel-start-01)
+
 - **P9-WORKFLOW-RUN-WAIT, 2026-12-05.** Run commands wait for pending changes in their own conversation, then reload the current state while preserving the revision requested by the caller. Failed changes remain visible, independent conversations can run, and backend checks reject duplicate execution. Real delayed HTTP responses reproduce the formerly discarded command without changing focus or time limits. [Ledger](fix-ledger.md#p9-workflow-run-wait)
 
 - **STO-NO-KEYCHAIN-01, 2026-12-05.** Desktop, server and CLI now persist credentials only in the app directory's `0600` `.noexp_secret` file. OS keychain access and the keyring dependency are removed. Fresh reads under a process-shared file lock preserve gateway slots, generations and revocation tombstones; atomic writes sync the file and directory. Failed reads invalidate usable cached credentials. Settings and diagnostics describe local storage; palace key files retain their existing format. Old keychain-only credentials require a new sign-in or manual entry. [Ledger](fix-ledger.md#sto-no-keychain-01)

@@ -16,7 +16,9 @@ use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
 use crate::ssh::forward::{format_local_forward_spec, pick_local_forward_port};
-use crate::ssh::remote_job::{wrap_remote_command, RemoteJobs, SSH_CANCELLED_REMOTE_STOPPED};
+use crate::ssh::remote_job::{
+    unconfirmed_remote_error, wrap_remote_command, CleanupOutcome, CleanupStage, RemoteJobs,
+};
 use kernel::{
     AppError, AppResult, ErrorClass, SshConfigAlias, SshDriver, SshHostConfig, SshHostState,
     SshPortForward, SshRawOutput,
@@ -32,10 +34,6 @@ pub const DEFAULT_SSH_SOCKET_DIR: &str = "/tmp/noexp-ssh";
 /// does not stop an already-launched remote process.
 pub const SSH_CANCELLED_REMOTE_WARNING: &str =
     "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
-
-/// Disconnect notice when running remote commands could not be confirmed stopped.
-const SSH_DISCONNECT_REMOTE_WARNING: &str =
-    "Disconnected, but could not confirm the remote commands stopped; they may still be running (已断开，但无法确认远端命令已停止，可能仍在运行)";
 
 /// Returns a per-user isolated socket directory:
 /// - Unix: `/tmp/noexp-ssh-<hash8>` (keeps full ControlPath well under macOS 104-byte sun_path limit)
@@ -167,28 +165,49 @@ impl SystemSshExecutor {
         process::output(ProcessSpec::new(&self.binary).args(args), limits).await
     }
 
-    /// Stops the remote process groups of `job_ids` on `alias`; true only when confirmed gone.
-    async fn stop_remote_jobs(&self, alias: &str, job_ids: &[String]) -> bool {
-        let spec = ProcessSpec::new(&self.binary).args(self.cleanup.stop_jobs_args(alias, job_ids));
-        let out = process::output(spec, RunLimits::new(Some(Duration::from_secs(3)))).await;
-        let detail = match out {
-            Ok(output) if output.status.success() => return true,
-            Ok(output) => format!(
-                "exit {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-            Err(err) => err.to_string(),
-        };
-        tracing::warn!(
-            module = "SSH",
-            code = kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
-            alias = %alias,
-            jobs = job_ids.len(),
-            detail = %detail,
-            "Could not confirm remote SSH commands stopped; they may still be running"
-        );
-        false
+    /// Stops remote groups, then clears only files whose stop receipt was observed locally.
+    async fn stop_remote_jobs(&self, alias: &str, job_ids: &[String]) -> CleanupOutcome {
+        let started = Instant::now();
+        let mut detail = String::new();
+        for stage in [CleanupStage::Stop, CleanupStage::Clear] {
+            let ids = self.cleanup.jobs.begin_stage(alias, job_ids, stage);
+            if ids.is_empty() {
+                continue;
+            }
+            let Some(remaining) = Duration::from_secs(3).checked_sub(started.elapsed()) else {
+                break;
+            };
+            let spec = ProcessSpec::new(&self.binary)
+                .args(self.cleanup.stop_jobs_args(alias, &ids, stage));
+            match process::output(spec, RunLimits::new(Some(remaining))).await {
+                Ok(output) => {
+                    self.cleanup
+                        .jobs
+                        .acknowledge(alias, &ids, stage, &output.stdout);
+                    if !output.status.success() {
+                        detail = format!(
+                            "{stage:?} exit {}: {}",
+                            output.status,
+                            String::from_utf8_lossy(&output.stderr).trim()
+                        );
+                    }
+                }
+                Err(error) => detail = format!("{stage:?}: {error}"),
+            }
+        }
+        let outcome = self.cleanup.jobs.outcome(alias, job_ids);
+        if outcome != CleanupOutcome::Complete {
+            tracing::warn!(
+                module = "SSH",
+                code = kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
+                alias,
+                jobs = job_ids.len(),
+                ?outcome,
+                detail,
+                "Remote SSH cleanup needs another attempt"
+            );
+        }
+        outcome
     }
 
     fn ensure_socket_dir(&self) -> AppResult<()> {
@@ -446,8 +465,7 @@ impl SshDriver for SystemSshExecutor {
 
         // Stop remote commands still running on this host before their channels close.
         let running = self.cleanup.jobs.running(&host.alias);
-        let remote_stopped =
-            running.is_empty() || self.stop_remote_jobs(&host.alias, &running).await;
+        let outcome = self.stop_remote_jobs(&host.alias, &running).await;
 
         let sock = control_socket_path_for(&self.socket_dir, &host.alias);
         #[cfg(unix)]
@@ -502,16 +520,12 @@ impl SshDriver for SystemSshExecutor {
                 AppError::Ssh(format!("Cannot remove stopped SSH control socket: {error}"))
             })?;
         }
-        self.cleanup.untrack(&host.alias);
-        if !remote_stopped {
+        if outcome != CleanupOutcome::Complete {
             // The connection is closed either way; the user must still learn that remote work
             // may outlive it (stop_remote_jobs already logged the detail).
-            return Err(AppError::coded(
-                kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
-                ErrorClass::Transient,
-                format!("{SSH_DISCONNECT_REMOTE_WARNING} [host: {}]", host.alias),
-            ));
+            return Err(unconfirmed_remote_error(&host.alias, outcome));
         }
+        self.cleanup.untrack(&host.alias);
         Ok(())
     }
 
@@ -537,11 +551,11 @@ impl SshDriver for SystemSshExecutor {
         let output = match process::output(ProcessSpec::new(&self.binary).args(&args), limits).await
         {
             Ok(output) => {
-                job.settled = true;
+                job.complete();
                 Ok(output)
             }
             Err(err @ ProcessError::Spawn { .. }) => {
-                job.settled = true;
+                job.complete();
                 Err(AppError::Ssh(format!(
                     "Failed to launch SSH binary '{}': {err}",
                     self.binary
@@ -551,12 +565,8 @@ impl SshDriver for SystemSshExecutor {
                 let stopped = self
                     .stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id))
                     .await;
-                job.settled = true;
-                let remote = if stopped {
-                    "the remote command was stopped"
-                } else {
-                    "the remote command may still be running"
-                };
+                job.stopped(stopped);
+                let remote = stopped.stop_notice();
                 Err(AppError::Ssh(format!(
                     "SSH command timed out after {}ms on {}; {remote}",
                     timeout.as_millis(),
@@ -567,12 +577,8 @@ impl SshDriver for SystemSshExecutor {
                 let stopped = self
                     .stop_remote_jobs(&host.alias, std::slice::from_ref(&job.job_id))
                     .await;
-                job.settled = true;
-                let notice = if stopped {
-                    SSH_CANCELLED_REMOTE_STOPPED
-                } else {
-                    SSH_CANCELLED_REMOTE_WARNING
-                };
+                job.stopped(stopped);
+                let notice = stopped.cancel_notice();
                 tracing::info!(module = "SSH", code = "SSH-013", alias = %host.alias, "{notice}");
                 Err(AppError::Cancelled(format!(
                     "{notice} [host: {}]",
@@ -580,7 +586,7 @@ impl SshDriver for SystemSshExecutor {
                 )))
             }
             Err(err) => {
-                job.settled = true;
+                job.complete();
                 Err(AppError::Ssh(format!("SSH process wait failed: {err}")))
             }
         };
