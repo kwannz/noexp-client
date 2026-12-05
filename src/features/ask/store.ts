@@ -5,6 +5,7 @@ import type { SetStateAction } from "react";
 import { create } from "zustand";
 import type { AskRequest } from "@/core/bindings";
 import { logWarn } from "@/core/log";
+import { createSnapshotReader } from "@/core/snapshotReader";
 import { ipc } from "@/core/transport";
 
 /**
@@ -22,31 +23,23 @@ interface PendingAsksStore {
 }
 
 export const usePendingAsks = create<PendingAsksStore>((set, get) => {
-  let loadGeneration = 0;
-  let eventRevision = 0;
+  const reader = createSnapshotReader(
+    () => ipc.listPendingAsks(),
+    (asks) => set({ asks, loadError: null }),
+    (err, current) => {
+      logWarn("ask", "list_pending_asks_failed", err);
+      if (current) set({ loadError: err });
+    },
+  );
   return {
     asks: [],
     loadError: null,
     setAsks(update) {
-      eventRevision += 1;
+      reader.invalidate();
       set({ asks: typeof update === "function" ? update(get().asks) : update });
     },
     async load() {
-      const generation = ++loadGeneration;
-      try {
-        while (generation === loadGeneration) {
-          const revision = eventRevision;
-          const asks = await ipc.listPendingAsks();
-          if (generation !== loadGeneration) return;
-          // Re-read instead of dropping the snapshot: it may contain older requests absent locally.
-          if (revision !== eventRevision) continue;
-          set({ asks, loadError: null });
-          return;
-        }
-      } catch (err) {
-        logWarn("ask", "list_pending_asks_failed", err);
-        if (generation === loadGeneration) set({ loadError: err });
-      }
+      await reader.load();
     },
   };
 });

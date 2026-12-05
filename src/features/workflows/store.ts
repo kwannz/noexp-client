@@ -1,14 +1,16 @@
 /**
  * 职责：后台任务实时状态流（`backgroundJobs`）与会话级 Plan-First 五阶段工作流状态（`workflowByConversation`）的唯一状态源。
- * 边界与依赖：依赖 `zustand`、`@/core/{bindings,randomId,runStore,transport}`；抽屉显隐归 `useLayoutStore`。
- * 核心不变量/约束：审批与启动执行严格绑定 `plan.updatedAt` 乐观版本；启动已批计划立即向 `useRunStore` 登记 `onSendResponse` 以确保首帧前即可中止。
+ * 边界与依赖：依赖公共传输、快照读取与运行状态；抽屉显隐归 `useLayoutStore`。
+ * 核心不变量：审批绑定 `plan.updatedAt`；旧响应不能回退状态或返回旧计划，实时任务变更后重读完整快照。
  */
 import { create } from "zustand";
 import type {
   BackgroundTaskInfo, BackgroundTaskStatus, WorkflowPlanStep, WorkflowStage, WorkflowState,
 } from "@/core/bindings";
 import { randomUuid } from "@/core/randomId";
+import { logWarn } from "@/core/log";
 import { useRunStore } from "@/core/runStore";
+import { createSnapshotReader } from "@/core/snapshotReader";
 import { ipc } from "@/core/transport";
 
 export const WORKFLOW_PROGRESS_STAGES: readonly WorkflowStage[] = [
@@ -117,15 +119,88 @@ interface WorkflowStoreState {
 }
 
 export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
-  const runMutation = async (conversationId: string, op: () => Promise<WorkflowState>): Promise<WorkflowState | null> => {
-    set({ mutating: true, error: null });
+  const operationGenerations = new Map<string, number>();
+  const failures = new Map<string, unknown>();
+  let workflowReads = 0;
+  let backgroundReads = 0;
+  let mutations = 0;
+  const showFailures = () => {
+    let error: unknown = null;
+    for (const failure of failures.values()) error = failure;
+    set({ error });
+  };
+  const clearFailure = (scope: string) => {
+    if (failures.delete(scope)) showFailures();
+  };
+  const beginOperation = (scope: string) => {
+    const generation = (operationGenerations.get(scope) ?? 0) + 1;
+    operationGenerations.set(scope, generation);
+    clearFailure(scope);
+    return generation;
+  };
+  const reportFailure = (scope: string, event: string, err: unknown, current: boolean) => {
+    logWarn("workflows", event, err);
+    if (current) {
+      failures.delete(scope);
+      failures.set(scope, err);
+      showFailures();
+    }
+  };
+  const backgroundReader = createSnapshotReader(
+    async () => [...await ipc.listBackgroundTasks()].sort(compareJobs),
+    (backgroundJobs) => { set({ backgroundJobs }); clearFailure("background"); },
+    (err, current) => reportFailure("background", "list_background_tasks_failed", err, current),
+  );
+  const createWorkflowReader = (conversationId: string) => {
+    const scope = `workflow:${conversationId}:read`;
+    return createSnapshotReader(
+      () => ipc.getWorkflowState(conversationId),
+      (workflow) => {
+        set((s) => ({ workflowByConversation: { ...s.workflowByConversation, [conversationId]: workflow } }));
+        clearFailure(scope);
+      },
+      (err, current) => reportFailure(scope, "get_workflow_state_failed", err, current),
+    );
+  };
+  const workflowReaders = new Map<string, ReturnType<typeof createWorkflowReader>>();
+  const readerFor = (conversationId: string) => {
+    let reader = workflowReaders.get(conversationId);
+    if (!reader) {
+      reader = createWorkflowReader(conversationId);
+      workflowReaders.set(conversationId, reader);
+    }
+    return reader;
+  };
+  const readWorkflow = async (conversationId: string) => {
+    workflowReads += 1;
+    set({ loadingWorkflow: true });
     try {
-      const updated = await op();
-      set((s) => ({ workflowByConversation: { ...s.workflowByConversation, [conversationId]: updated }, mutating: false }));
-      return updated;
+      return await readerFor(conversationId).load();
+    } finally {
+      workflowReads -= 1;
+      set({ loadingWorkflow: workflowReads > 0 });
+    }
+  };
+  const runMutation = async (conversationId: string, op: () => Promise<unknown>): Promise<WorkflowState | null> => {
+    const scope = `workflow:${conversationId}`;
+    const generation = beginOperation(scope);
+    const reader = readerFor(conversationId);
+    reader.invalidate();
+    mutations += 1;
+    set({ mutating: true });
+    try {
+      await op();
+      // The write response may predate another accepted change. Read the current plan once it settles.
+      reader.invalidate();
+      return await readWorkflow(conversationId);
     } catch (err) {
-      set({ mutating: false, error: err });
+      reader.invalidate();
+      await readWorkflow(conversationId);
+      reportFailure(scope, "workflow_mutation_failed", err, generation === operationGenerations.get(scope));
       return null;
+    } finally {
+      mutations -= 1;
+      set({ mutating: mutations > 0 });
     }
   };
 
@@ -133,38 +208,40 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
     backgroundJobs: [], workflowByConversation: {},
     loadingBackgroundJobs: false, loadingWorkflow: false, mutating: false,
     cancellingBackgroundJobId: null, error: null,
-    clearError: () => set({ error: null }),
+    clearError: () => { failures.clear(); showFailures(); },
 
     async refreshBackgroundJobs() {
-      set({ loadingBackgroundJobs: true, error: null });
+      backgroundReads += 1;
+      set({ loadingBackgroundJobs: true });
       try {
-        const sorted = [...(await ipc.listBackgroundTasks())].sort(compareJobs);
-        set({ backgroundJobs: sorted, loadingBackgroundJobs: false });
-        return sorted;
-      } catch (err) { set({ loadingBackgroundJobs: false, error: err }); return []; }
+        return await backgroundReader.load() ?? get().backgroundJobs;
+      } finally {
+        backgroundReads -= 1;
+        set({ loadingBackgroundJobs: backgroundReads > 0 });
+      }
     },
 
     async cancelBackgroundJob(jobId) {
       if (!jobId) return false;
-      set({ cancellingBackgroundJobId: jobId, error: null });
+      const scope = `cancel:${jobId}`;
+      const generation = beginOperation(scope);
+      set({ cancellingBackgroundJobId: jobId });
       try {
-        const ok = await ipc.cancelBackgroundTask(jobId);
-        set((s) => ({ cancellingBackgroundJobId: s.cancellingBackgroundJobId === jobId ? null : s.cancellingBackgroundJobId }));
-        return ok;
+        return await ipc.cancelBackgroundTask(jobId);
       } catch (err) {
-        set((s) => ({ error: err, cancellingBackgroundJobId: s.cancellingBackgroundJobId === jobId ? null : s.cancellingBackgroundJobId }));
+        reportFailure(scope, "cancel_background_task_failed", err, generation === operationGenerations.get(scope));
         return false;
+      } finally {
+        if (generation === operationGenerations.get(scope)) {
+          set((s) => ({ cancellingBackgroundJobId: s.cancellingBackgroundJobId === jobId ? null : s.cancellingBackgroundJobId }));
+        }
       }
     },
 
     async refreshWorkflow(conversationId) {
       if (!conversationId) return null;
-      set({ loadingWorkflow: true, error: null });
-      try {
-        const wf = await ipc.getWorkflowState(conversationId);
-        set((s) => ({ workflowByConversation: { ...s.workflowByConversation, [conversationId]: wf }, loadingWorkflow: false }));
-        return wf;
-      } catch (err) { set({ loadingWorkflow: false, error: err }); return null; }
+      beginOperation(`workflow:${conversationId}`);
+      return readWorkflow(conversationId);
     },
 
     saveWorkflowPlan: (nextState) => runMutation(nextState.conversationId, () => ipc.saveWorkflowPlan(nextState)),
@@ -175,25 +252,25 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => {
     async runApprovedWorkflow(plan) {
       if (get().mutating) return null;
       const { conversationId } = plan;
-      set({ mutating: true, error: null });
-      try {
+      return runMutation(conversationId, async () => {
         const run = await ipc.runApprovedWorkflow(conversationId, plan.updatedAt);
         useRunStore.getState().onSendResponse({ runId: run.runId, conversationId, assistantMessageId: run.assistantMessageId });
-        const updated = await ipc.getWorkflowState(conversationId);
-        set((s) => ({ workflowByConversation: { ...s.workflowByConversation, [conversationId]: updated }, mutating: false }));
-        return updated;
-      } catch (err) {
-        set({ mutating: false, error: err });
-        await get().refreshWorkflow(conversationId);
-        set({ error: err });
-        return null;
-      }
+      });
     },
 
     async subscribeBackgroundJobs() {
+      const scope = "subscription";
+      const generation = beginOperation(scope);
       try {
-        return await ipc.listen("background:task_updated", (job) => set((s) => ({ backgroundJobs: upsertBackgroundJob(s.backgroundJobs, job) })));
-      } catch (err) { set({ error: err }); return () => {}; }
+        return await ipc.listen("background:task_updated", (job) => {
+          backgroundReader.invalidate();
+          if (job.conversationId) workflowReaders.get(job.conversationId)?.invalidate();
+          set((s) => ({ backgroundJobs: upsertBackgroundJob(s.backgroundJobs, job) }));
+        });
+      } catch (err) {
+        reportFailure(scope, "subscribe_background_tasks_failed", err, generation === operationGenerations.get(scope));
+        return () => {};
+      }
     },
   };
 });
