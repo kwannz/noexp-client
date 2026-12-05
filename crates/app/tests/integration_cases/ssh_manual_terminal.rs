@@ -138,7 +138,11 @@ fn stop_cancels_exactly_the_remote_command_it_belongs_to() {
             .unwrap();
 
         // Same conversation, same host, same command text: only the exec id tells them apart.
-        let command = "sleep 2; echo finished".to_string();
+        let ready = dir.path().join("remote-ready");
+        let ready_path = ready.to_string_lossy().replace('\'', "'\\''");
+        let command = format!(
+            "printf '%s\\n' \"$$\" >> '{ready_path}'; i=0; while [ \"$(wc -l < '{ready_path}')\" -lt 2 ]; do i=$((i+1)); [ \"$i\" -lt 500 ] || exit 79; sleep 0.01; done; sleep 2; echo finished"
+        );
         let start = |exec_id: &str| {
             let (ctx, sink) = (ctx.clone(), Arc::clone(&sink));
             let req = SshExecRequest {
@@ -167,6 +171,17 @@ fn stop_cancels_exactly_the_remote_command_it_belongs_to() {
         })
         .await
         .expect("both remote commands run as tracked tasks");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let pids: std::collections::HashSet<u32> = std::fs::read_to_string(&ready)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(|pid| pid.parse().expect("real remote shell PID"))
+                    .collect();
+                if pids.len() == 2 { break; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("both real remote commands reach their execution barrier before Stop");
 
         assert!(
             ctx.cancel_terminal_command("term-second").await.unwrap(),
@@ -177,7 +192,7 @@ fn stop_cancels_exactly_the_remote_command_it_belongs_to() {
             .unwrap()
             .unwrap();
         assert!(
-            matches!(stopped, Err(AppError::Cancelled(_))),
+            matches!(&stopped, Err(AppError::Cancelled(message)) if message.contains("the remote command was stopped")),
             "{stopped:?}"
         );
         let kept = tokio::time::timeout(Duration::from_secs(5), first)

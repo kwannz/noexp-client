@@ -1,5 +1,7 @@
 # noexp
 
+SSH 取消回归等待两个真实命令启动并验证停止回执。[PE10-SSH-READY-01](docs/fix-ledger.md#pe10-ssh-ready-01)
+
 未知命令契约保留逐字断言并登记修复指引。[PE10-INPUT-CONTRACT-01](docs/fix-ledger.md#pe10-input-contract-01)
 
 计划修订冲突统一显示三语恢复指引。[PE10-WORKFLOW-ERROR-01](docs/fix-ledger.md#pe10-workflow-error-01)
