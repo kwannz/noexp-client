@@ -142,12 +142,17 @@ export function Composer({
     fit();
     if (typeof ResizeObserver === "undefined") return;
     let width = el.getBoundingClientRect().width;
+    let fitFrame = 0;
     const observer = new ResizeObserver(() => {
       const next = el.getBoundingClientRect().width;
-      if (next !== width) { width = next; fit(); }
+      if (next !== width) {
+        width = next;
+        cancelAnimationFrame(fitFrame);
+        fitFrame = requestAnimationFrame(fit);
+      }
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => { cancelAnimationFrame(fitFrame); observer.disconnect(); };
   }, [value, resolvedRef]);
 
   const commands = useMemo(

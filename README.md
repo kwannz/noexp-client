@@ -474,3 +474,5 @@ Web readiness uses supported probes and retains desktop setup guidance for nativ
 Direct `/skills` navigation waits for session initialization before binding its conversation, so reload keeps the skills page open. [APP-QA-SKILLS-ROUTE-01](docs/fix-ledger.md#app-qa-skills-route-01)
 
 Interactive terminals accept input from live execution state and preserve focus across session updates. [APP-QA-PTY-INPUT-01](docs/fix-ledger.md#app-qa-pty-input-01)
+
+Composer resizing schedules height changes outside the observer callback, preserving multiline drafts without layout-loop errors. [APP-QA-RESIZE-01](docs/fix-ledger.md#app-qa-resize-01)

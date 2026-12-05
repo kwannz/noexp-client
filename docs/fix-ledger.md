@@ -3015,3 +3015,11 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 输入可用性改用实际执行记录，后台恢复会话继续使用会话列表；取消中拒绝输入，远端边界不变，真正写入仍由后端校验。xterm 生命周期只随语言/挂载变化，输入和尺寸回调读取当前会话；尺寸观察在下一帧执行，开始执行时同步真实终端尺寸。
 
 `tests/terminal-keyboard-real.test.mjs` 驱动真实键盘，校验单次回显、stty 尺寸、用户审批保留、关面板后存活及 Stop 后 PID 消失；原单次输出回归一并通过。GREEN 为 `bench/results/app-eval/pty-input-green-3.log`。十轮 Stop/Kill 与全局异常检查继续纳入主套件。
+
+<a id="app-qa-resize-01"></a>
+
+### APP-QA-RESIZE-01：分栏缩放触发布局观察循环错误
+
+来源：APP-QA-BENCH-01 十轮 PTY 缩放验收。捕获真正 window error 后发现每次 Composer 宽度变化都在 ResizeObserver 回调内修改被观察元素高度，引发 undelivered notifications。真实多行草稿与六次窗口缩放回归先失败，见 `bench/results/app-eval/baseline/resize-observer-red.log`。
+
+将宽度变化后的高度适配推迟到下一帧，卸载/下一次调整时取消旧帧；不屏蔽 ResizeObserver 错误、不降低断言。共享验收同时监听 window error、unhandledrejection、CDP 异常、控制台 error 与静态资源失败。三项真实回归通过，见 `bench/results/app-eval/resize-and-pty-green.log`；十轮 PTY 完整通过，见 `bench/results/app-eval/terminal-ten-green.log`。
