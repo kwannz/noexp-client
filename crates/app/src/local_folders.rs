@@ -57,6 +57,7 @@ impl AppContext {
         conversation_id: &str,
         workspace_root: Option<&str>,
     ) -> AppResult<WorkspaceBinding> {
+        let _identity = self.pi.begin_conversation_change(conversation_id)?;
         let normalized = workspace_root
             .map(str::trim)
             .filter(|s| !s.is_empty())

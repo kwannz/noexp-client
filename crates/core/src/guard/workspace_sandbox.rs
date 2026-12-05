@@ -1,5 +1,5 @@
 //! 职责：四档权限矩阵工作区沙箱（逐级 `symlink_metadata` 路径解析、敏感文件门禁）与命令前缀/高危基线审查。
-//! 边界与依赖：位于 `crates/core/src/guard`（Layer 0），仅依赖 `std` 与 `kernel`。
+//! 边界与依赖：位于 `crates/core/src/guard`（Layer 0），仅依赖 `std`、`dunce` 与 `kernel`。
 //! 核心不变量/约束：严禁绕过 `FixedBaselineViolation`；含 shell 操作符的命令一律禁止通过前缀白名单自动放行。
 
 use std::path::{Component, Path, PathBuf};
@@ -121,6 +121,22 @@ pub fn resolve_sandboxed_path(
         return Err(AppError::coded("GRD-031", ErrorClass::UserFixable, reason));
     }
     Ok(resolved)
+}
+
+/// Canonical identity for existing or reserved workspace paths; no filesystem writes.
+pub fn normalized_workspace_path(path: &Path) -> AppResult<PathBuf> {
+    if !path.is_absolute() {
+        return Err(AppError::InvalidInput(
+            "Workspace path must be absolute".into(),
+        ));
+    }
+    match dunce::canonicalize(path) {
+        Ok(path) => Ok(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            resolve_path_step_by_step(path, 0)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn resolve_path_step_by_step(path: &Path, depth: usize) -> AppResult<PathBuf> {

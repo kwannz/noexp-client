@@ -20,8 +20,8 @@ impl AppContext {
     }
 
     async fn change_history(&self, conversation_id: &str, redo: bool) -> AppResult<String> {
-        let (_conv, cwd, _lock) = self.lock_bound_folder_for_write(conversation_id).await?;
         let _history_edit = self.pi.begin_history_edit(conversation_id)?;
+        let (_conv, cwd, _lock) = self.lock_bound_folder_for_write(conversation_id).await?;
         if self
             .store
             .pending_undo_intents()?

@@ -267,7 +267,9 @@ impl AppContext {
         files: &[String],
         sink: Arc<dyn EventSink>,
     ) -> AppResult<String> {
-        let conv = self.store.get_conversation(conversation_id)?;
+        let _history_edit = self.pi.begin_history_edit(conversation_id)?;
+        let (conv, active_cwd, _write_lock) =
+            self.lock_bound_folder_for_write(conversation_id).await?;
         require_mode_capability(conv.permission_mode, ModeCapability::GitCommit)?;
         self.refuse_while_run_active(conversation_id)?;
         let clean_subject = subject.trim();
@@ -282,7 +284,6 @@ impl AppContext {
             ));
         }
 
-        let active_cwd = Self::active_workspace_dir(&conv)?;
         let config = self.store.get_config()?;
         let host = self.require_workspace_host()?;
         let commit_run_id = format!("commit-{}", Uuid::new_v4().simple());

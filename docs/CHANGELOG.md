@@ -10,6 +10,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 - **P9-MENTIONS-MATCH, 2026-12-05.** Workspace fuzzy completion preserves existing role, skill and MCP text matching; selecting a named skill no longer matches unrelated role descriptions first.
 - **P9-HISTORY-OWNERSHIP, 2026-12-05.** Undo selects checkpoints only through the stored user-turn mapping. Legacy writing turns without a known checkpoint require explicit restoration, preventing another branch or retry from supplying a same-named snapshot. Read-only turns preserve manual file edits. [Ledger](fix-ledger.md#p9-history-ownership)
+- **P9-TERMINAL-HISTORY, 2026-12-05.** Undo/redo and Git commits now refuse overlapping workspaces owned by pending, attached or retained terminals. History operations reserve conversation identity across rebinding, branch changes and deletion; queued file edits recheck unfinished recovery after locking. Deletion waits for run and terminal cleanup. Pipe request disconnects retain lifecycle ownership until actual completion. [Ledger](fix-ledger.md#p9-terminal-history)
 
 - **P9-CLI-PATH, 2026-12-05.** Local `--cwd` accepts relative paths and resolves them before the shared workspace guard. The documented `--cwd .` example now passes a real binary regression.
 

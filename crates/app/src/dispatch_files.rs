@@ -89,6 +89,7 @@ impl AppContext {
             .workspace_write_locks
             .lock_key(&workspace_write_lock_key(&key))
             .await;
+        self.store.require_history_ready(id)?;
         let conversation = self.store.get_conversation(id)?;
         require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
         if Self::active_workspace_dir(&conversation)? != key {
