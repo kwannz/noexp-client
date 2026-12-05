@@ -3325,7 +3325,7 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 
 <a id="pe10-utf8-01"></a>
 
-### PE10-UTF8-01：流式 Unicode 分片与真实 PTY 跨缓冲边界保持原字节
+### PE10-UTF8-01：流式 Unicode 分片与真实 PTY 分段写入保持原字节
 
 来源：PE10-INTEGRATION-01。SSE 任意 Unicode/分片 512 例及固定分片测试、64 字符缓存键边界，真实 PTY 分次写入 64 例中文、emoji、组合与 ZWJ 字符；与已合入的 256B WS 诊断截断属性测试共同覆盖字符边界。
 
@@ -3398,3 +3398,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-PALACE-INPUT-01：宫殿 ID 在写入元数据前统一校验且失败无残留
 
 来源：PE10-INTEGRATION-01。真实 AppContext 保存测试复现无效 ID 被存入 SQLite 后才由密钥层拒绝。SqliteStore 写入前复用 kernel 校验器；带密钥和不带密钥的大小写、斜杠及空白 ID 都拒绝，列表与文件目录均无残留；空 ID 仍生成合法 UUID。
+
+
+<a id="pe10-pty-evidence-01"></a>
+
+### PE10-PTY-EVIDENCE-01：真实 PTY 大于读缓冲的 Unicode 输出逐字节往返
+
+来源：PE10-INTEGRATION-01。补充 34816 字节真实 cat/PTY 输出，断言至少两次生产输出回调和流/最终内容完全一致；64 例随机分段写入仍保留。OS 决定实际 read 的拆分位置，分段写入不能证明每次都在指定字节切开，相关文案按实测边界收窄。

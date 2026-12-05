@@ -370,3 +370,36 @@ fn pe10_arbitrary_utf8_chunks_survive_real_pty_reads() {
     })
     .unwrap();
 }
+
+#[tokio::test]
+async fn pe10_large_unicode_output_survives_multiple_real_pty_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "中👩‍💻é".repeat(2048);
+    std::fs::write(dir.path().join("unicode.txt"), &text).unwrap();
+    let terminal = ManagedTerminal::new();
+    let policy = TerminalSandboxPolicy::for_workspace(Some(dir.path().into()), None, false);
+    let chunks = Arc::new(Mutex::new(Vec::<String>::new()));
+    let captured = chunks.clone();
+    let result = terminal
+        .exec_pty(
+            &request(
+                dir.path().to_str().unwrap(),
+                "large-utf8",
+                "cat unicode.txt",
+            ),
+            &policy,
+            TerminalSize { rows: 24, cols: 80 },
+            Some(Arc::new(move |_, chunk| {
+                captured.lock().unwrap().push(chunk.to_string())
+            })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.stdout, text);
+    let chunks = chunks.lock().unwrap();
+    assert!(
+        chunks.len() > 1,
+        "the payload must traverse multiple actual PTY reads"
+    );
+    assert_eq!(chunks.concat(), text);
+}

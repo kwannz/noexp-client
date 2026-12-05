@@ -1,5 +1,7 @@
 # noexp
 
+真实 PTY 大于读缓冲的 Unicode 输出逐字节往返。[PE10-PTY-EVIDENCE-01](docs/fix-ledger.md#pe10-pty-evidence-01)
+
 宫殿 ID 在写入元数据前统一校验且失败无残留。[PE10-PALACE-INPUT-01](docs/fix-ledger.md#pe10-palace-input-01)
 
 参数错误日志拒绝任意原始值与未验证标识。[PE10-LOG-VALUES-01](docs/fix-ledger.md#pe10-log-values-01)
@@ -20,7 +22,7 @@ CLI 拒绝缺失参数与登录时被忽略的运行选项。[PE10-INPUT-01](doc
 
 真实 Git 多块补丁验证混合换行与行号漂移。[PE10-HUNKS-01](docs/fix-ledger.md#pe10-hunks-01)
 
-流式 Unicode 分片与真实 PTY 跨缓冲边界保持原字节。[PE10-UTF8-01](docs/fix-ledger.md#pe10-utf8-01)
+流式 Unicode 分片与真实 PTY 分段写入保持原字节。[PE10-UTF8-01](docs/fix-ledger.md#pe10-utf8-01)
 
 续传用量以宽整数参考值验证饱和累加与超窗聚合。[PE10-COUNTERS-01](docs/fix-ledger.md#pe10-counters-01)
 
