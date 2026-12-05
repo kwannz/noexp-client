@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-CLI, 2026-12-05.** Added the `noexp` binary inside the existing server crate. Login, status, diagnose, prompts and JSONL RPC share the application runtime, account, approvals, message queue and native drivers. RPC supports steering, follow-ups, approval resolution and cancellation, keeps stdout parseable, waits for run cleanup and preserves the selected checkout across prompts. [Ledger](fix-ledger.md#p9-cli)
+
 - **P8-STRUCTURE, 2026-12-05.** Shared pi launch/bridge setup, bounded worker results, direct command dispatch and JSONL tool codecs. Restored the 256-token side-chat boundary, literal tool text and fanout diagnostics after auditing the handoff patch. Retained strict manual desktop protocol parsers after reproducing compatibility regressions in the proposed serde conversion. [Ledger](fix-ledger.md#p8-structure)
 
 - **P8-FORMAL-DOC, 2026-12-05.** Documented the formal verification command, native-tool requirements and all 22 enforced checks. [Ledger](fix-ledger.md#p8-formal-doc)

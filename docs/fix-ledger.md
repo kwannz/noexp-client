@@ -2607,3 +2607,15 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 接手快照的三路只读审查发现侧聊 token 余量翻倍、工具结果文本被误当附件丢弃、fanout 错误日志丢失，以及 serde 改写改变了严格协议边界。保留原有手工协议解析器，撤回有兼容性差异的两份解析器改写。修复另一个实际失败：并行任务 panic 后结果不能从返回列表消失，群聊与委派现在保留该任务的失败结果。桌面取消也等待正在读取的目标缓存释放，再完整清空窗口与快照归属；回归 `cancellation_waits_for_cached_target_readers_and_invalidates_targets` 在修复前确实失败，避免合并锁之后取消跳过失效处理。
 
 回归先在快照上失败，修复后通过：`pi::runner::tests::bounded_workers_keep_a_result_for_a_panicking_worker`、`pi::side_chat::boundary_tests::side_reference_keeps_the_256_token_instruction_boundary`、`computer::driver::boundary_tests::action_reply_rejects_malformed_shapes_counts_and_evidence`、`computer::protocol::tests::window_sharing_indicator_is_filtered_before_window_validation` 和 `crates/store/tests/p8_jsonl_tool_text.rs`。检查直接执行实际解析器、Tokio 任务及 JSONL 编解码器，未替换被测对象。完整门禁与未测环境见 `overhaul-execution.md`；审查过程与失败日志保留在 `bench/results/overhaul/`。
+
+<a id="p9-cli"></a>
+
+### P9-CLI：共享内核命令行与 JSONL RPC
+
+来源：Phase 9 同内核 CLI/RPC 交付项。`noexp` 是现有 `server` crate 的第二个二进制，`default-run = "server"` 保留原 HTTP 启动行为；未新增 crate。登录、状态和诊断调用既有服务；提示、Steer、FollowUp、ResolveAsk 和 Cancel 使用相同 pi 运行时、消息队列、审批和 OpenSSH 入口。原生上下文复用 ego lite、cua-driver 和唯一 App Key。输出事件保留 RunEvent 契约，日志统一写 stderr，EOF 待审批默认取消，退出前取消并等待运行资源释放。
+
+显式本地 Yolo 通过现有 Git worktree 和权限入口建立安全检查点。连续 RPC 提示保留工作树；初版重复应用命令行 cwd 导致第二次 Yolo 提示重绑并撞上同名工作树，`rpc_explicit_yolo_uses_a_real_dedicated_worktree` 已实际复现失败，改为只在建立会话时应用命令行默认值。后续显式参数仍通过相同应用守卫。
+
+验证：`crates/server/tests/cli_rpc.rs` 直接运行 CLI 二进制、真实 pi、SQLite 和 Git，只将不可在本机运行的外部模型网关替换为真实环回 HTTP 协议对端。覆盖帮助不打开存储、参数/空状态/锁失败、真实提示和 RPC、网关失败、取消归还进程、交互审批先阻止后真正写文件、EOF 取消审批、Steer 进入下一次模型请求、FollowUp 持久化及连续提示上下文。基线无 noexp 二进制目标；工作树重绑回归有修复前失败证据。测试不改三个不可变黑盒契约，不访问用户钥匙串或真实 SSH 主机。真实远端 SSH 和真实账号登录由整合验收按外部环境条件单独记录。
+
+额外变异验证：临时恢复原 stdout 日志出口后，`binary_prompt_and_rpc_stream_real_gateway_answers` 因输出混入日志确实失败；恢复 stderr 后通过。该变异未保留。定向测试在 `--features test-gateway` 下 12/12 通过，日志脱敏回归通过，严格 22 项检查与 `RUSTFLAGS="-D warnings"` 检查通过。

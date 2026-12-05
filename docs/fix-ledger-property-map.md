@@ -1,6 +1,6 @@
 # 修复台账全量处置与属性测试映射表（Phase 8A + 后续整合）
 
-> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`328 / 328`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
+> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`329 / 329`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
 
 ## 1. 提取口径与双向对账说明
 
@@ -11,24 +11,24 @@
   - `static`（**`35` 条**）：由 `node scripts/check.mjs --strict`（22 项阻断级静态门禁）、`scripts/metrics.mjs`、`rustfmt` 或编译期特性门禁在构建/提交前静态阻断的架构与治理约束。
   - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；**表中统一指向当前磁盘上真实存在、继续承接其用户态保证的黑盒契约或静态门禁**，零幽灵路径。
 
-Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条，当前合计 328 条。
+Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条，当前合计 329 条，包含 Phase 9 的 `P9-CLI`。
 
 ## 2. 分类汇总统计
 
 | 统计维度 | 桶 / 类别名称 | 条目数 |
 |---|---|---:|
 | 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 77 |
-| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 181 |
+| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 182 |
 | 处置桶 `static` | `pnpm check` 22 项阻断规则与代码预算门禁 | 35 |
 | 处置桶 `retired` | 随旧内核/旧迁移删除退役（由现存契约或门禁承接） | 35 |
-| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **328** |
+| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **329** |
 
 | 类别编号 | 十大 Bug 类别 | 条目数 | Phase 8 核心属性测试套件 |
 |---|---|---:|---|
 | 1 | 类别 1：数据库 Schema 与配置隔离 | 15 | `crates/store/src/migrations/tests.rs`、`crates/store/tests/integration_cases/global_search.rs` |
 | 2 | 类别 2：流式传输、SSE/WS 与网关拒答 | 19 | `crates/net/tests/ledger_net_props.rs` |
 | 3 | 类别 3：上下文计量、压缩与附件 | 26 | `crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/kernel_contract.rs` |
-| 4 | 类别 4：运行生命周期、取消与资源清理 | 23 | `crates/app/tests/kernel_contract.rs`、`tests/props/run-contract.test.mjs` |
+| 4 | 类别 4：运行生命周期、取消与资源清理 | 24 | `crates/app/tests/kernel_contract.rs`、`tests/props/run-contract.test.mjs` |
 | 5 | 类别 5：并发、顺序与前端竞态 | 15 | `tests/props/run-store.prop.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 6 | 类别 6：安全、沙箱隔离、SSRF 与脱敏 | 35 | `crates/kernel/tests/ledger_redact_props.rs`、`crates/core/tests/ledger_security_props.rs` |
 | 7 | 类别 7：密钥、系统钥匙串与 OAuth 生命周期 | 14 | `crates/store/tests/ledger_secrets_props.rs` |
@@ -36,7 +36,7 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 9 | 类别 9：UI 状态、GTM 恢复、斜杠命令、草稿、LAN 与三语 i18n | 91 | `tests/props/ledger-ui-props.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 10 | 类别 10：架构边界与治理规则 | 57 | `scripts/check.mjs`（22/22 阻断门禁）、`scripts/metrics.mjs` |
 
-## 3. 全量 328 条台账逐项处置映射表
+## 3. 全量 329 条台账逐项处置映射表
 
 | 台账编号 | 类别 | 处置桶 | 验证载体（磁盘实存文件 `::` 测试或门禁标识） | 处置与不变量说明 |
 |---|---:|---|---|---|
@@ -368,3 +368,4 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `P8-EVENT-META` | 10 | `static` | `crates/kernel/src/events.rs::RunEvent::run_meta`、`crates/kernel/src/run_phase_formal_tests.rs::formal_mirror_run_phase_producer_4step_exhaustive` | 编译器拒绝未分类新事件；真实编译变异先通过、修复后 E0004，现有事件穷举不变 |
 | `P8-FORMAL-DOC` | 10 | `static` | `tests/packaging-and-docs.test.mjs::A-10` | 包管理命令与 README 文档同步；原生形式化工具缺失如实报告 |
 | `P8-STRUCTURE` | 10 | `contract` | `crates/app/src/pi/runner.rs::bounded_workers_keep_a_result_for_a_panicking_worker`、`crates/store/tests/p8_jsonl_tool_text.rs::tool_results_keep_file_markup_in_every_text_block`、`crates/app/tests/kernel_contract.rs` | 共享启动与编解码保持既有行为；异常任务不丢结果，工具文本不丢内容，协议严格解析不退化 |
+| `P9-CLI` | 4 | `contract` | `crates/server/tests/cli_rpc.rs::rpc_cancel_reclaims_the_actual_pi_process`、`crates/server/tests/cli_rpc.rs::rpc_resolve_ask_controls_real_file_write_and_rejects_unknown_request`、`crates/server/tests/cli_rpc.rs::rpc_explicit_yolo_uses_a_real_dedicated_worktree` | 真实二进制、pi 与临时 SQLite/Git 覆盖 CLI/RPC 四态、审批、队列和运行清理 |

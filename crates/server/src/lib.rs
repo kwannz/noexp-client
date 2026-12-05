@@ -1,8 +1,9 @@
 //! 职责：HTTP/LAN 双模服务壳入口，负责单实例锁获取、监听端口与局域网发现绑定、路由装载以及优雅关闭（含调度器与 `PiRuntime` 回收）。
-//! 边界与依赖：位于 `crates/server`，依赖 `app`、`kernel` 与 `axum`，严禁挂载桌面原生 `ComputerDriver`。
+//! 边界与依赖：位于 `crates/server`，依赖 `app`、`kernel` 与 `axum`，HTTP 路由严禁挂载桌面原生 `ComputerDriver`；本地 CLI 复用原生组装根。
 //! 核心不变量/约束：默认仅绑定 `127.0.0.1` 环回地址；`shutdown()` 同步终止调度器、`PiProcessPool` 及 `PiGatewayProxy`，最后释放单实例锁。
 
 pub mod auth;
+pub mod cli;
 pub mod middleware;
 pub mod preview;
 pub mod routes;
