@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-WORKFLOW-DRAFT-01, 2026-12-06.** 工作流迟到刷新保留未保存计划。[台账](fix-ledger.md#pe10-workflow-draft-01)
+
 - **PE10-SSH-REFUSAL-01, 2026-12-06.** SSH 主机密钥最终拒绝写回权威运行态且重载不丢失。[台账](fix-ledger.md#pe10-ssh-refusal-01)
 
 - **PE10-DELEGATE-BARRIER-01, 2026-12-06.** 委派并发基准等待两个真实请求到达后再控制回复顺序。[台账](fix-ledger.md#pe10-delegate-barrier-01)

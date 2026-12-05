@@ -113,8 +113,9 @@ async function runWorkflowUi(t, deferApproval = false) {
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-workflow-run-"));
   const gateway = await createGateway();
-  let server, client, browser, heldApproval, interceptionError;
+  let server, client, browser, heldApproval, heldRefresh, interceptionError;
   t.after(() => cleanupResources([
+    () => heldRefresh ? page.call("Fetch.continueResponse", { requestId: heldRefresh.requestId }) : undefined,
     () => heldApproval ? page.call("Fetch.continueResponse", { requestId: heldApproval.requestId }) : undefined,
     () => browser?.stop(),
     () => client?.close(),
@@ -139,9 +140,9 @@ async function runWorkflowUi(t, deferApproval = false) {
   page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text));
   page.on("Network.requestWillBeSent", ({ requestId, request }) => {
     if (!request.url.endsWith("/api/command") || !request.postData) return;
-    const { cmd } = JSON.parse(request.postData);
+    const { cmd, args } = JSON.parse(request.postData);
     commandIds.add(requestId);
-    commands.push({ requestId, cmd, event: "sent", at: Date.now() });
+    commands.push({ requestId, cmd, ...(cmd === "save_workflow_plan" ? { args } : {}), event: "sent", at: Date.now() });
   });
   page.on("Network.responseReceived", ({ requestId, response }) => {
     if (commandIds.has(requestId)) commands.push({ requestId, event: "response", status: response.status, at: Date.now() });
@@ -294,11 +295,36 @@ async function runWorkflowUi(t, deferApproval = false) {
     await recordWorkflowFailure(page, client, conv.id, error).catch((diagnosticError) => console.error("Workflow evidence failed", diagnosticError));
     throw error;
   }
+  // PE10-WORKFLOW-DRAFT-01: hold a real refresh after the approved plan is visible.
+  // Its delayed response must not reset edits made while it was in flight.
+  const stopRefreshInterception = page.on("Fetch.requestPaused", (event) => {
+    const command = event.request.postData ? JSON.parse(event.request.postData) : null;
+    if (command?.cmd === "get_workflow_state" && !heldRefresh) heldRefresh = event;
+    else page.call("Fetch.continueResponse", { requestId: event.requestId }).catch((error) => { interceptionError = error; });
+  });
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+  await clickElement(page, '[data-testid="workflow-plan-section"] > div:first-child button');
+  await until(() => heldRefresh, "the actual workflow refresh is held at the response boundary");
+  assert.equal(heldRefresh.responseStatusCode, 200);
   await typeIn('[data-testid="workflow-summary-input"]', " and tab order");
   await until(async () => (await text()).includes("You changed the plan. Save it and approve it again"), "An unsaved edit blocks the run with a reason");
   assert.equal(await disabled("workflow-run-approved"), true);
-  await clickElement(page, '[data-testid="workflow-save-button"]');
-  await until(async () => (await stage()) === "awaiting_approval", "Saving the edit sends the plan back to review");
+  const refreshNetworkId = heldRefresh.networkId;
+  await page.call("Fetch.continueResponse", { requestId: heldRefresh.requestId });
+  heldRefresh = null;
+  await page.call("Fetch.disable");
+  stopRefreshInterception();
+  await until(() => commands.some((command) => command.requestId === refreshNetworkId && command.event === "finished"), "the held refresh has completed");
+  await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert.equal(interceptionError, undefined);
+  try {
+    assert.ok((await js('document.querySelector(\'[data-testid="workflow-summary-input"]\').value')).endsWith(" and tab order"), "a late refresh cannot erase unsaved plan edits");
+    await clickElement(page, '[data-testid="workflow-save-button"]');
+    await until(async () => (await stage()) === "awaiting_approval", "Saving the edit sends the plan back to review");
+  } catch (error) {
+    await recordWorkflowFailure(page, client, conv.id, error, { commands, errors }).catch((diagnosticError) => console.error("Workflow save evidence failed", diagnosticError));
+    throw error;
+  }
   assert.equal(runRequests().length, 2, "no extra run was started");
   assert.deepEqual(errors, []);
 }

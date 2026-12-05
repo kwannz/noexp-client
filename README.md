@@ -1,5 +1,7 @@
 # noexp
 
+工作流迟到刷新保留未保存计划。[PE10-WORKFLOW-DRAFT-01](docs/fix-ledger.md#pe10-workflow-draft-01)
+
 SSH 主机密钥最终拒绝写回权威运行态且重载不丢失。[PE10-SSH-REFUSAL-01](docs/fix-ledger.md#pe10-ssh-refusal-01)
 
 委派并发基准等待两个真实请求到达后再控制回复顺序。[PE10-DELEGATE-BARRIER-01](docs/fix-ledger.md#pe10-delegate-barrier-01)

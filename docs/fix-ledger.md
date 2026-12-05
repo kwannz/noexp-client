@@ -3426,3 +3426,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-SSH-REFUSAL-01：SSH 主机密钥最终拒绝写回权威运行态且重载不丢失
 
 来源：PE10-INTEGRATION-01。真实本机 sshd 轮换主机密钥并拒绝确认，新增 list/reload 断言复现后端仍返回最初 OpenSSH 错误。SshManager 在生命周期锁中仅替换同一初始失败，避免覆盖后续连接状态；前端测试等待最终 SSH-032 而非提前匹配中间 host key 文本。13 项真实 SSH 测试通过。
+
+
+<a id="pe10-workflow-draft-01"></a>
+
+### PE10-WORKFLOW-DRAFT-01：工作流迟到刷新保留未保存计划
+
+来源：PE10-INTEGRATION-01。真实应用中延迟 get_workflow_state 响应会将用户新编辑覆盖成旧计划。先在 CDP 响应边界暂停真实 HTTP 刷新，编辑后放行，两条应用用例均稳定失败；草稿只在会话切换或未修改时采纳服务端快照，同会话已修改内容保留，保存仍走原版本校验。修复后完整工作流测试 4/4 通过，typecheck 通过。

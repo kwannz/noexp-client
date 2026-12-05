@@ -3,7 +3,7 @@
  * 边界与依赖：复用 `@/ui/EntityDrawer`、`./PlanApprovalCard` 与 `./store`，支持独立抽屉与 `TasksHubDrawer` 嵌入页签，零跨 `features/` 依赖。
  * 核心不变量/约束：审批前若草稿有改动先落库再按最新 `updatedAt` 批准；执行已批计划时不触发 `onWorkflowChanged` 重载聊天以免流式首帧重复追加。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowRight, Bot, Check, CheckCircle2, Clock, ExternalLink,
   FileCode2, GitBranch, ListChecks, Loader2, Play, Plug, Plus, RefreshCw,
@@ -106,6 +106,9 @@ export function WorkflowDrawer({
   const activeWorkflow = conversationId ? (workflowByConversation[conversationId] ?? null) : null;
   const [summaryDraft, setSummaryDraft] = useState("");
   const [stepsDraft, setStepsDraft] = useState<WorkflowPlanStep[]>([]);
+  const draftBase = useRef<{ conversationId: string | null; workflow: WorkflowState | null }>({
+    conversationId: null, workflow: null,
+  });
   const [newStepTitle, setNewStepTitle] = useState("");
   const [newStepVerify, setNewStepVerify] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -120,10 +123,16 @@ export function WorkflowDrawer({
   }, [open, conversationId, refreshBackgroundJobs, refreshWorkflow]);
 
   useEffect(() => {
-    if (!conversationId || !activeWorkflow) { setSummaryDraft(""); setStepsDraft([]); return; }
-    setSummaryDraft(activeWorkflow.summary);
-    setStepsDraft(activeWorkflow.steps);
-  }, [conversationId, activeWorkflow]);
+    const previous = draftBase.current;
+    if (previous.conversationId === conversationId && previous.workflow === activeWorkflow) return;
+    const keepDraft = previous.conversationId === conversationId
+      && isWorkflowDraftDirty(previous.workflow, summaryDraft, stepsDraft);
+    draftBase.current = { conversationId, workflow: activeWorkflow };
+    if (!keepDraft) {
+      setSummaryDraft(activeWorkflow?.summary ?? "");
+      setStepsDraft(activeWorkflow?.steps ?? []);
+    }
+  }, [conversationId, activeWorkflow, summaryDraft, stepsDraft]);
 
   useEffect(() => {
     if (!open) return;
