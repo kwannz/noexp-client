@@ -312,7 +312,21 @@ impl RunEvent {
             Self::Done(p) => Some((p.run_id.as_str(), p.seq)),
             Self::Error(p) => Some((p.run_id.as_str(), p.seq)),
             Self::UsageUpdate(p) => Some((p.run_id.as_str(), p.seq)),
-            _ => None,
+            Self::AskRequired(_)
+            | Self::AskResolved(_)
+            | Self::BrowserSpaceUpdated(_)
+            | Self::SshStatusUpdated(_)
+            | Self::MemoryRemembered(_)
+            | Self::BackgroundTaskUpdated(_)
+            | Self::TerminalStreamChunk(_)
+            | Self::QueueUpdated(_)
+            | Self::ConversationTitleUpdated(_)
+            | Self::ConversationWorkspaceCreated(_)
+            | Self::ComputerControl(_)
+            | Self::GroupRound(_)
+            | Self::CompactionStart(_)
+            | Self::CompactionEnd(_)
+            | Self::AccountSignIn(_) => None,
         }
     }
     pub fn run_id(&self) -> Option<&str> {

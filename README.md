@@ -1,5 +1,7 @@
 # noexp
 
+Phase 8 integration restores exhaustive classification of run-event metadata. Adding an event now requires an explicit decision about its run ID and sequence. See [P8-EVENT-META](docs/fix-ledger.md#p8-event-meta) and the [Phase 8/9 execution record](docs/overhaul-execution.md) for verification status.
+
 **noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, Computer Use desktop automation (`cua-driver`), OpenSSH remote execution, and MCP stdio plugins.
 
 Isolated Chromium tests retain their five-second shutdown deadline and fail on real forced termination. POSIX cleanup now distinguishes already-exited processes from live processes and discovers the owned tree even when browser debugging is unresponsive; see [NC-CL-10-BROWSER-03](docs/fix-ledger.md#nc-cl-10-browser-03) for real regressions and platform limits.

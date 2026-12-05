@@ -1,5 +1,13 @@
 # 问题台账
 
+<a id="p8-event-meta"></a>
+
+### P8-EVENT-META：新增运行事件必须显式决定序列归属
+
+Phase 8B 的 `RunEvent::run_meta` 用通配分支处理非运行事件，新增事件可能未经审查就失去 `run_id` / `seq`。改为逐一列出全部非运行事件，现有事件行为不变。
+
+验证直接编译生产模块：临时加入 `AuditUnclassified(RunDeltaPayload)` 时，原实现错误地编译通过；修复后同一变异以 `E0004` 失败。移除变异后，`cargo test -p kernel --lib events::formal_tests --locked` 的两项穷举检查通过。日志位于 `bench/results/overhaul/p8-meta-{mutation-before,mutation-after,tests}.log`。这是编译期约束，无新增界面或外部操作；整合门禁另记于 `overhaul-execution.md`。
+
 ## 本轮追踪索引
 
 本轮按现行范围登记 16 个需求编号（ACCT-01、GC-01、GC-02 为 2026-12-02 新增），覆盖用户附件 A–E、关联侧聊和最终交付。下表把已有问题编号对应到需求，以便找到复现与修补记录。每个需求的开发余项、验收余项和实证仅在同一张交付表维护。[当前范围](repair-plan.md#current-scope) · [实现契约](repair-plan.md#current-contract) · [验收口径](integration-progress.md#current-acceptance) · [当前交付状态](integration-progress.md#current-status)
