@@ -2471,6 +2471,7 @@ dependencies = [
 name = "net"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "async-trait",
  "axum",
  "base64 0.22.1",

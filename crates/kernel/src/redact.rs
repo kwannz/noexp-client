@@ -4,6 +4,8 @@
 
 #![allow(unexpected_cfgs)]
 
+use std::borrow::Cow;
+
 const REDACTED: &str = "[REDACTED]";
 const TOKEN_PREFIXES: &[&str] = &["sk-", "ghp_", "gho_", "github_pat_"];
 const MIN_TOKEN_BODY: usize = 6;
@@ -82,10 +84,11 @@ const PRIVATE_KEY_END: &str = "-----END ";
 
 /// Replaces every recognised secret token, PEM private key block, AWS key id, and secret assignment with `[REDACTED]`.
 pub fn redact(raw: &str) -> String {
-    let s = redact_private_key_blocks(raw);
-    let s = redact_prefixed_tokens(&s);
-    let s = redact_aws_key_ids(&s);
-    redact_secret_assignments(&s)
+    let tokens = redact_token_spans(raw);
+    match redact_secret_assignments(&tokens) {
+        Cow::Borrowed(_) => tokens.into_owned(),
+        Cow::Owned(out) => out,
+    }
 }
 
 /// Redacts JSONL log records field-by-field (decoding string escapes before matching) and plain lines as text.
@@ -310,49 +313,38 @@ pub(crate) fn classify_aws_key_span(bytes: &[u8], pos: usize) -> Option<(usize, 
     .then_some((pos, end))
 }
 
-fn redact_private_key_blocks(input: &str) -> String {
+fn redact_token_spans(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let (mut cursor, mut copied) = (0usize, 0usize);
-    while let Some(rel) = find_subslice(&bytes[cursor..], PRIVATE_KEY_BEGIN.as_bytes()) {
-        let begin = cursor + rel;
-        match classify_private_key_block_end(bytes, begin) {
-            Err(next) => cursor = next,
-            Ok(end) => {
-                out.push_str(&input[copied..begin]);
-                out.push_str(REDACTED);
-                cursor = end;
-                copied = end;
-            }
-        }
-    }
-    out.push_str(&input[copied..]);
-    out
-}
-
-fn redact_spans(input: &str, matcher: fn(&[u8], usize) -> Option<(usize, usize)>) -> String {
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out = String::new();
     let (mut i, mut copied) = (0usize, 0usize);
     while i < bytes.len() {
-        if let Some((keep_to, end)) = matcher(bytes, i) {
+        let span = match bytes[i] {
+            b'-' if bytes[i..].starts_with(PRIVATE_KEY_BEGIN.as_bytes()) => {
+                classify_private_key_block_end(bytes, i)
+                    .ok()
+                    .map(|end| (i, end))
+            }
+            b's' | b'g' | b'b' | b'B' => classify_prefixed_token_span(bytes, i),
+            b'A' => classify_aws_key_span(bytes, i),
+            _ => None,
+        };
+        if let Some((keep_to, end)) = span {
+            if copied == 0 {
+                out.reserve(input.len());
+            }
             out.push_str(&input[copied..keep_to]);
             out.push_str(REDACTED);
             (i, copied) = (end, end);
-            continue;
+        } else {
+            i += 1;
         }
-        i += 1;
     }
-    out.push_str(&input[copied..]);
-    out
-}
-
-fn redact_prefixed_tokens(input: &str) -> String {
-    redact_spans(input, classify_prefixed_token_span)
-}
-
-fn redact_aws_key_ids(input: &str) -> String {
-    redact_spans(input, classify_aws_key_span)
+    if copied == 0 {
+        Cow::Borrowed(input)
+    } else {
+        out.push_str(&input[copied..]);
+        Cow::Owned(out)
+    }
 }
 
 /// Lower-cased segments of `name`, split on `_`, `-`, `.`, spaces and camelCase humps
@@ -517,9 +509,9 @@ fn secret_value_span(input: &str, sep: usize, name: &str) -> Option<std::ops::Ra
     (!value.is_empty() && !value.starts_with(REDACTED)).then_some(start..end)
 }
 
-fn redact_secret_assignments(input: &str) -> String {
+fn redact_secret_assignments(input: &str) -> Cow<'_, str> {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out = String::new();
     let (mut i, mut copied) = (0usize, 0usize);
     while i < bytes.len() {
         if !matches!(bytes[i], b'=' | b':') {
@@ -546,13 +538,20 @@ fn redact_secret_assignments(input: &str) -> String {
             i += 1;
             continue;
         };
+        if copied == 0 {
+            out.reserve(input.len());
+        }
         out.push_str(&input[copied..span.start]);
         out.push_str(REDACTED);
         copied = span.end;
         i = span.end.max(i + 1);
     }
-    out.push_str(&input[copied.min(bytes.len())..]);
-    out
+    if copied == 0 {
+        Cow::Borrowed(input)
+    } else {
+        out.push_str(&input[copied..]);
+        Cow::Owned(out)
+    }
 }
 
 #[cfg(test)]

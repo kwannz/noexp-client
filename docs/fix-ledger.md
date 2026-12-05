@@ -3307,3 +3307,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-SEARCH-01：搜索命中集留在 SQLite，消除动态参数上限和 Rust 重复拷贝
 
 来源：PE10-INTEGRATION-01。16400 命中回归先失败于 too many SQL variables，修复后通过。保留已有 prepare_cached 和列投影，用单个参数的物化命中集及已建工作区所有者索引回查；空命中从 hits 驱动避免全表扫描。原有 Unicode、工作区继承、短词、属性对照和基准四项通过；同机 2048 会话 p50 19.50ms→15.71ms，空结果 8.9µs→22.1µs，完整数据见报告。
+
+
+<a id="pe10-redact-01"></a>
+
+### PE10-REDACT-01：单趟扫描令牌并合并已知秘密的重叠区间
+
+来源：PE10-INTEGRATION-01。先复现重叠秘密残留字节和替换标记被再次处理。复用 regex 已锁定的 aho-corasick 自动机，按终点保序合并区间，不缓存凭据或自动机，不增加传递依赖。kernel 三类令牌共用一趟扫描，未命中分支不复制正文，赋值规则独立保留以防语义退化。512 例重叠 Unicode 属性测试、kernel 全套和 52 项 Responses 回归通过；同机基准原始数据保留。

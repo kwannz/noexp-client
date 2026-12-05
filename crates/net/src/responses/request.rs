@@ -225,13 +225,45 @@ pub(crate) fn collect_secret_material(creds: &GatewayCredentials, run_token: &st
 }
 
 pub(crate) fn scrub_secrets(input: &str, secrets: &[&str]) -> String {
-    secrets.iter().fold(input.to_owned(), |acc, &s| {
-        if !s.is_empty() && acc.contains(s) {
-            acc.replace(s, "[REDACTED]")
-        } else {
-            acc
+    let patterns: Vec<_> = secrets.iter().copied().filter(|s| !s.is_empty()).collect();
+    if patterns.is_empty() {
+        return input.to_owned();
+    }
+    let matcher = match aho_corasick::AhoCorasick::new(patterns) {
+        Ok(matcher) => matcher,
+        Err(_) => {
+            tracing::warn!(
+                code = "NET-001",
+                reason = "redaction_pattern_capacity",
+                "Diagnostic withheld because secret matching could not be prepared"
+            );
+            return "[REDACTED]".into();
         }
-    })
+    };
+    // Standard matches arrive by end offset. Coalesce backwards until no older
+    // interval overlaps: each interval is pushed/popped at most once, with no sort.
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    for found in matcher.find_overlapping_iter(input) {
+        let mut span = found.start()..found.end();
+        while spans
+            .last()
+            .is_some_and(|previous| previous.end > span.start)
+        {
+            span.start = span
+                .start
+                .min(spans.pop().expect("last interval exists").start);
+        }
+        spans.push(span);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut copied = 0;
+    for span in spans {
+        out.push_str(&input[copied..span.start]);
+        out.push_str("[REDACTED]");
+        copied = span.end;
+    }
+    out.push_str(&input[copied..]);
+    out
 }
 
 #[cfg(test)]

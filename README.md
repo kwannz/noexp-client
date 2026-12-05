@@ -1,5 +1,7 @@
 # noexp
 
+单趟扫描令牌并合并已知秘密的重叠区间。[PE10-REDACT-01](docs/fix-ledger.md#pe10-redact-01)
+
 搜索命中集留在 SQLite，消除动态参数上限和 Rust 重复拷贝。[PE10-SEARCH-01](docs/fix-ledger.md#pe10-search-01)
 
 并发恢复队列只领取并登记首条消息。[CODE-AUDIT-01-QUEUE](docs/fix-ledger.md#code-audit-01-queue)

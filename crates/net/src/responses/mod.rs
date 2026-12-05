@@ -479,3 +479,6 @@ async fn wait<F: std::future::Future>(
         output=&mut future=>Wait::Ready(output),
     }
 }
+
+#[cfg(test)]
+mod scrub_tests;
