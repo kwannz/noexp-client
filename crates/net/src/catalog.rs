@@ -26,13 +26,25 @@ struct Directory {
     data: Vec<Entry>,
 }
 
-/// One `GET /v1/models` entry. NOEXP sends `id`, `object`, `created`, `owned_by`, `type` and
-/// `display_name`; only the three fields below carry anything the product uses.
+/// Optional capability fields override the legacy published metadata. An explicit
+/// null is authoritative; only an absent field may use the legacy publication.
 #[derive(Deserialize)]
 struct Entry {
     id: String,
     owned_by: Option<String>,
     display_name: Option<String>,
+    #[serde(default, deserialize_with = "present_field")]
+    context_window: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present_field")]
+    max_context_window: Option<Option<u32>>,
+}
+
+fn present_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// Image models are served at `/v1/images/*`, which the product does not implement.
@@ -42,9 +54,20 @@ fn is_chat_model(id: &str) -> bool {
     !id.trim().is_empty() && !id.starts_with(IMAGE_MODEL_PREFIX)
 }
 
-fn chat_model(entry: Entry) -> ModelSpec {
-    let context_window = published_context_window(&entry.id);
-    ModelSpec {
+fn chat_model(entry: Entry) -> AppResult<ModelSpec> {
+    let context_window = entry
+        .context_window
+        .or(entry.max_context_window)
+        .unwrap_or_else(|| published_context_window(&entry.id));
+    if context_window == Some(0)
+        || entry.max_context_window == Some(Some(0))
+        || matches!((context_window, entry.max_context_window), (Some(context), Some(Some(max))) if context > max)
+    {
+        return Err(AppError::Gateway(
+            "Invalid model directory context window".into(),
+        ));
+    }
+    Ok(ModelSpec {
         name: match entry.display_name {
             Some(name) if !name.trim().is_empty() => name,
             Some(_) | None => entry.id.clone(),
@@ -57,7 +80,7 @@ fn chat_model(entry: Entry) -> ModelSpec {
         is_estimated: context_window.is_none(),
         supported_efforts: published_reasoning_efforts(&entry.id),
         id: entry.id,
-    }
+    })
 }
 
 /// Reads the live NOEXP directory and returns its chat models in directory order.
@@ -99,7 +122,7 @@ pub(crate) async fn discover(
         .into_iter()
         .filter(|entry| is_chat_model(&entry.id))
         .map(chat_model)
-        .collect();
+        .collect::<AppResult<_>>()?;
     if models.is_empty() {
         return Err(AppError::coded(
             "NET-011",
