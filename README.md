@@ -1,5 +1,7 @@
 # noexp
 
+SSH 主机密钥最终拒绝写回权威运行态且重载不丢失。[PE10-SSH-REFUSAL-01](docs/fix-ledger.md#pe10-ssh-refusal-01)
+
 委派并发基准等待两个真实请求到达后再控制回复顺序。[PE10-DELEGATE-BARRIER-01](docs/fix-ledger.md#pe10-delegate-barrier-01)
 
 跨平台测试辅助项遵循所属测试的编译条件。[PE10-CROSS-TEST-01](docs/fix-ledger.md#pe10-cross-test-01)

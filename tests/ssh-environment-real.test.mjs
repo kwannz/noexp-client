@@ -362,7 +362,10 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       await ipc.resolveAsk({ requestId: ask.requestId, approved: false });
       await assert.rejects(retry, /SSH-032/);
       assert.equal(await readFile(sshd.knownHosts, "utf8"), before, "the stored key is unchanged");
-      const refused = await until(() => host().lastError?.includes("host key") && host(), "the refusal reaches the host through the status feed");
+      const authoritative = (await ipc.listSshProfiles()).find((p) => p.id === host().id);
+      assert.match(authoritative.lastError, /SSH-032/, "the final refusal is retained by the backend");
+      await ssh().load();
+      const refused = await until(() => host().lastError?.includes("SSH-032") && host(), "the final refusal reaches the host through the status feed and reload");
       const panel = render(ui.RemoteHostPanel, { host: refused, onOpenPreview() {} });
       assert.ok(panel.includes("The host key of"), "the refusal is shown on the host");
     });

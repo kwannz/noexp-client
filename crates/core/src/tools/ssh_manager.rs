@@ -447,6 +447,27 @@ impl SshManager {
         }
     }
 
+    /// Replace the initial transport failure with the outcome of its host-key approval.
+    /// A newer connection state must not be overwritten by an older approval response.
+    pub async fn finish_connect_failure(
+        &self,
+        profile_id: &str,
+        expected_error: &str,
+        error: &AppError,
+    ) -> AppResult<SshHostSummary> {
+        let _lifecycle = self.runtime.lock_profile(profile_id).await;
+        let cfg = self.store.get_ssh_profile(profile_id)?;
+        let snapshot = self.runtime.snapshot(profile_id);
+        if matches!(snapshot.state, SshConnectionState::Failed { .. })
+            && snapshot.last_error.as_deref() == Some(expected_error)
+        {
+            self.runtime.mark_failed(profile_id, error.to_string());
+        }
+        let summary = self.summary_from_runtime(&cfg, None, None);
+        self.emit_summary(&summary);
+        Ok(summary)
+    }
+
     pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
         let _lifecycle = self.runtime.lock_profile(profile_id).await;
         self.disconnect_host(&self.store.get_ssh_profile(profile_id)?)

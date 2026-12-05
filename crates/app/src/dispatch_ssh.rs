@@ -202,6 +202,7 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
         let first = self.ssh.connect_profile(profile_id, read_only_mode).await;
+        let initial_error = first.as_ref().err().map(ToString::to_string);
         let final_attempt = if first.as_ref().is_err_and(|e| host_key_refusal(e).is_some()) {
             let alias = self.ssh.get_profile(profile_id).await?.alias;
             self.run_with_host_key_trust(first, &alias, "", None, sink, || {
@@ -214,8 +215,11 @@ impl AppContext {
         match final_attempt {
             Ok(profile) => Self::emit_ssh_summary(Ok(profile), sink),
             Err(err) => {
-                if let Ok(mut updated) = self.ssh.get_profile(profile_id).await {
-                    updated.last_error = Some(err.to_string());
+                if let Some(initial_error) = initial_error {
+                    let updated = self
+                        .ssh
+                        .finish_connect_failure(profile_id, &initial_error, &err)
+                        .await?;
                     sink.emit(RunEvent::SshStatusUpdated(updated));
                 }
                 Err(err)

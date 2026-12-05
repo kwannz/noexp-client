@@ -3419,3 +3419,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-DELEGATE-BARRIER-01：委派并发基准等待两个真实请求到达后再控制回复顺序
 
 来源：PE10-INTEGRATION-01。H3 原先 B 的 150ms 回复可能早于另一个冷启动 worker 请求，造成真实并发误报。协议对端使用有界十秒双请求屏障，只有第二请求实际到达才开始 150/700ms 回复；串行执行仍超时失败。所有原有重叠、逆序完成、调用顺序和 verifier 断言保持；现有真实基准回归已通过。
+
+
+<a id="pe10-ssh-refusal-01"></a>
+
+### PE10-SSH-REFUSAL-01：SSH 主机密钥最终拒绝写回权威运行态且重载不丢失
+
+来源：PE10-INTEGRATION-01。真实本机 sshd 轮换主机密钥并拒绝确认，新增 list/reload 断言复现后端仍返回最初 OpenSSH 错误。SshManager 在生命周期锁中仅替换同一初始失败，避免覆盖后续连接状态；前端测试等待最终 SSH-032 而非提前匹配中间 host key 文本。13 项真实 SSH 测试通过。
