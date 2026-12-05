@@ -3,6 +3,7 @@
 //! 核心不变量：连接状态与清理结果来自真实系统，凭据不写入应用日志。
 
 pub mod binary;
+mod cleanup;
 pub mod client;
 pub mod config;
 pub mod forward;

@@ -1,3 +1,6 @@
+//! 职责：为真实 SSH 回归创建隔离的本机 sshd、密钥和显式配置。
+//! 边界与依赖：测试专用，生产代码原样连接真实套接字，不访问用户 SSH 配置。
+//! 核心不变量：所有探测与清理只针对本 fixture 的监听器、会话和连接。
 #![allow(dead_code)] // Each test binary uses its own subset of the fixture.
 
 use std::{
@@ -142,23 +145,10 @@ impl LocalSshd {
 
     /// Process id of the fixture alias's OpenSSH ControlMaster, read from `ssh -O check`.
     pub fn master_pid(&self) -> Option<u32> {
-        let output = Command::new("ssh")
-            .args(
-                self.executor
-                    .build_control_args("check", &self.host().alias),
-            )
-            .stdin(Stdio::null())
-            .output()
-            .expect("run ssh -O check");
-        if !output.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&output.stderr);
-        let (_, rest) = text.split_once("pid=")?;
-        rest.split(|c: char| !c.is_ascii_digit())
-            .next()?
-            .parse()
-            .ok()
+        master_pid_at(
+            &control_socket_path_for(self.executor.socket_dir(), &self.host().alias),
+            &self.host().alias,
+        )
     }
 
     /// Kills the ControlMaster with SIGKILL, as a crashed client or dropped link would.
@@ -178,6 +168,38 @@ impl LocalSshd {
             std::thread::sleep(Duration::from_millis(20));
         }
         pid
+    }
+
+    pub fn session_pids(&self) -> Vec<u32> {
+        let Some(listener) = &self.listener else {
+            return Vec::new();
+        };
+        let output = Command::new("ps")
+            .args(["-axo", "pid=,ppid="])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let rows: Vec<(u32, u32)> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split_whitespace();
+                Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+            })
+            .collect();
+        let mut owned = std::collections::HashSet::from([listener.id()]);
+        loop {
+            let before = owned.len();
+            for (pid, parent) in &rows {
+                if owned.contains(parent) {
+                    owned.insert(*pid);
+                }
+            }
+            if before == owned.len() {
+                break;
+            }
+        }
+        owned.remove(&listener.id());
+        owned.into_iter().collect()
     }
 
     pub fn known_hosts(&self) -> PathBuf {
@@ -202,6 +224,22 @@ impl LocalSshd {
             remote_dir: None,
         }
     }
+}
+
+/// Reads the actual OpenSSH master PID at an explicitly owned test socket.
+pub fn master_pid_at(socket: &Path, alias: &str) -> Option<u32> {
+    let output = Command::new("ssh")
+        .args(["-F", "/dev/null", "-O", "check", "-S"])
+        .arg(socket)
+        .arg(alias)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ssh -O check");
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stderr);
+    text.split_once("pid=")?.1.split_once(')')?.0.parse().ok()
 }
 
 /// Whether a process id is alive (not exited and not a zombie), read from real `ps`.

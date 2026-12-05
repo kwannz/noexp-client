@@ -11,13 +11,12 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use tokio::sync::watch;
 
+use super::cleanup::{MasterCleanupGuard, RunningJob};
 use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
 use crate::ssh::forward::{format_local_forward_spec, pick_local_forward_port};
-use crate::ssh::remote_job::{
-    stop_remote_jobs_script, wrap_remote_command, RemoteJobs, SSH_CANCELLED_REMOTE_STOPPED,
-};
+use crate::ssh::remote_job::{wrap_remote_command, RemoteJobs, SSH_CANCELLED_REMOTE_STOPPED};
 use kernel::{
     AppError, AppResult, ErrorClass, SshConfigAlias, SshDriver, SshHostConfig, SshHostState,
     SshPortForward, SshRawOutput,
@@ -90,194 +89,6 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
-}
-
-/// Ensures every ControlMaster socket opened by this `SystemSshExecutor` instance is closed
-/// cleanly via `ssh -O exit` when the executor drops on app exit (Section 6.8 Pitfall 3).
-#[derive(Debug)]
-struct MasterCleanupGuard {
-    binary: String,
-    socket_dir: PathBuf,
-    config_path: Option<PathBuf>,
-    active_aliases: Mutex<HashMap<String, Option<super::master::OwnedMaster>>>,
-    jobs: RemoteJobs,
-}
-
-impl MasterCleanupGuard {
-    /// `ssh` arguments that run the stop script for `job_ids` over the alias's existing master
-    /// (`ControlMaster=no`: never becomes a new master; bounded by a short connect timeout).
-    fn stop_jobs_args(&self, alias: &str, job_ids: &[String]) -> Vec<String> {
-        let sock = control_socket_path_for(&self.socket_dir, alias);
-        let mut args: Vec<String> = [
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "ConnectTimeout=3",
-        ]
-        .map(String::from)
-        .to_vec();
-        if let Some(cfg_path) = self.config_path.as_ref().filter(|p| p.exists()) {
-            args.extend(["-F".to_string(), cfg_path.to_string_lossy().into_owned()]);
-        }
-        args.extend([
-            "-o".to_string(),
-            "ControlMaster=no".to_string(),
-            "-o".to_string(),
-            format!("ControlPath={}", sock.to_string_lossy()),
-            "--".to_string(),
-            alias.to_string(),
-            stop_remote_jobs_script(job_ids),
-        ]);
-        args
-    }
-
-    /// Stops remote commands whose command future was dropped while they ran (task aborted or
-    /// app closing), blocking for at most a few seconds.
-    fn stop_jobs_blocking(&self, alias: &str, job_ids: &[String]) {
-        let spec = ProcessSpec::new(&self.binary).args(self.stop_jobs_args(alias, job_ids));
-        let stopped = process::run_blocking(spec, Some(Duration::from_secs(4)))
-            .map(|out| out.status.success());
-        if !matches!(stopped, Ok(true)) {
-            tracing::warn!(
-                module = "SSH",
-                code = kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
-                alias = %alias,
-                jobs = job_ids.len(),
-                "Could not confirm remote SSH commands stopped on app exit; they may still be running"
-            );
-        }
-    }
-
-    fn track(&self, alias: &str, owner: Option<super::master::OwnedMaster>) {
-        let mut guard = self
-            .active_aliases
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let entry = guard.entry(alias.to_string()).or_insert(None);
-        if owner.is_some() {
-            *entry = owner;
-        }
-    }
-
-    fn untrack(&self, alias: &str) {
-        let mut guard = self
-            .active_aliases
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.remove(alias);
-    }
-}
-
-impl Drop for MasterCleanupGuard {
-    fn drop(&mut self) {
-        if !platform_supports_control_master() {
-            return;
-        }
-        let aliases: Vec<_> = {
-            let mut guard = self
-                .active_aliases
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.drain().collect()
-        };
-        for (alias, owner) in aliases {
-            let sock = control_socket_path_for(&self.socket_dir, &alias);
-            let Some(owner) = owner else {
-                if sock.exists() {
-                    tracing::error!(
-                        module = "SSH",
-                        code = "SSH-014",
-                        alias = %alias,
-                        "SSH master identity was not established; retained its control socket without signaling an unknown process"
-                    );
-                }
-                continue;
-            };
-            match owner.is_current(&sock) {
-                Ok(true) => {
-                    let spec = ProcessSpec::new(&self.binary)
-                        .args(["-O", "exit", "-S"])
-                        .arg(&sock)
-                        .arg("--")
-                        .arg(&alias);
-                    if let Err(err) = process::run_blocking(spec, Some(Duration::from_millis(500)))
-                    {
-                        tracing::debug!(
-                            module = "SSH",
-                            code = "SSH-014",
-                            alias = %alias,
-                            error = %err,
-                            "Bounded ssh -O exit failed during executor drop"
-                        );
-                    }
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::error!(
-                        module = "SSH",
-                        code = "SSH-014",
-                        alias = %alias,
-                        error = %error,
-                        "Cannot inspect SSH master ownership during cleanup"
-                    );
-                    continue;
-                }
-            }
-            match owner.finish_shutdown(&sock) {
-                Ok(true) => {
-                    tracing::warn!(
-                        module = "SSH",
-                        code = "SSH-014",
-                        alias = %alias,
-                        "Terminated the owned SSH master after its control exit did not finish"
-                    )
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::error!(
-                        module = "SSH",
-                        code = "SSH-014",
-                        alias = %alias,
-                        error = %error,
-                        "Could not confirm owned SSH master cleanup"
-                    )
-                }
-            }
-        }
-    }
-}
-
-/// Records one remote command as running on its alias until the command future ends. A future
-/// dropped before its command settled (task aborted, app closing) stops the remote group.
-struct RunningJob {
-    cleanup: Arc<MasterCleanupGuard>,
-    alias: String,
-    job_id: String,
-    settled: bool,
-}
-
-impl RunningJob {
-    fn start(cleanup: &Arc<MasterCleanupGuard>, alias: &str, job_id: &str) -> Self {
-        cleanup.jobs.start(alias, job_id);
-        Self {
-            cleanup: Arc::clone(cleanup),
-            alias: alias.to_string(),
-            job_id: job_id.to_string(),
-            settled: false,
-        }
-    }
-}
-
-impl Drop for RunningJob {
-    fn drop(&mut self) {
-        if !self.settled {
-            self.cleanup
-                .stop_jobs_blocking(&self.alias, std::slice::from_ref(&self.job_id));
-        }
-        self.cleanup.jobs.finish(&self.alias, &self.job_id);
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -559,6 +370,10 @@ impl SystemSshExecutor {
 
 #[async_trait]
 impl SshDriver for SystemSshExecutor {
+    fn shutdown(&self) -> AppResult<()> {
+        self.cleanup.shutdown()
+    }
+
     fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
         let Some(ref path) = self.config_path else {
             return Ok(Vec::new());
@@ -723,14 +538,14 @@ impl SshDriver for SystemSshExecutor {
         {
             Ok(output) => {
                 job.settled = true;
-                output
+                Ok(output)
             }
             Err(err @ ProcessError::Spawn { .. }) => {
                 job.settled = true;
-                return Err(AppError::Ssh(format!(
+                Err(AppError::Ssh(format!(
                     "Failed to launch SSH binary '{}': {err}",
                     self.binary
-                )));
+                )))
             }
             Err(ProcessError::TimedOut { .. }) => {
                 let stopped = self
@@ -742,11 +557,11 @@ impl SshDriver for SystemSshExecutor {
                 } else {
                     "the remote command may still be running"
                 };
-                return Err(AppError::Ssh(format!(
+                Err(AppError::Ssh(format!(
                     "SSH command timed out after {}ms on {}; {remote}",
                     timeout.as_millis(),
                     host.alias
-                )));
+                )))
             }
             Err(ProcessError::Cancelled { .. }) => {
                 let stopped = self
@@ -759,20 +574,32 @@ impl SshDriver for SystemSshExecutor {
                     SSH_CANCELLED_REMOTE_WARNING
                 };
                 tracing::info!(module = "SSH", code = "SSH-013", alias = %host.alias, "{notice}");
-                return Err(AppError::Cancelled(format!(
+                Err(AppError::Cancelled(format!(
                     "{notice} [host: {}]",
                     host.alias
-                )));
+                )))
             }
             Err(err) => {
                 job.settled = true;
-                return Err(AppError::Ssh(format!("SSH process wait failed: {err}")));
+                Err(AppError::Ssh(format!("SSH process wait failed: {err}")))
             }
         };
 
-        if use_mux && output.status.success() {
-            self.track_master(&host.alias).await?;
+        if use_mux {
+            if let Err(error) = self.track_master(&host.alias).await {
+                if output.is_ok() {
+                    return Err(error);
+                }
+                tracing::warn!(
+                    module = "SSH",
+                    code = %error.code(),
+                    alias = %host.alias,
+                    error = %error,
+                    "SSH ownership remains unconfirmed after the command failed"
+                );
+            }
         }
+        let output = output?;
 
         let duration_ms = started.elapsed().as_millis() as u64;
         let exit_code = output.status.code().unwrap_or(-1);

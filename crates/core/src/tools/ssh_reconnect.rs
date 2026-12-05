@@ -113,6 +113,18 @@ impl SshRuntimeRegistry {
     pub(super) fn commands(&self, profile_id: &str) -> Arc<CommandGroup> {
         Arc::clone(&self.lock().entry(profile_id.into()).or_default().commands)
     }
+    pub(super) fn profile_ids(&self) -> Vec<String> {
+        // Capture live admission gates before host records: a first command may have
+        // passed require_open but not yet inserted its command group.
+        let gates = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        let mut ids: std::collections::HashSet<_> = gates
+            .iter()
+            .filter(|(_, gate)| gate.strong_count() > 0)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.extend(self.lock().keys().cloned());
+        ids.into_iter().collect()
+    }
     pub fn snapshot(&self, profile_id: &str) -> SshHostRuntimeSnapshot {
         match self.lock().get(profile_id) {
             Some(e) => SshHostRuntimeSnapshot {

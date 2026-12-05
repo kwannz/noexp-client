@@ -158,15 +158,18 @@ impl StartedServer {
         if let Some(scheduler) = self.scheduler.take() {
             scheduler.shutdown().await;
         }
+        let cleanup = self.ctx.shutdown().await;
         let outcome = match self.join_handle.take() {
-            Some(handle) => handle
-                .await
-                .map_err(|err| AppError::Internal(format!("HTTP shell task join failed: {err}")))?,
+            Some(handle) => match handle.await {
+                Ok(outcome) => outcome,
+                Err(error) => Err(AppError::Internal(format!(
+                    "HTTP shell task join failed: {error}"
+                ))),
+            },
             None => Ok(()),
         };
-        self.ctx.pi.shutdown().await;
         self._instance_lock = None;
-        outcome
+        outcome.and(cleanup)
     }
 }
 

@@ -30,6 +30,7 @@ pub mod memory_router;
 pub mod pi;
 pub mod preview;
 pub mod scheduler;
+mod shutdown;
 pub mod startup_cleanup;
 pub mod wiring;
 mod workspace_context;

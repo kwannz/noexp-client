@@ -2856,3 +2856,17 @@ RED：`bench/results/overhaul/p9-context-role-red.log` 与 `final-bench-context-
 S1 内嵌全量测试在 390px SSH 切换场景收到 `Inspected target navigated or closed`。此前同一最终产品提交的独立全量 532 项 Node 测试通过。检查发现该场景把 `Page.reload` 的命令确认当作加载完成，旧文档中的同一主机文本可提前满足下一条断言，随后点击与文档替换竞态。原失败日志没有保留确切 CDP 命令，不将这一竞态冒充原异常的唯一确定归因。
 
 新增真实 Chromium + HTTP 回归暂缓第二份文档响应，证明旧流程在响应仍被扣留时已经继续。共享验收 helper 现在按顶层 frame 与新 loader 的实际 load 事件等待；四处显式导航统一使用它，不吞 CDP 错误，不放宽原断言或 15 秒等待上限。RED：`bench/results/overhaul/p9-navigation-red.log`；GREEN：`p9-navigation-green.log` 14/14 与 `p9-navigation-cleanup-green.log` 1/1。
+
+<a id="ssh-shutdown-01"></a>
+
+### SSH-SHUTDOWN-01：外壳退出显式关闭 SSH，保留上下文副本也不泄漏
+
+来源：最终全量测试虽通过，进程审计仍观察到 `cli_hardening` 所属的三组本机 SSH 会话。真实 TCP 对端定位出三条已双重派生的客户端 master。RPC 退出只关闭 pi 和终端，另一个 `AppContext` 副本延迟了 SSH Drop；临时目录已被删除，Drop 无法核对控制 socket，因而正确拒绝向未知所有者发信号。这是缺失显式关闭边界，不应通过放宽身份检查修复。
+
+各外壳现在复用 `AppContext::shutdown`，沿用既有终端与 pi 关闭入口，另显式执行 SSH 关闭。SSH 先禁止新命令和重连入场，取消并等待已登记命令实际结束，再复用同一受管 master 清理实现。清理失败保留登记并记录错误，调用者可重试。两个上下文副本的关闭共用异步锁，避免分别持有不同主机 gate 的反序死锁。HTTP 外壳先完成上述取消与关闭，再等待在途 handler，保证 handler 不会等待尚未取消的命令。此处不扩大既有 pi 关闭接口对活动运行的保证。
+
+首次普通 SSH 命令也可能隐式创建 master。原实现只在命令成功时登记归属，真实 `exit 7` 及取消回归均重现泄漏；现在成功、失败、超时和取消在实际命令完成后统一登记，且仍处于管理器的完成租约内。登记失败保留已有归属，成功命令返回该错误；原命令已失败时保留原错误并另记归属错误。
+
+回归位于 `crates/server/tests/cli_shutdown_ssh.rs`，七条测试使用真实 pi、本机 sshd、临时 SQLite 和 TCP 转发，覆盖正常完成、EOF、取消、错误、仍暂停的 master、双主机并发关闭及在途 HTTP 请求。测试保留上下文副本，确认 master PID、远端命令、服务端会话及转发端口退出；关闭后连接和命令拒绝重新入场，配置仍在。初始泄漏、并发死锁、HTTP drain 顺序以及首次命令失败/取消均先获得真实 RED；最终该目标 7/7、既有 CLI 23/23、core SSH 14/14、drivers SSH 16/16 通过。日志和输出报告见 `bench/results/overhaul/workers/ssh-lifecycle/bench/results/ssh-session-leak/acceptance.md`。
+
+原观察到的九个进程在调查期间自行消失，没有对它们发送信号；已保存原始出生身份、所属 runner、TCP 对端和最终空进程列表。`ControlPersist` 到期是可能原因，未经证明。原生执行平台为 macOS arm64；Linux、Windows、真实远端 SSH 未测，缺少 `NOEXP_ACCEPT_SSH_HOST`。桌面实际 Quit 与完整集成门禁由根集成分支另行验收，不能用本轮定向结果代替。

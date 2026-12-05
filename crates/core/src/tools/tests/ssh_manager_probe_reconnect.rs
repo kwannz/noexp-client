@@ -1,3 +1,6 @@
+//! 职责：验证主机探测缓存与重连状态机的调用边界。
+//! 边界与依赖：测试专用端口只覆盖原有计数场景；真实退出由本机 sshd 套件验证。
+//! 核心不变量：未覆盖的能力显式失败，不把端口计数测试当作真实 SSH 生命周期证据。
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -11,6 +14,10 @@ struct CountingSshDriver {
 
 #[async_trait]
 impl SshDriver for CountingSshDriver {
+    fn shutdown(&self) -> AppResult<()> {
+        unreachable!("shutdown is outside this probe-only test")
+    }
+
     async fn forward_port(
         &self,
         _host: &kernel::SshHostConfig,
@@ -211,6 +218,10 @@ struct FlakyReconnectDriver {
 
 #[async_trait]
 impl SshDriver for FlakyReconnectDriver {
+    fn shutdown(&self) -> AppResult<()> {
+        unreachable!("shutdown is outside this reconnect-only test")
+    }
+
     fn list_config_aliases(&self) -> kernel::AppResult<Vec<kernel::SshConfigAlias>> {
         unreachable!("list_config_aliases is outside this test")
     }
