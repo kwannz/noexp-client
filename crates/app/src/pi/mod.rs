@@ -3,6 +3,7 @@
 //! 核心不变量/约束：外部调用方仅通过 `PiRuntime` 与只读探针访问 `pi` 能力，不暴露内部子进程句柄或单回合 Bearer 令牌。
 
 pub(crate) mod bridge;
+mod bridge_context;
 mod bridge_tools;
 pub(crate) mod compaction;
 pub(crate) mod config;

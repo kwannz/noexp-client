@@ -597,6 +597,8 @@ define_commands! {
         let _ctx = ctx;
         drivers::open_https_url(&page.url()).await?
     }, desktop_only;
+    #[serde(rename_all = "camelCase")] direct "list_workspace_mentions", ListWorkspaceMentions { conversation_id: String } => |ctx| ctx.list_workspace_mentions(&conversation_id).await?;
+    #[serde(rename_all = "camelCase")] direct "read_workspace_mention", ReadWorkspaceMention { conversation_id: String, target: MentionTarget } => |ctx| ctx.read_workspace_mention(&conversation_id, target).await?;
     #[serde(rename_all = "camelCase")] direct "list_workspace_entries", ListWorkspaceEntries {
         conversation_id: String,
         #[serde(default)] #[ts(optional = nullable)] rel_dir: Option<String>,

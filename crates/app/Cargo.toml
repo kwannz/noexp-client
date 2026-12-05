@@ -9,6 +9,7 @@ test-gateway = ["net/test-gateway"]
 gray = ["kernel/gray-gateway"]
 
 [dependencies]
+glob = "0.3"
 base64 = "0.22"
 chrono = "0.4"
 core = { path = "../core" }

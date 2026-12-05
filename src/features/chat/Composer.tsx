@@ -13,7 +13,8 @@ import type {
   Attachment, BrowserSpaceState, GroupBot, PermissionMode, ReasoningEffort, RunPhase, Skill,
 } from "@/core/bindings";
 import { parseCompactCommand } from "@/core/compaction";
-import { describeAppError } from "@/core/errors";
+import { describeAppError, describeErrorSummary } from "@/core/errors";
+import { ipc } from "@/core/transport";
 import { useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { findComposerTrigger, matchesSkillQuery, mergeSkillIntoDraft, type ComposerTrigger } from "@/core/skillHelpers";
@@ -23,9 +24,10 @@ import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { Badge, Button, Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { AtMentionMenu, type MentionItem } from "@/features/chat/AtMentionMenu";
-import { processAttachmentFiles, readFileAsAttachment, type FileLike } from "@/features/chat/attachments";
+import { processAttachmentFiles, readFileAsAttachment, workspaceFileAttachment, type FileLike } from "@/features/chat/attachments";
 import { ComposerActions } from "@/features/chat/ComposerActions";
 import { composerCommands, findDraftCommand } from "@/features/chat/composerCommands";
+import { useWorkspaceMentions, workspaceMentionItems, fuzzyScore } from "./workspaceMentions";
 import { useMcpMentionTools } from "@/features/chat/mcpMentions";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
@@ -154,12 +156,18 @@ export function Composer({
     [onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow],
   );
   const mcp = useMcpMentionTools(trigger?.marker === "@");
+  const workspace = useWorkspaceMentions(conversationId, Boolean(workspaceFolder), trigger?.marker === "@");
+  const mentionOwner = useRef(conversationId);
+  mentionOwner.current = conversationId;
+  const [readingMention, setReadingMention] = useState(false);
+  const mentionRequest = useRef(0);
+  useEffect(() => { mentionRequest.current += 1; setReadingMention(false); }, [conversationId]);
 
   const mentionItems = useMemo<MentionItem[]>(() => {
     if (!trigger) return [];
     const q = trigger.query.toLowerCase();
     const skillToItem = (p: Skill): MentionItem => ({
-      id: `preset:${p.id}`, group: "skills", kind: "preset", label: p.title, subtitle: p.subtitle, badge: t("composer.mentionGroup.skills"), preset: p,
+      id: `preset:${p.id}`, group: "skills", kind: "preset", label: p.title, subtitle: p.subtitle, badge: t("composer.mentionGroup.skills"), preset: p, target: { kind: "skill", id: p.id },
     });
     if (trigger.marker === "/") {
       return [
@@ -177,7 +185,7 @@ export function Composer({
       })),
       ...M6_ROLE_CARDS.map((card): MentionItem => {
         const name = t(card.nameKey);
-        return { id: `role:${card.roleId}`, group: "roles", kind: "role", label: name, subtitle: t(card.descKey), badge: t(card.capsKey), roleToken: formatAtomicRoleToken(name) };
+        return { id: `role:${card.roleId}`, group: "roles", kind: "role", label: name, subtitle: t(card.descKey), badge: t(card.capsKey), roleToken: formatAtomicRoleToken(name), target: { kind: "role", id: card.roleId } };
       }),
       ...presets.map(skillToItem),
       ...spaces.map((s, i): MentionItem => ({
@@ -189,17 +197,23 @@ export function Composer({
       },
       ...mcp.tools.map((tool): MentionItem => ({
         id: `mcp:${tool.modelName}`, group: "tools", kind: "mcp", label: tool.modelName,
-        subtitle: tool.description ? `${tool.pluginName} · ${tool.description}` : tool.pluginName, badge: t("composer.mentionKind.mcp"), insertText: tool.modelName,
+        subtitle: tool.description ? `${tool.pluginName} · ${tool.description}` : tool.pluginName, badge: t("composer.mentionKind.mcp"), insertText: tool.modelName, target: { kind: "mcpTool", name: tool.modelName },
       })),
     ];
-    return q ? list.filter((item) => `${item.id} ${item.label} ${item.subtitle} ${item.badge}`.toLowerCase().includes(q)) : list;
-  }, [trigger, value, commands, groupBots, presets, spaces, enableBrowser, mcp.tools, t]);
+    const matched = q ? list.filter((item) => fuzzyScore(q, `${item.id} ${item.label} ${item.subtitle}`) !== null) : list;
+    return [...(workspaceFolder ? workspaceMentionItems(workspace.targets, q, t) : []), ...matched];
+  }, [trigger, value, commands, groupBots, presets, spaces, enableBrowser, mcp.tools, workspace.targets, workspaceFolder, t]);
 
   const mcpStatus = trigger?.marker !== "@" ? null
     : mcp.error ? { text: t("composer.mcpError", { error: describeAppError(mcp.error, t).summary }), onRetry: mcp.retry }
       : mcp.loading ? { text: t("composer.mcpLoading") }
         : mcp.tools.length === 0 ? { text: t("composer.mcpEmpty") } : null;
-  const mcpPending = trigger?.marker === "@" && (mcp.loading || mcp.error != null);
+  const workspaceStatus = trigger?.marker !== "@" ? null
+    : workspace.error ? { text: describeAppError(workspace.error, t).summary, onRetry: workspace.retry }
+      : readingMention ? { text: t("composer.mentionReading") }
+        : workspace.loading ? { text: t("composer.mentionLoading") }
+          : workspace.truncated ? { text: t("composer.mentionTruncated") } : null;
+  const mcpPending = trigger?.marker === "@" && (mcp.loading || mcp.error != null || workspace.loading || workspace.error != null);
   const menuShown = trigger !== null && (mentionItems.length > 0 || trigger.marker === "/" || mcpPending);
 
   useEffect(() => {
@@ -221,6 +235,25 @@ export function Composer({
     const after = value.slice(token.end);
     const focusAt = (pos: number) => requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(pos, pos); });
 
+    if ((item.kind === "file" || item.kind === "folder" || item.kind === "diff") && item.target && conversationId) {
+      if (readingMention) return;
+      const owner = conversationId;
+      const request = ++mentionRequest.current;
+      onChange(`${strippedBefore}${after}`);
+      focusAt(strippedBefore.length);
+      setReadingMention(true);
+      setAttachmentError(null);
+      void ipc.readWorkspaceMention(owner, item.target).then(async (file) => {
+        if (mentionOwner.current !== owner || mentionRequest.current !== request) return;
+        const attachment = workspaceFileAttachment(file, t);
+        const result = await processAttachmentFiles([{ name: file.relPath, type: "text/plain", size: attachment.sizeBytes }], attachments, async () => attachment);
+        if (mentionOwner.current !== owner || mentionRequest.current !== request) return;
+        if (result.errors.length) { setAttachmentError(result.errors.join(" ")); return; }
+        onAddAttachments(result.accepted);
+      }).catch((err: unknown) => { if (mentionOwner.current === owner && mentionRequest.current === request) setAttachmentError(describeErrorSummary(err, t)); })
+        .finally(() => { if (mentionOwner.current === owner && mentionRequest.current === request) setReadingMention(false); });
+      return;
+    }
     const insertText = item.insertText ?? (item.kind === "role" || item.kind === "member" ? item.roleToken : undefined);
     if (insertText) {
       const inserted = `${strippedBefore}${insertText}${item.kind === "mcp" && /^\s/.test(after) ? "" : " "}`;
@@ -276,6 +309,7 @@ export function Composer({
   };
 
   const submitDraft = (send: () => void) => {
+    if (readingMention) return;
     const found = findDraftCommand(value, commands, resolvedRef.current?.selectionStart ?? value.length);
     if (!found || found.command.sentWithDraft) { send(); return; }
     setTrigger(null);
@@ -338,7 +372,7 @@ export function Composer({
         {menuShown && trigger && (
           <AtMentionMenu id={menuId} title={t(trigger.marker === "/" ? "composer.slashHeader" : "composer.mentionHeader")}
             emptyLabel={trigger.marker === "/" ? t("composer.slashEmpty") : undefined}
-            items={mentionItems} activeIndex={mentionIndex} onHoverIndex={setMentionIndex} onSelect={applyMentionItem} status={mcpStatus} />
+            items={mentionItems} activeIndex={mentionIndex} onHoverIndex={setMentionIndex} onSelect={applyMentionItem} status={workspaceStatus ?? mcpStatus} />
         )}
 
         {attachmentError && (
@@ -520,6 +554,7 @@ export function Composer({
                   </button>
                 </Badge>
               )}
+              {readingMention && <span role="status" className="text-xs text-ink-muted">{t("composer.mentionReading")} <button type="button" onClick={() => { mentionRequest.current += 1; setReadingMention(false); }}>{t("common.cancel")}</button></span>}
               {commandNotice && (
                 <span role="status" className="inline-flex items-center gap-1 text-[10.5px] text-ink-secondary">
                   <span className="truncate max-w-[240px]">{commandNotice}</span>
@@ -568,7 +603,7 @@ export function Composer({
                   </button>
                 </div>
               ) : (
-                <button key="send-btn" type="button" disabled={!hasContent} onClick={() => submitDraft(onSend)}
+                <button key="send-btn" type="button" disabled={!hasContent || readingMention} onClick={() => submitDraft(onSend)}
                   title={gatewayConfigured ? t("composer.sendMessageAria") : t("chat.gatewayRequiredSend")} aria-label={t("composer.sendMessageAria")}
                   className={cn(
                     "inline-flex items-center justify-center h-8 w-8 rounded-full hover:opacity-90 disabled:hover:opacity-100 disabled:bg-elevated disabled:text-ink-muted disabled:border-transparent duration-fast active:scale-[0.95] animate-icon-morph focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",

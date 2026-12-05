@@ -1,3 +1,6 @@
+//! 职责：汇总跨模块共享的契约类型、事件与能力端口。
+//! 边界与依赖：仅包含公共数据与接口；实现由各能力模块提供。
+//! 核心不变量：共享契约不依赖应用或驱动实现，64 位数值导出为 number。
 pub mod account;
 pub mod computer;
 mod context_settings;
@@ -6,6 +9,7 @@ pub mod env;
 pub mod error;
 pub mod events;
 pub mod group;
+mod mentions;
 pub mod pi;
 pub mod ports;
 mod redact;
@@ -35,6 +39,7 @@ pub use events::{
     MAX_HONORED_RETRY_AFTER,
 };
 pub use group::*;
+pub use mentions::{MentionTarget, WorkspaceMentionIndex};
 pub use pi::*;
 pub use ports::{
     BrowserDriver, CredentialProvider, HealthProbe, MemoryStore, ModelClient, SandboxAvailability,

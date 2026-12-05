@@ -2607,3 +2607,11 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 接手快照的三路只读审查发现侧聊 token 余量翻倍、工具结果文本被误当附件丢弃、fanout 错误日志丢失，以及 serde 改写改变了严格协议边界。保留原有手工协议解析器，撤回有兼容性差异的两份解析器改写。修复另一个实际失败：并行任务 panic 后结果不能从返回列表消失，群聊与委派现在保留该任务的失败结果。桌面取消也等待正在读取的目标缓存释放，再完整清空窗口与快照归属；回归 `cancellation_waits_for_cached_target_readers_and_invalidates_targets` 在修复前确实失败，避免合并锁之后取消跳过失效处理。
 
 回归先在快照上失败，修复后通过：`pi::runner::tests::bounded_workers_keep_a_result_for_a_panicking_worker`、`pi::side_chat::boundary_tests::side_reference_keeps_the_256_token_instruction_boundary`、`computer::driver::boundary_tests::action_reply_rejects_malformed_shapes_counts_and_evidence`、`computer::protocol::tests::window_sharing_indicator_is_filtered_before_window_validation` 和 `crates/store/tests/p8_jsonl_tool_text.rs`。检查直接执行实际解析器、Tokio 任务及 JSONL 编解码器，未替换被测对象。完整门禁与未测环境见 `overhaul-execution.md`；审查过程与失败日志保留在 `bench/results/overhaul/`。
+
+### P9-MENTIONS — 工作区提及与按文件加载指令
+
+- 出处：Phase 9 交付项 3。
+- 问题：输入框不能模糊选择工作区文件、目录与当前差异，pi 文件上下文缺少按路径加载的项目指令。
+- 修复：共享 MentionTarget 与真实文件索引；文件/目录清单/差异走受保护读取并作为附件；现有 stdio 上下文桥按文件加载工作区内祖先 AGENTS.md 与 .noexp/rules/*.md。
+- 边界：不跟随链接，不读取敏感路径，索引 10,000 项显式截断；附件与匹配指令各限 32 KiB，超限拒绝且给出原因。
+- 验证：`crates/app/tests/p9_workspace_mentions.rs`、`tests/p9-workspace-mentions.test.mjs`、`tests/p9-workspace-mentions-real.test.mjs`；包含真实 pi 动态规则与 Chromium 选择/取消/失败。

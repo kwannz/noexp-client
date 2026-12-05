@@ -242,6 +242,8 @@ export function createIpc(call: CommandInvoker) {
     deleteWorkTask: (taskId: string) => call({ cmd: "delete_work_task", args: { taskId } }),
     browseLocalDirectories: (path: string | null = null) => call({ cmd: "browse_local_directories", args: { path } }),
     pickNativeFolder: () => call({ cmd: "pick_native_folder" }),
+    listWorkspaceMentions: (conversationId: string) => call({ cmd: "list_workspace_mentions", args: { conversationId } }),
+    readWorkspaceMention: (conversationId: string, target: A<"read_workspace_mention">["target"]) => call({ cmd: "read_workspace_mention", args: { conversationId, target } }),
     listWorkspaceEntries: (conversationId: string, relDir: string | null, committed: boolean | null = null) =>
       call({ cmd: "list_workspace_entries", args: { conversationId, relDir, committed } }),
     readWorkspaceFile: (conversationId: string, relPath: string, committed: boolean | null = null) =>

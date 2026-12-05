@@ -347,3 +347,17 @@ Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/en
 | Delegated sub-task result missing | Diagnostics delegated sub-run tree | `TOL` logs for delegation outcome |
 | Conversations or settings missing | `STO-*` error code | Database migration version |
 | Button click has no effect | Whether the command reached `IPC` or `SRV` logs | Otherwise check `UI` logs |
+
+### 工作区上下文提及（P9-MENTIONS）
+
+绑定文件夹后，在输入框键入 `@` 可模糊选择文件、目录或 `@diff` / `@git`。
+`@file:` 与 `@folder:` 可限定候选类型。文件附加当前内容；目录附加递归路径清单；
+差异附加真实 Git 工作区改动。选择时重新读取，敏感路径、符号链接和超过 32 KiB
+的上下文会明确拒绝；取消读取不会追加附件。索引最多 10,000 项并显示截断提示。
+
+文件进入 pi 上下文时，每次重新加载绑定工作区内从根目录到文件所在目录的
+`AGENTS.md`，以及 `.noexp/rules/*.md` 中匹配的规则。规则可用 frontmatter
+`globs: ["src/**/*.rs", "tests/**/*.rs"]`（JSON 字符串数组），也可用逗号分隔
+字符串或 YAML 的逐行 `-` 列表；`paths` 是 `globs` 的同义键。无 glob 的规则
+应用于所有文件，匹配区分大小写，`*` 不跨目录，`**` 匹配任意层目录。
+这些文本保持不可信内容边界，不授予工具权限。模式语法复用 [glob](https://docs.rs/glob/latest/glob/struct.Pattern.html)。

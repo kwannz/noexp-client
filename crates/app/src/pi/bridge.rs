@@ -10,10 +10,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
-use core::context::{
-    format_recalled_memories_block, recall_mounted_memories, DEFAULT_RECALL_BUDGET_TOKENS,
-    DEFAULT_RECALL_LIMIT,
-};
 use core::guard::mode_policy::{
     evaluate_mode_policy, mode_allows, require_ssh_command_mode, M5Action, ModeCapability,
     ModePolicyContext, SubsystemAction,
@@ -32,8 +28,8 @@ use kernel::pi::{
 };
 use kernel::{
     AppError, AppResult, AskDecision, AskKind, AskRequest, BrowserAction, BrowserDriver,
-    ComputerDriver, EventSink, MemoryStore, ModelClient, PermissionMode, RiskCategory, RuleLayer,
-    RunEvent, RunPhase, SshExecRequest, WorkspaceHost,
+    ComputerDriver, EventSink, ModelClient, PermissionMode, RiskCategory, RuleLayer, RunEvent,
+    RunPhase, SshExecRequest, WorkspaceHost,
 };
 use serde_json::{json, Value};
 use store::SqliteStore;
@@ -907,63 +903,6 @@ impl PiTurnBridgeContext {
             "Unrecognized tool '{}' blocked by fail-closed policy",
             parsed.tool_name
         ))
-    }
-
-    async fn handle_recall_context(&self, payload: &Value) -> AppResult<Value> {
-        if payload
-            .get("hasUntrustedToolOutput")
-            .and_then(Value::as_bool)
-            == Some(true)
-        {
-            self.mark_tainted_by_untrusted();
-        }
-        let query = self
-            .recall_query_override
-            .as_deref()
-            .or_else(|| payload.get("query").and_then(Value::as_str))
-            .map(str::trim)
-            .unwrap_or("");
-        if query.is_empty() {
-            return Ok(json!({}));
-        }
-
-        let target_palaces: Vec<String> = if let Some(ref bot_palace) = self.group_bot_palace_id {
-            vec![bot_palace.clone()]
-        } else {
-            let bot_palaces: HashSet<String> = self
-                .store
-                .list_group_bots(&self.conversation_id)?
-                .into_iter()
-                .filter_map(|b| b.palace_id)
-                .collect();
-            self.store
-                .list_conversation_palaces(&self.conversation_id)?
-                .into_iter()
-                .filter(|m| !bot_palaces.contains(&m.palace_id))
-                .map(|m| m.palace_id)
-                .collect()
-        };
-        if target_palaces.is_empty() {
-            return Ok(json!({}));
-        }
-
-        let conv = self.store.get_conversation(&self.conversation_id)?;
-        let cutoff = super::side_chat::ForkMemoryCutoff::for_conversation(&self.store, &conv)?;
-        let mut hits = recall_mounted_memories(
-            &target_palaces,
-            self.memory.as_ref() as &dyn MemoryStore,
-            query,
-            None,
-            DEFAULT_RECALL_BUDGET_TOKENS,
-            DEFAULT_RECALL_LIMIT,
-        )
-        .await?;
-        hits.retain(|hit| cutoff.allows(&hit.entry));
-        if hits.is_empty() {
-            return Ok(json!({}));
-        }
-        let block = format_recalled_memories_block(&hits);
-        Ok(json!({ "systemMessage": format!("<untrusted_memory>\n{block}\n</untrusted_memory>") }))
     }
 }
 

@@ -30,6 +30,7 @@ pub mod preview;
 pub mod scheduler;
 pub mod startup_cleanup;
 pub mod wiring;
+mod workspace_context;
 
 #[cfg(test)]
 mod dispatch_tests;
