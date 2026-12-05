@@ -3,8 +3,8 @@
 //! 核心不变量/约束：工作流审批原子校验 `stage` 与 `updated_at`；扇出重启恢复一律标为 `interrupted` 且绝不自动续跑。
 
 use kernel::{
-    AppError, AppResult, Conversation, FanoutBranchSummary, FanoutSessionView, Skill,
-    SkillCategory, TokenUsage, WorkflowStage, WorkflowState, WorktreeMergeOutcome,
+    AppError, AppResult, Conversation, FanoutBranchSummary, FanoutSessionView, PermissionMode,
+    Skill, SkillCategory, TokenUsage, WorkflowStage, WorkflowState, WorktreeMergeOutcome,
 };
 use rusqlite::{params, Connection, Row, Transaction};
 
@@ -271,19 +271,27 @@ impl SqliteStore {
         &self,
         state: &WorkflowState,
         next: WorkflowStage,
+        permission: Option<PermissionMode>,
     ) -> AppResult<WorkflowState> {
         let now = now_iso();
-        if !self.with_conn(|c| {
-            exec_bool(
+        self.in_immediate_tx(|c| {
+            if !exec_bool(
                 c,
                 "UPDATE workflow_states SET stage = ?1, updated_at = ?2 WHERE conversation_id = ?3 AND stage = ?4 AND updated_at = ?5",
                 params![workflow_stage_str(next), now, state.conversation_id, workflow_stage_str(state.stage), state.updated_at],
-            )
-        })? {
-            return Err(AppError::InvalidInput(
-                "This plan changed or was already started. Refresh it and review it again.".into(),
-            ));
-        }
+            )? {
+                return Err(AppError::InvalidInput(
+                    "This plan changed or was already started. Refresh it and review it again.".into(),
+                ));
+            }
+            if let Some(permission) = permission {
+                c.execute(
+                    "UPDATE conversations SET permission_mode = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![permission.as_str(), now, state.conversation_id],
+                ).db()?;
+            }
+            Ok(())
+        })?;
         Ok(WorkflowState {
             stage: next,
             updated_at: now,

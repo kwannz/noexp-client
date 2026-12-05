@@ -163,6 +163,21 @@ impl AppContext {
         mode: PermissionMode,
     ) -> AppResult<Conversation> {
         let conv = self.store.get_conversation(conversation_id)?;
+        self.check_conversation_permission(&conv, mode).await?;
+
+        let updated = self
+            .store
+            .update_conversation_permission(conversation_id, mode)?;
+        tracing::info!(module = "PRM", code = "PRM-001", conversation_id, mode = ?mode, "Updated conversation permission mode");
+        Ok(updated)
+    }
+
+    pub(crate) async fn check_conversation_permission(
+        &self,
+        conv: &Conversation,
+        mode: PermissionMode,
+    ) -> AppResult<()> {
+        let conversation_id = conv.id.as_str();
         if mode == PermissionMode::Yolo && conv.ssh_profile_id.is_none() {
             let bound_root = conv
                 .workspace_root
@@ -216,7 +231,7 @@ impl AppContext {
                     "Cannot enter YOLO mode: missing precondition: checkpoint creation failed (workspace host unavailable)",
                 ));
             };
-            let active_cwd = Self::active_workspace_dir(&conv)?;
+            let active_cwd = Self::active_workspace_dir(conv)?;
             let cp = host
                 .create_checkpoint(conversation_id, &active_cwd, "yolo:enter")
                 .await
@@ -230,11 +245,7 @@ impl AppContext {
             let _saved = self.store.save_git_checkpoint(&cp)?;
         }
 
-        let updated = self
-            .store
-            .update_conversation_permission(conversation_id, mode)?;
-        tracing::info!(module = "PRM", code = "PRM-001", conversation_id, mode = ?mode, "Updated conversation permission mode");
-        Ok(updated)
+        Ok(())
     }
 
     pub async fn execute_terminal_command(

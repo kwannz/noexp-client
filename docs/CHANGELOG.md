@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-WORKFLOW-PERMISSION-01, 2026-12-06.** 审批状态与权限原子提交，旧审批不能提升新草稿权限。[台账](fix-ledger.md#pe10-workflow-permission-01)
+
 - **PE10-WORKFLOW-REVISION-01, 2026-12-06.** 计划保存原子校验修订并保留冲突草稿。[台账](fix-ledger.md#pe10-workflow-revision-01)
 
 - **PE10-WORKFLOW-SAVE-01, 2026-12-06.** 工作流保存期间撤回编辑仍保留用户输入。[台账](fix-ledger.md#pe10-workflow-save-01)

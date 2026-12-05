@@ -8,6 +8,104 @@ use kernel::PermissionMode;
 use std::sync::{Arc, Barrier};
 
 #[test]
+fn an_approval_cannot_restore_privileges_after_a_new_plan_is_saved() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        let worktree = dir.path().join("worktree");
+        std::fs::create_dir(&root).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("notes.txt"), "real checkpoint contents\n").unwrap();
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=PE10 test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-qm",
+            "baseline",
+        ]);
+        git(&[
+            "worktree",
+            "add",
+            "-qb",
+            "approval",
+            worktree.to_str().unwrap(),
+        ]);
+        let ctx = Arc::new(support::open(
+            &dir.path().join("app"),
+            "127.0.0.1:1".parse().unwrap(),
+        ));
+        let mut config = ctx.store.get_config().unwrap();
+        config.default_permission_mode = PermissionMode::Yolo;
+        ctx.save_config(&config).unwrap();
+        let conv = ctx
+            .store
+            .create_conversation_in_workspace(None, None, None, root.to_str().unwrap())
+            .unwrap();
+        ctx.store
+            .update_conversation_workspace(
+                &conv.id,
+                root.to_str(),
+                worktree.to_str(),
+                Some("approval"),
+            )
+            .unwrap();
+        let mut plan = ctx.get_workflow_state(&conv.id).unwrap();
+        plan.summary = "Approve this real worktree".into();
+        let plan = ctx.save_workflow_plan(plan).unwrap();
+        let (approval_ctx, id, revision) = (Arc::clone(&ctx), conv.id.clone(), plan.updated_at);
+        let approving = tokio::spawn(async move {
+            approval_ctx
+                .approve_workflow_plan(&id, Some(&revision))
+                .await
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let mut executing = loop {
+            let state = ctx.get_workflow_state(&conv.id).unwrap();
+            if state.stage == kernel::WorkflowStage::Execute {
+                break state;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "approval must reach Execute"
+            );
+            tokio::task::yield_now().await;
+        };
+        executing.summary = "A new draft must remain in Plan mode".into();
+        let newer = ctx.save_workflow_plan(executing).unwrap();
+        assert_eq!(newer.stage, kernel::WorkflowStage::AwaitingApproval);
+        approving.await.unwrap().unwrap();
+        assert_eq!(ctx.get_workflow_state(&conv.id).unwrap(), newer);
+        assert_eq!(
+            ctx.store
+                .get_conversation(&conv.id)
+                .unwrap()
+                .permission_mode,
+            PermissionMode::Plan,
+            "the earlier approval must not elevate a newer unapproved plan"
+        );
+    });
+}
+
+#[test]
 fn stale_plan_save_preserves_newer_plan_and_permission() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

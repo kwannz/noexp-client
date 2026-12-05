@@ -1,5 +1,7 @@
 # noexp
 
+审批状态与权限原子提交，旧审批不能提升新草稿权限。[PE10-WORKFLOW-PERMISSION-01](docs/fix-ledger.md#pe10-workflow-permission-01)
+
 计划保存原子校验修订并保留冲突草稿。[PE10-WORKFLOW-REVISION-01](docs/fix-ledger.md#pe10-workflow-revision-01)
 
 工作流保存期间撤回编辑仍保留用户输入。[PE10-WORKFLOW-SAVE-01](docs/fix-ledger.md#pe10-workflow-save-01)

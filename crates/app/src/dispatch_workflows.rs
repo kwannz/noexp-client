@@ -144,28 +144,27 @@ impl AppContext {
             }
         }
 
-        let saved = self
-            .store
-            .transition_reviewed_workflow(&state, WorkflowStage::Execute)?;
-        if conv.permission_mode == PermissionMode::Plan {
+        let permission = if conv.permission_mode == PermissionMode::Plan {
             let cfg = self.store.get_config()?;
-            if cfg.default_permission_mode == PermissionMode::Yolo {
+            Some(if cfg.default_permission_mode == PermissionMode::Yolo {
                 if let Err(err) = self
-                    .set_conversation_permission(conversation_id, PermissionMode::Yolo)
+                    .check_conversation_permission(&conv, PermissionMode::Yolo)
                     .await
                 {
                     tracing::warn!(code = "PRM-020", conversation_id, error = %err, "YOLO preconditions unmet during plan approval; activating Collaborate mode instead");
-                    let _updated = self.store.update_conversation_permission(
-                        conversation_id,
-                        PermissionMode::Collaborate,
-                    )?;
+                    PermissionMode::Collaborate
+                } else {
+                    PermissionMode::Yolo
                 }
             } else {
-                let _updated = self
-                    .store
-                    .update_conversation_permission(conversation_id, PermissionMode::Collaborate)?;
-            }
-        }
+                PermissionMode::Collaborate
+            })
+        } else {
+            None
+        };
+        let saved =
+            self.store
+                .transition_reviewed_workflow(&state, WorkflowStage::Execute, permission)?;
 
         self.sync_workflow_background_task(&saved, self.broadcast_sink().as_ref());
         if let Err(err) = self.record_user_trace(
@@ -350,9 +349,9 @@ impl AppContext {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let dispatched = self
-            .store
-            .transition_reviewed_workflow(&plan, WorkflowStage::Dispatched)?;
+        let dispatched =
+            self.store
+                .transition_reviewed_workflow(&plan, WorkflowStage::Dispatched, None)?;
         let request = SendMessageRequest {
             conversation_id: conversation_id.to_string(),
             parent_id: None,
@@ -373,9 +372,11 @@ impl AppContext {
             }
             Err(err) => {
                 tracing::warn!(code = "WFL-012", conversation_id, error = %err, "Approved plan run did not start; plan returned to approved");
-                let restored = self
-                    .store
-                    .transition_reviewed_workflow(&dispatched, WorkflowStage::Execute)?;
+                let restored = self.store.transition_reviewed_workflow(
+                    &dispatched,
+                    WorkflowStage::Execute,
+                    None,
+                )?;
                 self.sync_workflow_background_task(&restored, sink.as_ref());
                 Err(err)
             }
