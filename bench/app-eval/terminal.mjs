@@ -71,11 +71,15 @@ export async function exercisePty(app, chat, rounds = 10) {
     }
     assert.equal(output().split(`ECHO:hello-${i}`).length - 1, 1, "single echo only");
     await until(() => app.page.evaluate(`!!document.querySelector('${pane} select option[value="${session.execId}"]')`), "live session controls are mounted before measuring resize");
+    await app.page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    const beforeResize = (await app.client.command("list_terminal_sessions")).find((item) => item.execId === session.execId);
     await app.page.call("Emulation.setDeviceMetricsOverride", { width: i % 2 ? 1440 : 1200, height: i % 2 ? 900 : 800, deviceScaleFactor: 1, mobile: false });
+    // CDP viewport acknowledgement precedes layout and xterm's next-frame fit.
+    await app.page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
     const resized = await until(async () => {
       const current = (await app.client.command("list_terminal_sessions")).find((item) => item.execId === session.execId);
       const paintedRows = await app.page.evaluate(`document.querySelector('${pane} .xterm-rows')?.children.length`);
-      return current && current.size.rows === paintedRows && (current.size.cols !== session.size.cols || current.size.rows !== session.size.rows) && current;
+      return current && current.size.rows === paintedRows && (current.size.cols !== beforeResize.size.cols || current.size.rows !== beforeResize.size.rows) && current;
     }, "browser resize reaches portable-pty");
     await keyboard(app, "size");
     const actual = await until(async () => {

@@ -4,4 +4,4 @@
 import test from "node:test";
 import { terminalInteraction } from "../bench/app-eval/terminal.mjs";
 
-test("APP-QA-PTY-INPUT-01 real keyboard survives terminal session activation", { timeout: 90000 }, () => terminalInteraction(1));
+test("APP-QA-PTY-INPUT-01 APP-QA-RESIZE-MEASURE-01 real keyboard and ten viewport resizes match the PTY", { timeout: 90000 }, () => terminalInteraction(10));

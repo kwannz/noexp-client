@@ -3067,3 +3067,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 终端尺寸验收先确认实际会话控件挂载，再要求后端尺寸与 xterm 绘制行数一致，随后执行真实 stty 逐项比较。首批键盘测试仍在 READY 后立即投递，不增加任意睡眠。常规测试使用仓库已有的隔离 BrowserContext 池，避免每个新回归额外启动整套 Chrome；`pnpm bench:app` 本身没有池配置时仍使用新独立配置目录。
 
 原五秒 watchdog、强杀失败断言、真实暂停/崩溃测试全部保持。定向并发回归 9/9 通过，见 `harness-load-green.log`；完整测试与 S1 仍须独立再验，不把定向复跑当作原关闭失败根因已经证实。
+
+
+<a id="app-qa-resize-measure-01"></a>
+
+### APP-QA-RESIZE-MEASURE-01：终端缩放读取先于浏览器布局完成
+
+来源：APP-QA-BENCH-01 第二轮全量应用验收。CDP 窗口变更确认早于布局与 xterm 下一帧适配，旧验收把会话控件引起的尺寸变化误认作窗口缩放已经完成。诊断记录显示捕获 41×67，而随后真实网格、驱动与 stty 均为 31×56，见 `second-final-run/pty-resize-observation.json`。
+
+将键盘回归扩展为十轮真实缩放，先失败于 `baseline/pty-resize-red.log`。尺寸观测等待实际动画帧完成，比较紧邻缩放前的会话尺寸，再要求网格与驱动一致；随后仍严格比较 stty 的两维结果。未延迟 READY 后首批键盘输入，没有删除断言或放宽阈值。十轮回归通过，见 `pty-resize-green.log`。
