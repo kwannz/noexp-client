@@ -97,6 +97,55 @@ On startup, `server` prints the local URL and any LAN URLs (in `--lan` mode). Th
 
 ---
 
+### 4. Run the CLI (`crates/server`, P9-CLI)
+
+```bash
+cargo build -p server --bin noexp --locked
+./target/debug/noexp login
+./target/debug/noexp status
+./target/debug/noexp diagnose
+./target/debug/noexp -p "Explain this project" --cwd . --mode plan
+./target/debug/noexp --rpc
+```
+
+The CLI uses the same `AppContext`, saved App Key, pi runtime, ego lite,
+`cua-driver` and OpenSSH adapters as the native application. It takes the same
+single-instance lock; close the other shell before opening the same data directory.
+`--db PATH` selects another database but does not create another system-keychain
+entry. `login --no-open` prints the authorization URL for a browser you choose.
+Each command has `--help` with examples. Status is saved account state; diagnose
+runs the existing probes and the native computer-driver status probe.
+
+`-p` accepts `--cwd`, `--ssh`, `--model` and `--mode`. Local prompts default to the
+current folder. `--ssh` selects a saved profile or configured OpenSSH alias, and
+`--cwd` then selects its remote directory. Explicit local `--mode yolo` creates
+a managed Git worktree before entering that mode; the source directory must be a
+Git repository. The actual conversation, workspace and mode are logged to stderr.
+Existing permission and host-trust checks still apply. Interactive terminal asks
+accept `y` for one-time approval; noninteractive callers use RPC to answer asks.
+
+RPC accepts one JSON object per line. All input types are strict and reject
+unknown fields:
+
+```json
+{"type":"prompt","prompt":"Explain this project","options":{"cwd":".","mode":"plan"}}
+{"type":"steer","text":"Also inspect the tests"}
+{"type":"follow_up","text":"Summarize the findings"}
+{"type":"resolve_ask","requestId":"REQUEST_ID","decision":{"decision":"approve_once"}}
+{"type":"cancel"}
+```
+
+The first prompt creates one persisted conversation; later prompts continue it.
+Command-line defaults apply when creating that conversation. `steer` enters the
+active reply; `follow_up` uses the existing persistent message queue. Output is
+JSONL only: `event` carries an unchanged `RunEvent`, `done` carries `outcome`
+(`completed`, `cancelled`, `failed`), and `error` carries `code` and `message`.
+Logs go to stderr. EOF waits for accepted work; an unresolved ask after EOF
+cancels the reply. Ctrl-C cancels and waits for owned run resources to close.
+Exit codes are 0 for completion, 1 for runtime errors, 2 for invalid arguments,
+and 130 for cancellation. A request error is retained in the process exit code
+even if later requests succeed.
+
 ## Common Commands
 
 All workspace scripts are defined in [`package.json`](package.json):

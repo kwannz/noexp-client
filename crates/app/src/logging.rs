@@ -145,11 +145,11 @@ struct RedactingConsoleGuard;
 impl Write for RedactingConsoleGuard {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let redacted = kernel::redact(&String::from_utf8_lossy(buf));
-        io::stdout().lock().write_all(redacted.as_bytes())?;
+        io::stderr().lock().write_all(redacted.as_bytes())?;
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
-        io::stdout().flush()
+        io::stderr().flush()
     }
 }
 

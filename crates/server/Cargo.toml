@@ -2,7 +2,12 @@
 name = "server"
 version.workspace = true
 edition.workspace = true
-description = "noexp HTTP Shell"
+description = "noexp HTTP and CLI shells"
+default-run = "server"
+
+[[bin]]
+name = "noexp"
+path = "src/bin/noexp.rs"
 
 [features]
 test-gateway = ["app/test-gateway"]

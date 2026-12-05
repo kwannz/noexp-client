@@ -7,6 +7,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 - **P9-CHROME, 2026-12-05.** Added the 50px collapsed rail, centered Settings, real notifications, and shared entity pages. Browser navigation preserves open Settings drafts. Real Chromium checks cover all three locales, routes, measured usage, pending requests, errors and discard confirmation. [Ledger](fix-ledger.md#p9-chrome)
 
 - P9-MENTIONS：增加真实工作区文件/目录/差异模糊提及与祖先、glob 指令动态加载，保留路径隔离和明确容量限制。
+- **P9-CLI, 2026-12-05.** Added the `noexp` binary inside the existing server crate. Login, status, diagnose, prompts and JSONL RPC share the application runtime, account, approvals, message queue and native drivers. RPC supports steering, follow-ups, approval resolution and cancellation, keeps stdout parseable, waits for run cleanup and preserves the selected checkout across prompts. [Ledger](fix-ledger.md#p9-cli)
 
 - **P8-STRUCTURE, 2026-12-05.** Shared pi launch/bridge setup, bounded worker results, direct command dispatch and JSONL tool codecs. Restored the 256-token side-chat boundary, literal tool text and fanout diagnostics after auditing the handoff patch. Retained strict manual desktop protocol parsers after reproducing compatibility regressions in the proposed serde conversion. [Ledger](fix-ledger.md#p8-structure)
 

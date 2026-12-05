@@ -357,6 +357,38 @@ impl PiRuntime {
             .count()
     }
 
+    /// Wait until a run has released its tools and turn resources.
+    pub async fn wait_for_run(&self, run_id: &str) -> AppResult<()> {
+        let receiver = lock_std(&self.inner.active_runs)
+            .iter()
+            .find(|run| run.run_id == run_id)
+            .map(|run| run.done_rx.clone());
+        if let Some(mut receiver) = receiver {
+            tokio::time::timeout(Duration::from_secs(10), receiver.wait_for(|done| *done))
+                .await
+                .map_err(|_| {
+                    AppError::Internal("Timed out waiting for run resources to close".into())
+                })?
+                .map_err(|_| {
+                    AppError::Internal("Run cleanup signal closed before completion".into())
+                })?;
+        }
+        Ok(())
+    }
+
+    /// After cancellation, wait for every run owned by the selected conversation.
+    pub async fn wait_for_conversation_runs(&self, conversation_id: &str) -> AppResult<()> {
+        let run_ids: Vec<_> = lock_std(&self.inner.active_runs)
+            .iter()
+            .filter(|run| run.conversation_id == conversation_id)
+            .map(|run| run.run_id.clone())
+            .collect();
+        for run_id in run_ids {
+            self.wait_for_run(&run_id).await?;
+        }
+        Ok(())
+    }
+
     fn require_ready_for_turn(&self, conversation_id: &str, action_verb: &str) -> AppResult<()> {
         if tokio::runtime::Handle::try_current().is_err() {
             return Err(AppError::Internal(format!(

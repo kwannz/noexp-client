@@ -49,6 +49,7 @@
 | 37 | 侧面聊天 | `Conversation`、`ForkConversation` | 侧面聊天 | — | 从选定消息分出的关联对话，拥有独立输入、运行与历史，可明确回传内容。上下文与目录边界见 [SIDE-01](repair-plan.md#side-01) |
 | 38 | 群成员 | `Bot` | 群成员 | `agent`、`participant` | 群聊对话里绑定一个模型、角色、推理强度和自己记忆宫殿的发言者。见 [GC-01](repair-plan.md#gc-01)、[GC-02](repair-plan.md#gc-02) |
 | 39 | 灰度版 | `GATEWAY_IS_GRAY`、`gatewayGray` | Gray / 灰度版 / 灰度版 | 测试版、beta 版 | 用 `gray` 特性编译、只连灰度网关 `pro.noexp.net` 的构建，本地数据目录与正式版分开，界面始终显示标识。见 [ADR-016](integration-progress.md#adr-016) |
+| 40 | 命令行与逐行协议 | `noexp`、`RpcInboundFrame`、`RpcOutboundFrame` | 命令行 | — | server crate 内的原生壳层，复用 AppContext；JSONL 即每行一个 JSON 对象，日志写 stderr，审批和取消仍走共享内核。见 [P9-CLI](fix-ledger.md#p9-cli) |
 
 ---
 

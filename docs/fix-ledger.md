@@ -2623,3 +2623,14 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 - 修复：50px 折叠图标栏；设置居中模态框；真实待答复请求、定时结果与网关用量通知；角色、集成、技能复用 EntityView 全页和单一入口注册表。
 - 边界：页面状态和覆盖层状态分离，浏览器历史只切底层页面，设置草稿保留到明确保存或放弃；无数据时显示空状态或未报告，网络失败显式报错。新增、选择对话返回聊天区域。
 - 验证：`tests/p9-chrome-real.test.mjs` 的 `[P9-CHROME]` 在真实 server/SQLite/pi/Chromium 验证三语、50px 宽度、居中位置、路由历史、草稿确认、实报 tokens、真实审批和任务结果以及网络失败。历史导航回归修复前把 `/skills` 错变 `/`，修复后保留路由及草稿。注册表实际 UI 测试继续覆盖每个入口、键盘焦点与移动宽度。
+<a id="p9-cli"></a>
+
+### P9-CLI：共享内核命令行与 JSONL RPC
+
+来源：Phase 9 同内核 CLI/RPC 交付项。`noexp` 是现有 `server` crate 的第二个二进制，`default-run = "server"` 保留原 HTTP 启动行为；未新增 crate。登录、状态和诊断调用既有服务；提示、Steer、FollowUp、ResolveAsk 和 Cancel 使用相同 pi 运行时、消息队列、审批和 OpenSSH 入口。原生上下文复用 ego lite、cua-driver 和唯一 App Key。输出事件保留 RunEvent 契约，日志统一写 stderr，EOF 待审批默认取消，退出前取消并等待运行资源释放。
+
+显式本地 Yolo 通过现有 Git worktree 和权限入口建立安全检查点。连续 RPC 提示保留工作树；初版重复应用命令行 cwd 导致第二次 Yolo 提示重绑并撞上同名工作树，`rpc_explicit_yolo_uses_a_real_dedicated_worktree` 已实际复现失败，改为只在建立会话时应用命令行默认值。后续显式参数仍通过相同应用守卫。
+
+验证：`crates/server/tests/cli_rpc.rs` 直接运行 CLI 二进制、真实 pi、SQLite 和 Git，只将不可在本机运行的外部模型网关替换为真实环回 HTTP 协议对端。覆盖帮助不打开存储、参数/空状态/锁失败、真实提示和 RPC、网关失败、取消归还进程、交互审批先阻止后真正写文件、EOF 取消审批、Steer 进入下一次模型请求、FollowUp 持久化及连续提示上下文。基线无 noexp 二进制目标；工作树重绑回归有修复前失败证据。测试不改三个不可变黑盒契约，不访问用户钥匙串或真实 SSH 主机。真实远端 SSH 和真实账号登录由整合验收按外部环境条件单独记录。
+
+额外变异验证：临时恢复原 stdout 日志出口后，`binary_prompt_and_rpc_stream_real_gateway_answers` 因输出混入日志确实失败；恢复 stderr 后通过。该变异未保留。定向测试在 `--features test-gateway` 下 12/12 通过，日志脱敏回归通过，严格 22 项检查与 `RUSTFLAGS="-D warnings"` 检查通过。

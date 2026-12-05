@@ -13,7 +13,7 @@ worktree, and no push or tag is authorized.
 - [ ] Obtain the three master plan files, absent from this checkout and its Git tree.
 - [x] Verify exhaustive event metadata matching with a compiler mutation.
 - [x] Audit and complete the saved Phase 8C refactor, then run all Phase 8 gates.
-- [ ] Implement and test the same-kernel CLI and JSONL RPC protocol.
+- [x] Implement and test the same-kernel CLI and JSONL RPC protocol.
 - [ ] Implement and test interactive PTY sessions and approved detachment.
 - [x] Implement workspace mentions and dynamic ancestor/glob context rules.
 - [ ] Implement per-hunk review and crash-recoverable undo/redo intents.
