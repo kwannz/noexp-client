@@ -2591,3 +2591,9 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 修复：`crates/app/src/dispatch_files.rs` 引入写操作即时失效的 2 秒 `WorkspaceDirtyCache`；`crates/drivers/src/workspace_git/diff.rs` 重写 `structured_diff` 为并行只读 `git --no-optional-locks diff` + `ls-files -z --others --exclude-standard` 与纯 Rust 未跟踪文本/二进制/截断差异构建，实现 `.git/index` 与 `.git/objects` 零写入。
 
 验证：15 目录展开从 `230.33 ms` 降至 **`5.05 ms`（`45.6x` 提速）**，300 文件仓库 `structured_diff` 从 `70.94 ms` 降至 **`33.14 ms`（`2.14x` 提速）**，`crates/drivers/tests/structured_diff_p7_tests.rs` 32 组 `proptest` 等价性测试全量通过。
+
+<a id="p8-formal-doc"></a>
+
+### P8-FORMAL-DOC：形式化检查命令与 README 同步
+
+合入 Phase 8B 后，已有 `tests/packaging-and-docs.test.mjs` 的 A-10 检查因 README 缺少 `pnpm verify:formal` 说明而失败。补齐命令、原生工具缺失时的诚实结果以及 `--require-native` 严格模式，并把静态门禁数量更新为实际的 22 项。原始失败见 `bench/results/overhaul/p8c-first-test.log`；修复后的文档检查单独复跑。

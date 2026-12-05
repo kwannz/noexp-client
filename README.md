@@ -108,7 +108,8 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test --test-concurrency=4 "tests/*.test.mjs"`; at most four test files run concurrently; Node expands the pattern itself, so it behaves the same under cmd.exe, PowerShell and POSIX shells) |
 | `pnpm test:rust` | Run all Rust workspace tests (`node scripts/test-rust.mjs` → `cargo test --workspace --locked --features net/test-gateway`, then the gray net/store suite, with `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`, no shell variable syntax) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
-| `pnpm check` | Run all 21 enforced architecture, isolation, terminology, export, test-truthfulness, hotpath-sleep, motion, kernel-size, UI text catalog, Rust formatting (`cargo fmt --all -- --check`), and code-hygiene gates (`scripts/check.mjs`) |
+| `pnpm verify:formal` | Run bounded Rust checks, JS state-space mirrors and real runtime trace validation; report absent Kani/TLC as `[SKIP-NATIVE]`. Use `pnpm verify:formal --require-native` to require native tools. |
+| `pnpm check` | Run all 22 enforced architecture, isolation, terminology, export, test-truthfulness, hotpath-sleep, motion, kernel-size, UI text catalog, Rust formatting (`cargo fmt --all -- --check`), and code-hygiene gates (`scripts/check.mjs`) |
 | `pnpm metrics` | Print live workspace LOC, `kernel` budget, Rule 10 max file size, shared-module reuse heat, and completeness report (`node scripts/metrics.mjs`) |
 | `pnpm gen:bindings` | Regenerate TypeScript bindings in `src/core/bindings/` from `crates/kernel` via `ts-rs` |
 | `pnpm tauri` | Invoke Tauri CLI inside `crates/desktop` (e.g. `pnpm tauri info`) |
