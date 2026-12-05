@@ -1,5 +1,7 @@
 # noexp
 
+Workflow and background task refreshes retain live changes when older responses arrive late. Plan mutations return the current stored plan, and failed refreshes preserve known state with a visible error. Approvals use the same snapshot reader. [P9-WORKFLOW-SNAPSHOT](docs/fix-ledger.md#p9-workflow-snapshot)
+
 Dynamic workspace rules stay attached to the user attachment or successful file result that loaded them. Project content keeps its original message role and cannot be promoted into system instructions. [P9-CONTEXT-ROLE](docs/fix-ledger.md#p9-context-role)
 
 Pending approvals stay synchronized when startup responses arrive after live events. The app re-reads an outdated snapshot, retaining requests still waiting and keeping answered requests removed. Failed reads preserve known requests and show a retry. [P9-ASK-SNAPSHOT](docs/fix-ledger.md#p9-ask-snapshot)

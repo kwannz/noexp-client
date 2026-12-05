@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-WORKFLOW-SNAPSHOT, 2026-12-05.** Workflow, background task and approval reads share snapshot generation handling. Live changes invalidate in-flight snapshots; superseded reads follow the latest result. Plan mutations read the current stored plan before returning, preserving other conversations and visible current failures. Real HTTP/SSE regressions delay actual responses; the original browser test retains its clicks and time limits. [Ledger](fix-ledger.md#p9-workflow-snapshot)
+
 - **P9-UI-NAVIGATION, 2026-12-05.** Browser acceptance now waits for a new top-level document load after explicit navigation or reload. A withheld real HTTP response proves the previous acknowledgement-only race; existing SSH assertions and time limits remain unchanged. [Ledger](fix-ledger.md#p9-ui-navigation)
 - **SSH-SHUTDOWN-01, 2026-12-05.** All shells explicitly close owned SSH connections before releasing their context. Shutdown cancels and awaits active SSH commands, serializes concurrent shutdown callers, and closes connections before HTTP request draining. A first command that fails or is cancelled also records its implicit master for cleanup. Seven real local sshd regressions cover retained contexts, normal completion, EOF, cancellation, errors, suspended masters, concurrent shutdown and an in-flight HTTP command. [Ledger](fix-ledger.md#ssh-shutdown-01)
 

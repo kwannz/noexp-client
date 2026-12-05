@@ -1,9 +1,8 @@
-// CREAO-12: an approved plan runs through the conversation's own agent, and `/workflow run` in the
-// composer starts it. The first test drives the real command lookup in Node; the second drives the
-// built app in an isolated headless Chromium against a real `server` process (temporary data
-// directory, real SQLite) and the local Responses-protocol test gateway, with real key and mouse input.
+// 职责：在真实应用验证计划审批、单次执行和输入框命令，并保留失败时的界面与后端证据。
+// 边界与依赖：复用真实 Chromium、临时 SQLite、pi 与本地协议网关，不替换产品状态。
+// 核心不变量：保留真实键鼠与原有时限；最终文本不等于运行完成，失败诊断不得覆盖原断言。
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,6 +16,31 @@ import { chromiumExecutable, clickElement, pressKey, selectHistoryItem, startTes
 import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-workflow-run");
+
+async function recordWorkflowFailure(page, client, conversationId, error) {
+  const prefix = path.resolve("bench/results/p9-workflow-snapshots", `ui-failure-${Date.now()}`);
+  await mkdir(path.dirname(prefix), { recursive: true });
+  const [workflow, tasks] = await Promise.allSettled([
+    client.command("get_workflow_state", { conversationId }), client.command("list_background_tasks"),
+  ]);
+  const dom = await page.evaluate(`(() => ({
+    locale: document.documentElement.lang, storedLocale: localStorage.getItem("noexp-locale"),
+    buttons: [...document.querySelectorAll('[data-testid="workflow-run-approved"]')].map((el) => ({
+      disabled: el.disabled, visible: el.checkVisibility(), text: el.textContent, html: el.outerHTML,
+    })),
+    hints: [...document.querySelectorAll('[data-testid="workflow-run-hint"]')].map((el) => el.textContent),
+    composer: document.querySelector('.workspace-composer textarea')?.value,
+    summary: document.querySelector('[data-testid="workflow-summary-input"]')?.value,
+    dialogs: [...document.querySelectorAll('[role="dialog"]')].map((el) => ({ visible: el.checkVisibility(), text: el.textContent })),
+    html: document.body.innerHTML,
+  }))()`);
+  const events = client.events.filter((event) => event.payload?.conversationId === conversationId
+    && ["run:phase", "run:done", "run:error", "background:task_updated"].includes(event.event));
+  await writeFile(`${prefix}.json`, JSON.stringify({ error: String(error?.stack ?? error), workflow, tasks, events, dom }, null, 2));
+  const screenshot = await page.call("Page.captureScreenshot", { format: "png" });
+  await writeFile(`${prefix}.png`, Buffer.from(screenshot.data, "base64"));
+  console.error(`Workflow failure evidence: ${prefix}.json`);
+}
 
 test.after(async () => {
   await rm(OUT_DIR, { recursive: true, force: true });
@@ -196,7 +220,12 @@ test("[CREAO-12] in the running app an approved plan runs once in its chat, edit
   // Escape closed the drawer above; `/workflow` opens it again and it reads the stored plan.
   await typeIn(composer, "/workflow");
   await pressKey(page, "Enter", "Enter");
-  await until(async () => (await disabled("workflow-run-approved")) === false, "The drawer shows the approved plan");
+  try {
+    await until(async () => (await disabled("workflow-run-approved")) === false, "The drawer shows the approved plan");
+  } catch (error) {
+    await recordWorkflowFailure(page, client, conv.id, error).catch((diagnosticError) => console.error("Workflow evidence failed", diagnosticError));
+    throw error;
+  }
   await typeIn('[data-testid="workflow-summary-input"]', " and tab order");
   await until(async () => (await text()).includes("You changed the plan. Save it and approve it again"), "An unsaved edit blocks the run with a reason");
   assert.equal(await disabled("workflow-run-approved"), true);
