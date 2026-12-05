@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **FINAL-SYNC-FIXTURES-01, 2026-12-05.** 模型元数据变更同步真实渲染输入与三语翻译快照。[台账](fix-ledger.md#final-sync-fixtures-01)
+
 - **FINAL-INTEGRATION-01, 2026-12-05.** 三路合入、下游文件树同步与最终五目标验收。[台账](fix-ledger.md#final-integration-01)
 
 - **CROSS-PLATFORM-PACKAGE-01, 2026-12-05.** 合入 Worker C 的五目标打包、递归安全审计及原生 CI。[台账](fix-ledger.md#cross-platform-package-01)

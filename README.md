@@ -1,5 +1,7 @@
 # noexp
 
+模型元数据变更同步真实渲染输入与三语翻译快照。[FINAL-SYNC-FIXTURES-01](docs/fix-ledger.md#final-sync-fixtures-01)
+
 三路合入、下游文件树同步与最终五目标验收。[FINAL-INTEGRATION-01](docs/fix-ledger.md#final-integration-01)
 
 合入 Worker C 的五目标打包、递归安全审计及原生 CI。[CROSS-PLATFORM-PACKAGE-01](docs/fix-ledger.md#cross-platform-package-01)

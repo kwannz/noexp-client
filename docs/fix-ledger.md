@@ -3195,3 +3195,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### FINAL-INTEGRATION-01：三路合入、下游文件树同步与最终五目标验收
 
 来源：FINAL-INTEGRATION-01。按用户指定两棵隔离工作树执行，不触碰 main/生产工作树，不 push/tag，不改三个不可变契约文件。Worker A 已有 APP-QA-BENCH-01 及各修复映射；B/C 与集成新增编号补齐。sub2api 的 FINAL-TOPUP-FLOOR-01 由其 backend/internal/service/payment_minimum_test.go 验证，客户端不复制网关契约。最终验证矩阵、源码同步哈希、清理证明与未测项写入忽略目录 bench/results/final-integration/FINAL-INTEGRATION-01-report.md；本条记录流程，不预先宣称所有门禁通过。
+
+
+<a id="final-sync-fixtures-01"></a>
+
+### FINAL-SYNC-FIXTURES-01：模型元数据变更同步真实渲染输入与三语翻译快照
+
+来源：FINAL-INTEGRATION-01。首轮完整测试发现旧 SSR 输入遗漏必需 models，翻译快照遗漏三个新增提示。只更新实际新增字段与九条翻译，不改变产品逻辑、历史译文或既有断言。RED 见 full-test-attempt1.log，GREEN 见 sync-fixtures-green.log。

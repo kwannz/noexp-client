@@ -38,7 +38,7 @@ test("[SIDE-01] parent and side render owned drafts, receipt boundary and explic
   store.updateDraft("parent", { text: "Parent unsent" });
   store.updateDraft("side", { text: "Side unsent" });
   const props = {
-    actions: {}, config: null, presets: [], spaces: [], gatewayConnected: true, gatewayHostLabel: "",
+    actions: {}, config: null, models: [], presets: [], spaces: [], gatewayConnected: true, gatewayHostLabel: "",
     dismissPopovers: false, usage: null, approvals: [], groundingWarningsByMessage: {},
   };
   const html = renderToStaticMarkup(createElement(I18nProvider, { initialLocale: "en" },
