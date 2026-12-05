@@ -1,4 +1,4 @@
-//! 职责：通过真实子进程集成测试与输入生成属性校验，验证 `drivers::pi` 的严格 LF 分帧、SHA-256 防篡改缓存与双向零端口 `ctx.ui.editor` 桥接协议。
+//! 职责：通过真实子进程集成测试与输入生成属性校验，验证 `drivers::pi` 的严格 LF 分帧、SHA-256 防篡改校验与双向零端口 `ctx.ui.editor` 桥接协议。
 //! 边界与依赖：位于 `crates/drivers/tests`，仅使用临时目录与真实 OS 子进程通信（零 mock 替身、零源码文本扫描）。
 //! 核心不变量/约束：覆盖 `U+2028`/`U+2029`/任意切块属性往返、二进制单字节篡改 fail-closed（`PI-002`）及桥接异常/未知操作 fail-closed 阻断。
 
@@ -42,7 +42,7 @@ fn base_shim_spec(bin: &Path, ext: &Path, ws: &Path, sha256: String) -> PiLaunch
 }
 
 #[test]
-fn sha256_manifest_cache_hits_and_rejects_single_byte_tampering_fail_closed() {
+fn sha256_manifest_rechecks_and_rejects_tampering_fail_closed() {
     let dir = tempdir().expect("tempdir");
     let bin = dir.path().join("pi-verified-peer");
     make_executable(&bin, "#!/bin/sh\nexit 0\n");
@@ -51,15 +51,11 @@ fn sha256_manifest_cache_hits_and_rejects_single_byte_tampering_fail_closed() {
     let pin = PiBinaryVerification::PinnedSha256(expected_sha.clone());
 
     let first = resolve_and_verify_pi_binary(Some(&bin), &[], &pin).expect("first verify");
-    assert!(!first.cache_hit, "first verification must stream from disk");
     assert_eq!(first.sha256, expected_sha);
     assert_eq!(first.version, embedded_pi_manifest().version);
 
-    let second = resolve_and_verify_pi_binary(Some(&bin), &[], &pin).expect("cached verify");
-    assert!(
-        second.cache_hit,
-        "unchanged (path, len, mtime, ino) must hit digest cache"
-    );
+    let second = resolve_and_verify_pi_binary(Some(&bin), &[], &pin).expect("repeat verify");
+    assert_eq!(second.sha256, expected_sha);
 
     // EmbeddedManifest MUST reject our synthetic script even if an attacker writes a forged
     // `installed.json` next to `package/<bin>` quoting the public `asset.sha256`.
@@ -93,7 +89,7 @@ fn sha256_manifest_cache_hits_and_rejects_single_byte_tampering_fail_closed() {
     .code();
     assert_eq!(manifest_err.code(), mismatch_code, "{manifest_err}");
 
-    // Tamper with the binary on disk -> cached entry must invalidate and fail closed with PI-002.
+    // Tampering with the binary must fail closed with PI-002 on the next verification.
     make_executable(&bin, "#!/bin/sh\necho tampered\nexit 0\n");
     let tamper_err =
         resolve_and_verify_pi_binary(Some(&bin), &[], &pin).expect_err("tampered binary must fail");

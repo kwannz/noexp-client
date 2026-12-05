@@ -1,5 +1,8 @@
 # noexp
 
+pi 启动前始终校验当前二进制内容，恢复文件时间不能复用旧校验结果。[CODE-AUDIT-01-SHA](docs/fix-ledger.md#code-audit-01-sha)
+
+
 侧聊回传回归等待前一条队列与浏览器主聊状态收尾。[FINAL-SIDE-IDLE-01](docs/fix-ledger.md#final-side-idle-01)
 
 模型元数据变更同步真实渲染输入与三语翻译快照。[FINAL-SYNC-FIXTURES-01](docs/fix-ledger.md#final-sync-fixtures-01)

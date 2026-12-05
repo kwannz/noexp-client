@@ -1,12 +1,10 @@
-//! 职责：编译期嵌入 `third_party/pi/manifest.json`，解析 `NOEXP_PI_BIN` 或已打包侧车路径，并在派生前执行带元数据缓存的流式 SHA-256 校验。
+//! 职责：编译期嵌入 `third_party/pi/manifest.json`，解析 `NOEXP_PI_BIN` 或已打包侧车路径，并在每次派生前执行流式 SHA-256 校验。
 //! 边界与依赖：位于 `crates/drivers/src/pi`，复用 `crate::binary_lookup` 与 `kernel::pi::{sha256_file, PiSidecarManifest}`，不执行任何子进程。
-//! 核心不变量/约束：缺失、篡改或哈希不匹配的二进制一律 fail-closed 拒绝（`PI-001` / `PI-002`）；缓存键绑定 `(canonical_path, dev, ino, len, mtime_ns)`，任何文件变更立即失效重算。
+//! 核心不变量/约束：缺失、篡改或哈希不匹配的二进制一律 fail-closed 拒绝（`PI-001` / `PI-002`）；文件元数据不能证明内容未变，校验必须读取当前字节。
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::sync::OnceLock;
 
 use kernel::pi::{sha256_file, PiPlatformAsset, PiSidecarManifest};
 use kernel::AppResult;
@@ -17,17 +15,6 @@ use crate::binary_lookup::{resolve_binary, BinarySpec};
 const EMBEDDED_MANIFEST_JSON: &str = include_str!("../../../../third_party/pi/manifest.json");
 
 static EMBEDDED_MANIFEST: OnceLock<PiSidecarManifest> = OnceLock::new();
-static DIGEST_CACHE: OnceLock<Mutex<HashMap<BinaryStampKey, String>>> = OnceLock::new();
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct BinaryStampKey {
-    canonical_path: PathBuf,
-    dev: u64,
-    ino: u64,
-    len: u64,
-    modified_nanos: u128,
-}
-
 /// How the resolved `pi` binary must verify before `spawn_confined` will start it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum PiBinaryVerification {
@@ -45,7 +32,6 @@ pub struct VerifiedPiBinary {
     pub package_dir: Option<PathBuf>,
     pub sha256: String,
     pub version: String,
-    pub cache_hit: bool,
 }
 
 /// Returns the compile-time embedded `third_party/pi/manifest.json` specification.
@@ -80,7 +66,7 @@ fn is_valid_sha256_hex(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn stamp_for(path: &Path) -> Result<BinaryStampKey, PiError> {
+fn verify_current_bytes(path: &Path) -> Result<(PathBuf, String), PiError> {
     let canonical_path = fs::canonicalize(path).map_err(|err| PiError::MissingBinary {
         detail: format!("cannot canonicalize '{}': {err}", path.display()),
     })?;
@@ -92,61 +78,13 @@ fn stamp_for(path: &Path) -> Result<BinaryStampKey, PiError> {
             detail: format!("'{}' is not a regular file", canonical_path.display()),
         });
     }
-    let modified = meta.modified().map_err(|err| PiError::MissingBinary {
+    let digest = sha256_file(&canonical_path).map_err(|err| PiError::MissingBinary {
         detail: format!(
-            "cannot read modification timestamp of '{}': {err}",
+            "failed to stream SHA-256 for '{}': {err}",
             canonical_path.display()
         ),
     })?;
-    let modified_nanos = match modified.duration_since(UNIX_EPOCH) {
-        Ok(dur) => dur.as_nanos(),
-        Err(_) => 0,
-    };
-    #[cfg(unix)]
-    let (dev, ino) = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    };
-    #[cfg(not(unix))]
-    let (dev, ino) = (0_u64, 0_u64);
-
-    Ok(BinaryStampKey {
-        canonical_path,
-        dev,
-        ino,
-        len: meta.len(),
-        modified_nanos,
-    })
-}
-
-fn compute_or_get_cached_sha256(path: &Path) -> Result<(PathBuf, String, bool), PiError> {
-    let key = stamp_for(path)?;
-    let canon = key.canonical_path.clone();
-    let cache = DIGEST_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    {
-        let guard = match cache.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if let Some(existing) = guard.get(&key) {
-            return Ok((canon, existing.clone(), true));
-        }
-    }
-
-    let digest = sha256_file(&canon).map_err(|err| PiError::MissingBinary {
-        detail: format!("failed to stream SHA-256 for '{}': {err}", canon.display()),
-    })?;
-
-    // Re-stat after hashing so an in-flight write during streaming never populates a stale stamp.
-    let post_key = stamp_for(&canon)?;
-    if post_key == key {
-        let mut guard = match cache.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        guard.insert(key, digest.clone());
-    }
-    Ok((canon, digest, false))
+    Ok((canonical_path, digest))
 }
 
 fn expected_manifest_sha256(
@@ -258,7 +196,7 @@ pub fn resolve_and_verify_pi_binary(
         candidates,
     })?;
 
-    let (canonical_path, actual_sha256, cache_hit) = compute_or_get_cached_sha256(&resolved)?;
+    let (canonical_path, actual_sha256) = verify_current_bytes(&resolved)?;
     let expected_sha256 = match verification {
         PiBinaryVerification::EmbeddedManifest => {
             expected_manifest_sha256(manifest, platform_key, asset, &canonical_path)?
@@ -299,7 +237,6 @@ pub fn resolve_and_verify_pi_binary(
         package_dir,
         sha256: actual_sha256,
         version: manifest.version.clone(),
-        cache_hit,
     })
 }
 

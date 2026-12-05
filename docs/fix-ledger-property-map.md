@@ -463,3 +463,9 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `FINAL-SYNC-FIXTURES-01` | 9 | `contract` | `tests/side-chat-ui.test.mjs`、`tests/i18n-catalog.test.mjs::HOTSPOT-I18N-01` | 模型元数据变更同步真实渲染输入与三语翻译快照 |
 
 | `FINAL-SIDE-IDLE-01` | 9 | `contract` | `tests/side-chat-real.test.mjs::explicitly returned cancelled text is a literal quote and manual mentions still delegate` | 侧聊回传回归等待前一条队列与浏览器主聊状态收尾 |
+
+## Track 2 审计新增属性
+
+| 台账编号 | 类别 | 处置桶 | 验证载体 | 不变量 |
+|---|---:|---|---|---|
+| `CODE-AUDIT-01-SHA` | 6 | `property` | `crates/drivers/tests/audit_pi_integrity.rs::any_changed_byte_invalidates_verification` | 任意单字节变化必须重新校验并拒绝，不信任可恢复的 mtime |
