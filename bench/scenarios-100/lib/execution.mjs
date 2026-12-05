@@ -56,7 +56,7 @@ export function legacyCase(run, expectedIds) {
   return async ctx => {
     const card = new Scorecard(), raw = {};
     await run({ repo, binary: process.env.NOEXP_SERVER_BIN, distDir: process.env.NOEXP_TEST_DIST_DIR,
-      tmpRoot: ctx.scratch, card, raw, options: { quick: false, hangCapS: 90 } });
+      tmpRoot: ctx.scratch, card, raw, opts: { quick: false, hangCapS: 110 } });
     await record(ctx, { rows: card.rows, raw });
     for (const id of expectedIds) {
       const row = card.rows.find(item => item.id === id);
@@ -69,7 +69,13 @@ export function legacyCase(run, expectedIds) {
 export function sequence(...runs) {
   return async ctx => {
     const values = [];
-    for (const run of runs) values.push(await run(ctx));
+    for (const [index, run] of runs.entries()) {
+      const step = `step-${index + 1}`;
+      const child = { ...ctx, dir: path.join(ctx.dir, step), relative: `${ctx.relative}/${step}` };
+      await mkdir(child.dir, { recursive: true });
+      values.push(await run(child));
+      ctx.commands = child.commands;
+    }
     return { ...await record(ctx, values, { checks: values.length }),
       status: values.some(r => r.status === "SKIP_ENV") ? "SKIP_ENV" : values.some(r => r.status === "PASS_LOCAL_CONTRACT") ? "PASS_LOCAL_CONTRACT" : "PASS" };
   };

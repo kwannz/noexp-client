@@ -5,6 +5,7 @@ import { scenario } from "../lib/schema.mjs";
 import { nodeCase, rustCase, appCase, sequence } from "../lib/execution.mjs";
 import { terminalInteraction } from "../../app-eval/terminal.mjs";
 import { lanTerminal } from "../../app-eval/lan.mjs";
+import { forwardRestart } from "../lib/ssh.mjs";
 export const S051 = scenario("S051", "真实 PTY 创建交互与 stdout", "All", "PTY", rustCase("drivers", "pty_sessions", "pty_accepts_input_resizes_and_cleans_up_on_exit"));
 export const S052 = scenario("S052", "逐字符高频输入与网络延迟保序", "Cursor", "PTY", nodeCase("tests/terminal-input-order-real.test.mjs", "APP-QA-PTY-ORDER-01"));
 export const S053 = scenario("S053", "浏览器 resize 与真实 stty 行列相等", "Cursor", "PTY", appCase(() => terminalInteraction(3), r => ({ resizes: r.rounds.length })));
@@ -14,4 +15,4 @@ export const S056 = scenario("S056", "Stop 与 Kill 回收孙进程组", "All", 
 export const S057 = scenario("S057", "局域网终端 ACC-040 与禁用横幅", "All", "WebUI", appCase(lanTerminal));
 export const S058 = scenario("S058", "SSH Profile CRUD、host key 与错误恢复", "All", "WebUI", nodeCase("tests/ssh-environment-real.test.mjs", "environment switcher connects, browses", "真实本机 sshd；远端 Linux 验收不在自动化内"));
 export const S059 = scenario("S059", "删除 SSH Profile 与在途命令竞态清理", "All", "Security", sequence(rustCase("core", "lib", "delete_cancels_parallel_commands_and_awaits_their_actual_remote_exit"), rustCase("server", "cli_shutdown_ssh", "http_shutdown_cancels_ssh_before_waiting_for_its_inflight_handler")));
-export const S060 = scenario("S060", "SSH 转发创建取消与服务生命周期", "All", "HTTP_API", rustCase("drivers", "ssh_r12_tests", "r12_live_local_sshd_control_master_port_forward_and_cancel", "真实本机转发与取消；应用完整重启不自动恢复需另附观察"));
+export const S060 = scenario("S060", "SSH 转发服务重启后禁止自动恢复", "All", "HTTP_API", forwardRestart);

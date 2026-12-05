@@ -45,6 +45,10 @@ export async function runKeychain(ctx) {
   const id = "S1";
   const name = "Local credentials use a 0600 file and leave system keychain entries unchanged";
   const threshold = "real file_0600 storage; full suite passes; ai.noexp.workspace entry count unchanged";
+  if (ctx.opts.skipSystemKeychain) {
+    card.skip(id, name, "must", threshold, "System keychain inventory explicitly disabled; no entry-count claim is made. File storage and full tests are verified separately.");
+    return;
+  }
   if (process.platform !== "darwin") {
     card.skip(id, name, "must", threshold, "System keychain inventory is only implemented for macOS");
     return;

@@ -29,6 +29,7 @@
 //                         instead of latest.md (for side runs such as a release-profile pass)
 //   --concurrency=N       max parallel isolated groups (default: min(6, max(2, cpus)))
 //   --keep-tmp            keep the temp directory (server databases and logs)
+//   --skip-system-keychain do not inventory the user's keychain; S1 is explicitly SKIP
 //   --strict              exit 1 when a must-pass check failed or was not observed
 //
 // Safety: only loopback sockets; the server always gets --db inside the temp directory and
@@ -78,7 +79,7 @@ const say = (msg) => process.stderr.write(`[bench ${new Date().toISOString().sli
 const DEFAULT_CONCURRENCY = Math.min(6, Math.max(2, os.cpus().length));
 
 function parseArgs(argv) {
-  const opts = { only: null, skipBuild: false, profile: "debug", quick: false, hangCapS: 300, largeBudgetS: 900, offline: true, keepTmp: false, strict: false, label: null, concurrency: DEFAULT_CONCURRENCY };
+  const opts = { only: null, skipBuild: false, profile: "debug", quick: false, hangCapS: 300, largeBudgetS: 900, offline: true, keepTmp: false, skipSystemKeychain: false, strict: false, label: null, concurrency: DEFAULT_CONCURRENCY };
   for (const a of argv) {
     if (a === "--help" || a === "-h") {
       const src = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n");
@@ -94,6 +95,7 @@ function parseArgs(argv) {
     else if (a.startsWith("--label=")) opts.label = a.slice(8).replace(/[^A-Za-z0-9_-]/g, "");
     else if (a.startsWith("--concurrency=")) opts.concurrency = Math.max(1, Math.floor(Number(a.slice(14))));
     else if (a === "--keep-tmp") opts.keepTmp = true;
+    else if (a === "--skip-system-keychain") opts.skipSystemKeychain = true;
     else if (a === "--strict") opts.strict = true;
     else {
       process.stderr.write(`unknown option ${a}\n`);

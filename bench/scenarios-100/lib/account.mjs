@@ -3,7 +3,7 @@
 // 核心不变量：不打开用户浏览器，不写真实账户；每个场景独立会话与清理。
 import assert from "node:assert/strict";
 import path from "node:path";
-import { writeFile } from "node:fs/promises";
+import { writeFile, copyFile, mkdir } from "node:fs/promises";
 import { startAccountAndModelGateway } from "../../../tests/helpers/accountGateway.mjs";
 import { cleanupResources } from "../../../tests/helpers/cleanup.mjs";
 import { chromiumExecutable, startTestChromium, until, clickButton } from "../../../tests/helpers/chromium.mjs";
@@ -16,6 +16,11 @@ export { until, clickButton, clickElement };
 export async function capture(ctx, page, label) {
   const { data } = await page.call("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
   await writeFile(path.join(ctx.dir, `${label}.png`), Buffer.from(data, "base64"));
+  const screenshots = process.env.NOEXP_GTM_SCREENSHOT_DIR;
+  if (screenshots) {
+    await mkdir(screenshots, { recursive: true });
+    await copyFile(path.join(ctx.dir, `${label}.png`), path.join(screenshots, `${ctx.id}-${label}.png`));
+  }
   return `${ctx.relative}/${label}.png`;
 }
 export async function withAccount(ctx, run) {
@@ -89,9 +94,10 @@ export async function balance(ctx) {
     await login(app);
     const text = await app.page.evaluate(`document.querySelector('[data-testid="topnav-balance-pill"]').innerText`);
     assert.match(text, /0\.42/);
-    const status = await app.client.command("noexp_account_status");
-    assert.match(JSON.stringify(status), /NOEXP Standard/);
-    return record(ctx, { pill: text, observedBalance: app.peer.state.balance, threshold: app.peer.state.lowBalanceThreshold }, { balance: app.peer.state.balance });
+    const summary = await app.client.command("noexp_account_refresh");
+    assert.equal(summary.appGroup.name, "NOEXP Standard");
+    assert.equal(await app.page.evaluate(`document.querySelector('[data-testid="topnav-balance-pill"]').dataset.balanceState`), "balance_low");
+    return record(ctx, { pill: text, summary, observedBalance: app.peer.state.balance, threshold: app.peer.state.lowBalanceThreshold }, { balance: app.peer.state.balance });
   });
 }
 export async function focusBalance(ctx) {
@@ -110,8 +116,10 @@ export async function topUp(ctx) {
   return withAccount(ctx, async app => {
     await login(app);
     const links = await app.page.evaluate(`Array.from(document.querySelectorAll('a[href]'),e=>e.href).filter(h=>h.includes('/purchase'))`);
+    const minimumHint = await app.page.evaluate(`Array.from(document.querySelectorAll('[title]'), e => e.title).find(t => t.includes('$5.00'))`);
+    assert.match(minimumHint, /\$5\.00 minimum/);
     assert.ok(links.length);
     for (const href of links) { const url = new URL(href); assert.equal(url.origin, "https://ai.noexp.net"); assert.equal(url.pathname, "/purchase"); assert.equal(url.search, ""); }
-    return { ...await record(ctx, { links, gatewayMinimum: "未测：$5 支付金额门槛属于 sub2api，未访问真实支付网关" }, { links: links.length }), status: "PASS_LOCAL_CONTRACT" };
+    return { ...await record(ctx, { links, minimumHint, gatewayMinimum: "未测：$5 支付金额门槛属于 sub2api，未访问真实支付网关" }, { links: links.length }), status: "PASS_LOCAL_CONTRACT" };
   });
 }

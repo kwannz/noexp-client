@@ -5,7 +5,7 @@ import { access } from "node:fs/promises";
 import { execute, record } from "./execution.mjs";
 
 export function unavailable(reason) {
-  return async ctx => ({ ...await record(ctx, { platform: process.platform, reason }, { environmentAvailable: false }), status: "SKIP_ENV" });
+  return async ctx => ({ ...await record(ctx, { platform: process.platform, reason }, { environmentAvailable: false }, reason), status: "SKIP_ENV" });
 }
 export async function egoProbe(ctx) {
   const executable = process.env.NOEXP_BENCH_EGO_BIN;

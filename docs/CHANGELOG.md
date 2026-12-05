@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- `BENCH-100-02`：补齐真实 UI 失败重试、MCP 超时、SSH 转发重启、500k 文件扫描及同进程对话/PTY 长稳，保留逐阶段证据和环境缺口；旧基准可显式拒绝系统钥匙串盘点并记为未测。
+
 - `BENCH-100-WS-01`：pi 环回代理保留 WS → SSE 降级通知，运行不中断且聊天显示三语 NET-015 继续提示。
 
 - `BENCH-100-MODELS-01`：聊天目录排除 TTS 与嵌入模型，真实 HTTP 家族变体回归保留聊天别名。

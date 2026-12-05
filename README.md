@@ -544,3 +544,5 @@ Track 3 首跑发现并修复 `BENCH-100-CHROME-01`：测试浏览器使用临�
 `BENCH-100-MODELS-01` 修复聊天目录误收 TTS 与嵌入模型；目录过滤与同步继续共用唯一实现。
 
 `BENCH-100-WS-01` 让 pi 的 WS → SSE 回退通过既有运行事件显示 NET-015；真实浏览器回归验证提示与完整回答，三语明确无需重发。
+
+Track 3 的原始命令记录和逐阶段观察位于 `bench/results/bench-100/runs/`。`node bench/run.mjs --skip-system-keychain` 可在禁止盘点用户钥匙串的环境运行旧基准；S1 明确记为未测，0600 文件回归与全量测试仍需单独通过。500k 扫描、MCP 超时、SSH 转发重启和二十轮对话加十次 PTY 均执行实际代码路径。

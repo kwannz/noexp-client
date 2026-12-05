@@ -7,8 +7,9 @@ import { performance } from "node:perf_hooks";
 import { makeWorkspace, bindWorkspace } from "../lib/tools.mjs";
 import { selectHistoryItem } from "../../tests/helpers/chromium.mjs";
 import { withApp, navigate, typeText, composer, pressKey, until, screenshot } from "./fixture.mjs";
+import { exercisePty } from "./terminal.mjs";
 
-export async function stability() {
+export async function stability({ terminalRounds = 0 } = {}) {
   return withApp("stability", async (app) => {
     const chats = [], roots = [], rss = [], turns = [];
     for (let i = 0; i < 10; i++) {
@@ -56,8 +57,16 @@ export async function stability() {
       assert.equal(git("status", "--porcelain"), "");
     }
     rss.push({ step: "after-switches", kb: app.server.rssKb() });
+    const terminals = [];
+    if (terminalRounds > 0) {
+      await bindWorkspace(app, chats[0].id, roots[0], "collaborate");
+      await select(chats[0]);
+      terminals.push(...await exercisePty(app, chats[0], terminalRounds, () => rss.push({ step: `pty-${rss.length}`, kb: app.server.rssKb() })));
+      assert.deepEqual(await app.client.command("list_terminal_sessions"), []);
+      rss.push({ step: "after-terminals", kb: app.server.rssKb() });
+    }
     assert.ok(rss.every((sample) => Number.isFinite(sample.kb) && sample.kb > 0), "RSS must be measured");
     await screenshot(app.page, "stability-after-twenty-turns-ten-workspaces");
-    return { turns, switches, rss, rssDeltaKb: rss.at(-1).kb - rss[0].kb, extraWorktrees: 0, extraBranches: 0 };
+    return { turns, switches, terminals, rss, rssDeltaKb: rss.at(-1).kb - rss[0].kb, extraWorktrees: 0, extraBranches: 0 };
   });
 }

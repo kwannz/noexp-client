@@ -477,3 +477,5 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `BENCH-100-MODELS-01` | 10 | `contract` | `crates/net/tests/model_sync.rs::bench_100_models_filters_image_speech_and_embedding_families_over_http` | 真实目录 24 组版本化非聊天模型过滤及普通别名保留 |
 
 | `BENCH-100-WS-01` | 10 | `contract` | `tests/pi-ws-fallback-real.test.mjs::BENCH-100-WS-01` | WS 拒绝后真实 SSE 完成与 NET-015 聊天提示 |
+
+| `BENCH-100-02` | 10 | `contract` | `tests/bench-100-resources.test.mjs`、`crates/drivers/tests/pi_scan_capacity.rs`、`bench/scenarios-100/registry.mjs` | 实际编译进程释放、真实五十万文件条目边界与完整百场景运行 |

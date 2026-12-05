@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -12,6 +12,7 @@ import { repo } from "../../app-eval/fixture.mjs";
 import { observeResources } from "../../app-eval/resources.mjs";
 import { execute } from "./execution.mjs";
 import { statuses, validateResult } from "./schema.mjs";
+import { verifyFile } from "../../../scripts/pi-sidecar.mjs";
 
 export const output = path.join(repo, "bench/results/bench-100");
 const protectedFiles = ["crates/app/tests/kernel_contract.rs", "crates/app/tests/pi_redteam_e2e.rs", "crates/app/tests/p8_projection_contract.rs"];
@@ -30,7 +31,7 @@ async function protectedHashes() {
 function isolatedEnv(scratch, binaries) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (/^(NOEXP_|OPENAI_|ANTHROPIC_|EGO_BROWSER_|PI_)/.test(key)) delete env[key];
+    if (/^(NOEXP_|OPENAI_|ANTHROPIC_|EGO_BROWSER_|PI_)/.test(key) || /(^|_)(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)(_|$)/i.test(key)) delete env[key];
   }
   const originalHome = os.homedir();
   return { ...env, HOME: scratch, USERPROFILE: scratch, XDG_CONFIG_HOME: path.join(scratch, "config"),
@@ -52,7 +53,7 @@ export function markdown(card) {
     `已登记执行 ${card.results.length}/100。${statuses.map(status => `${status} ${count(status)}`).join("；")}。`, "",
     "Cursor / Codex / CREAO.ai 仅表示能力对照维度，未对竞品进行同机性能测试。",
     "PASS_LOCAL_CONTRACT 仅证明行内证据说明的本地契约；SKIP_ENV 保留缺少的环境。所有网关对端均为本地协议程序，不消耗外网余额。",
-    "原生桌面、真实公网账户、远端 SSH 与异构 OS 安装运行均不由这些结果代替。自动化没有读取真实应用目录或钥匙串。", "",
+    "原生桌面、真实公网账户、远端 SSH 与异构 OS 安装运行均不由这些结果代替。各场景使用临时 HOME 和应用目录；不盘点用户钥匙串，也不把未测的系统条目变化写成零。首跑浏览器的钥匙串访问尝试及后续隔离修复见 bugs-found.json。", "",
     "| ID | 场景 | 对照 | 路径 | 状态 | 毫秒 | 证据 |", "|---|---|---|---|---|---:|---|"];
   for (const row of card.results) lines.push(`| ${row.id} | ${escapeCell(row.title)} | ${row.benchmarkPeer} | ${row.surface} | ${row.status} | ${Math.round(row.durationMs)} | ${escapeCell(row.evidence)}${row.error ? `；${escapeCell(row.error)}` : ""} |`);
   lines.push("", `进程清理：${JSON.stringify(card.resources ?? "执行中")}。`, "", `门禁异常：${JSON.stringify(card.errors)}。`, "");
@@ -84,7 +85,11 @@ export async function runScenarios(scenarios, options) {
     const manifest = JSON.parse(await readFile(path.join(repo, "third_party/pi/manifest.json"), "utf8"));
     const asset = manifest.assets[`${process.platform}-${process.arch}`];
     assert.ok(asset, "host pi target must exist in the pinned manifest");
-    await execute(setup, process.execPath, ["scripts/pi-sidecar.mjs", "--archive", path.join(repo, "third_party/pi/.cache", asset.asset), "--cache", path.join(dir, "pi-extract"), "--offline"]);
+    const cache = path.join(dir, "pi-extract"), archive = path.join(cache, asset.asset);
+    await mkdir(cache, { recursive: true });
+    await copyFile(path.join(repo, "third_party/pi/.cache", asset.asset), archive);
+    await verifyFile(archive, asset.sha256, asset.asset);
+    await execute(setup, process.execPath, ["scripts/pi-sidecar.mjs", "--prepare-bundle", "--platform", `${process.platform}-${process.arch}`, "--cache", cache]);
     await execute(setup, "pnpm", ["build"]);
     const binariesFile = path.join(dir, "binaries.json");
     await execute(setup, process.execPath, ["--input-type=module", "-e", `
