@@ -3363,3 +3363,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-INPUT-01：CLI 拒绝缺失参数与登录时被忽略的运行选项
 
 来源：PE10-INTEGRATION-01。失败测试复现选项吞掉 --help、login 静默忽略运行参数；解析器在打开应用前拒绝并给出期望格式与下一步命令。RPC 行长度与 JSON 格式错误补充格式和修复指引。
+
+
+<a id="pe10-log-01"></a>
+
+### PE10-LOG-01：命令入口与运行失败补齐结构化排障上下文
+
+来源：PE10-INTEGRATION-01。真实 AppContext、SQLite 与 JSON 日志的先失败后通过测试证明：HTTP/本机命令失败共用日志入口，记录 code、command、transport、可用会话/运行 ID、elapsed_ms 与脱敏原因；不序列化请求参数。运行失败补齐 PI 传输和定位字段，HTTP 参数错误给出形状及修复动作。

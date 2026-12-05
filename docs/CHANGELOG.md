@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-LOG-01, 2026-12-06.** 命令入口与运行失败补齐结构化排障上下文。[台账](fix-ledger.md#pe10-log-01)
+
 - **PE10-INPUT-01, 2026-12-06.** CLI 拒绝缺失参数与登录时被忽略的运行选项。[台账](fix-ledger.md#pe10-input-01)
 
 - **PE10-CHECKLIST-01, 2026-12-06.** 角色与技能清单用线性集合去重并保留首次顺序。[台账](fix-ledger.md#pe10-checklist-01)

@@ -670,6 +670,9 @@ impl PiRunSequencer {
             )
         };
         let dur_ms = u32::try_from(self.started_at.elapsed().as_millis()).unwrap_or(u32::MAX);
+        tracing::warn!(code, run_id = %self.run_id, conversation_id = %self.conversation_id,
+            transport = "pi", elapsed_ms = dur_ms,
+            reason = %kernel::redact(&message), "Run failed");
         let _metric = self.store.record_telemetry_metric(
             "attempt_failed",
             Some(code),

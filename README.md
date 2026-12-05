@@ -1,5 +1,7 @@
 # noexp
 
+命令入口与运行失败补齐结构化排障上下文。[PE10-LOG-01](docs/fix-ledger.md#pe10-log-01)
+
 CLI 拒绝缺失参数与登录时被忽略的运行选项。[PE10-INPUT-01](docs/fix-ledger.md#pe10-input-01)
 
 角色与技能清单用线性集合去重并保留首次顺序。[PE10-CHECKLIST-01](docs/fix-ledger.md#pe10-checklist-01)

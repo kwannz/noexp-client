@@ -9,6 +9,8 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
+mod diagnostics;
+
 use chrono::Utc;
 use core::guard::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir};
 use core::guard::user_rules::{
@@ -792,7 +794,22 @@ pub async fn dispatch_command(
     })?;
     let handler = lookup_command(name, CommandSource::Native)?
         .ok_or_else(|| AppError::NotFound(format!("Unknown command: {name}")))?;
-    handler(ctx, cmd, sink, CommandSource::Native).await
+    let started = std::time::Instant::now();
+    let (conversation_id, run_id) = diagnostics::command_ids(&cmd);
+    let (conversation_id, run_id) = (
+        conversation_id.map(str::to_owned),
+        run_id.map(str::to_owned),
+    );
+    let result = handler(ctx, cmd, sink, CommandSource::Native).await;
+    diagnostics::record_failure(
+        &result,
+        name,
+        CommandSource::Native,
+        conversation_id.as_deref(),
+        run_id.as_deref(),
+        started,
+    );
+    result
 }
 
 pub(crate) async fn dispatch_raw_command(
@@ -801,19 +818,39 @@ pub(crate) async fn dispatch_raw_command(
     source: CommandSource,
     sink: Arc<dyn EventSink>,
 ) -> AppResult<Value> {
-    let cmd_name = payload
+    let started = std::time::Instant::now();
+    let name = payload
         .get("cmd")
         .and_then(Value::as_str)
-        .ok_or_else(|| AppError::InvalidInput("Missing string field 'cmd'".to_string()))?;
-    let handler = lookup_command(cmd_name, source)?
-        .ok_or_else(|| AppError::NotFound(format!("Unknown command: {cmd_name}")))?;
-    let cmd_name_owned = cmd_name.to_string();
-    let parsed: Command = serde_json::from_value(payload).map_err(|err| {
-        AppError::InvalidInput(format!(
-            "Invalid arguments for command '{cmd_name_owned}': {err}"
-        ))
-    })?;
-    handler(ctx, parsed, sink, source).await
+        .unwrap_or("<missing>")
+        .to_owned();
+    let args = payload.get("args").unwrap_or(&Value::Null);
+    let args = args.get("req").unwrap_or(args);
+    let conversation_id = args
+        .get("conversationId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let run_id = args.get("runId").and_then(Value::as_str).map(str::to_owned);
+    let result = async {
+        let cmd_name = payload.get("cmd").and_then(Value::as_str).ok_or_else(|| {
+            AppError::InvalidInput("Missing string field 'cmd'; expected {\"cmd\":\"get_config\"} or {\"cmd\":\"COMMAND\",\"args\":{...}}. Add the command name and retry".into())
+        })?;
+        let handler = lookup_command(cmd_name, source)?
+            .ok_or_else(|| AppError::NotFound(format!("Unknown command: {cmd_name}; send a supported command name, for example get_config, list_conversations or get_conversation_tree")))?;
+        let parsed: Command = serde_json::from_value(payload).map_err(|err| {
+            AppError::InvalidInput(format!("Invalid arguments for command '{name}': {err}. Supply the named field in the args object and retry"))
+        })?;
+        handler(ctx, parsed, sink, source).await
+    }.await;
+    diagnostics::record_failure(
+        &result,
+        &name,
+        source,
+        conversation_id.as_deref(),
+        run_id.as_deref(),
+        started,
+    );
+    result
 }
 
 #[cfg(test)]
