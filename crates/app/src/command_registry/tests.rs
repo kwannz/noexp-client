@@ -117,7 +117,7 @@ fn open_noexp_page_is_desktop_only_and_account_status_works_over_http() {
         dispatch_over_http(json!({ "cmd": "open_noexp_page", "args": { "page": "purchase" } }))
             .expect_err("the HTTP shell must not reach the launcher");
     assert!(
-        matches!(&err, AppError::NotFound(message) if message == "Unknown command: open_noexp_page"),
+        matches!(&err, AppError::NotFound(message) if message == "Unknown command: open_noexp_page; send a supported command name, for example get_config, list_conversations or get_conversation_tree"),
         "{err:?}"
     );
     let entry = command_index()

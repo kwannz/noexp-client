@@ -1,5 +1,7 @@
 # noexp
 
+未知命令契约保留逐字断言并登记修复指引。[PE10-INPUT-CONTRACT-01](docs/fix-ledger.md#pe10-input-contract-01)
+
 计划修订冲突统一显示三语恢复指引。[PE10-WORKFLOW-ERROR-01](docs/fix-ledger.md#pe10-workflow-error-01)
 
 补齐工作流冲突提示的三语批准快照。[PE10-I18N-SNAPSHOT-01](docs/fix-ledger.md#pe10-i18n-snapshot-01)

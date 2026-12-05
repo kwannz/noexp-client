@@ -157,7 +157,7 @@ async fn desktop_entry_and_http_shell_answer_the_same_envelope_alike() {
     assert_eq!(http_error["code"], "STO-404");
     assert_eq!(
         http_error["message"],
-        "Not found: Unknown command: reveal_workspace"
+        "Not found: Unknown command: reveal_workspace; send a supported command name, for example get_config, list_conversations or get_conversation_tree"
     );
     let desktop_error = desktop.expect_err("a conversation without a folder cannot be revealed");
     assert!(
