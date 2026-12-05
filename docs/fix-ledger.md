@@ -2673,3 +2673,10 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 - 边界：达到扫描预算即标记截断，包含敏感条目与链接；不额外探测超预算条目；规则输出在追加时检查 32 KiB 总量。
 - 回归：`tests/p9-workspace-mentions-real.test.mjs` 真实 pi 验证被拒绝读取、伪附件混入后合法规则仍在，真实 Chromium 延迟响应验证同会话 A→B 重绑定；`crates/app/tests/p9_workspace_mentions.rs::mention_scan_budget_counts_filtered_directory_entries` 在旧实现返回 false、新实现返回 true；`crates/core/tests/workspace_entry_budget.rs` 与 `tests/p9-workspace-mentions.test.mjs` 各运行 512 次实际属性输入。
 - 证据纠正：旧 pi 会捕获上下文钩子错误并继续回答，真实失败为动态规则缺失，不能表述为整轮持续阻断。原始失败与通过日志位于独立 worker 的 `bench/results/mentions/`。
+
+
+### P9-MENTIONS-MATCH — 保留角色与技能提及的精确文字匹配
+
+工作区模糊补全接入后，把角色长描述也纳入任意子序列匹配，`@Release` 会优先选中无关角色而不是真实的 Release 技能。文件/目录继续模糊补全；已有角色、技能、MCP 候选恢复大小写无关的包含匹配。
+
+真实 Composer 回归 `tests/creao-composer-commands.test.mjs::[CREAO-03]` 已复现技能插入失败；修复后保留菜单、键盘、技能和命令行为。失败见 `p9-history-ui-green.log`，通过见 `p9-history-ui-final.log`，均在 `bench/results/overhaul/`。

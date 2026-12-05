@@ -204,7 +204,7 @@ export function Composer({
         subtitle: tool.description ? `${tool.pluginName} · ${tool.description}` : tool.pluginName, badge: t("composer.mentionKind.mcp"), insertText: tool.modelName, target: { kind: "mcpTool", name: tool.modelName },
       })),
     ];
-    const matched = q ? list.filter((item) => fuzzyScore(q, `${item.id} ${item.label} ${item.subtitle}`) !== null) : list;
+    const matched = q ? list.filter((item) => `${item.id} ${item.label} ${item.subtitle}`.toLowerCase().includes(q)) : list;
     return [...(workspaceFolder ? workspaceMentionItems(workspace.targets, q, t) : []), ...matched];
   }, [trigger, value, commands, groupBots, presets, spaces, enableBrowser, mcp.tools, workspace.targets, workspaceFolder, t]);
 
