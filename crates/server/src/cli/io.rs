@@ -95,10 +95,10 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
                         Some(line) => {
                             let frame = if rpc {
                                 if line.len() > 1_048_576 {
-                                    Err(AppError::InvalidInput("RPC frame exceeds 1 MiB".into()))
+                                    Err(AppError::InvalidInput("RPC frame exceeds 1 MiB; send one JSON object per line and shorten the prompt or use a file attachment".into()))
                                 } else {
                                     serde_json::from_str::<RpcInboundFrame>(&line).map_err(|err| {
-                                        AppError::InvalidInput(format!("Invalid RPC frame: {err}"))
+                                        AppError::InvalidInput(format!("Invalid RPC frame: {err}. Expected one JSON object per line, for example {{\"type\":\"prompt\",\"prompt\":\"Hello\"}}. Run noexp --rpc --help for supported frame types"))
                                     })
                                 }
                             } else {

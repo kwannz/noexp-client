@@ -35,10 +35,18 @@ impl Args {
         while let Some(arg) = args.next() {
             let mut value = || {
                 args.next()
-                    .filter(|v: &String| !v.is_empty())
+                    .filter(|v: &String| !v.is_empty() && !v.starts_with("--") && !matches!(v.as_str(), "-h" | "-p"))
                     .ok_or_else(|| {
+                        let expected = match arg.as_str() {
+                            "--db" | "--cwd" => "a filesystem path",
+                            "--ssh" => "an SSH host alias",
+                            "--model" => "a model ID from the synchronized directory",
+                            "--mode" => "plan, collaborate or yolo",
+                            "--device-name" => "a device name",
+                            _ => "non-empty prompt text",
+                        };
                         AppError::InvalidInput(format!(
-                            "Missing value for {arg}. Run noexp --help."
+                            "Missing value for {arg}; expected {expected} before another option. Run noexp --help."
                         ))
                     })
             };
@@ -80,6 +88,17 @@ impl Args {
             }
         }
         let action = action.unwrap_or_else(|| Action::Help(help_text(None)));
+        if !help
+            && !matches!(action, Action::Prompt(_) | Action::Rpc)
+            && (options.cwd.is_some()
+                || options.ssh.is_some()
+                || options.model.is_some()
+                || options.mode.is_some())
+        {
+            return Err(AppError::InvalidInput(
+                "--cwd, --ssh, --model and --mode require -p or --rpc".into(),
+            ));
+        }
         let action = if help {
             Action::Help(help_text(Some(&action)))
         } else if matches!(action, Action::Login { .. }) {
@@ -94,16 +113,6 @@ impl Args {
             if device_name.is_some() || !open {
                 return Err(AppError::InvalidInput(
                     "--device-name and --no-open require noexp login".into(),
-                ));
-            }
-            if !matches!(action, Action::Prompt(_) | Action::Rpc)
-                && (options.cwd.is_some()
-                    || options.ssh.is_some()
-                    || options.model.is_some()
-                    || options.mode.is_some())
-            {
-                return Err(AppError::InvalidInput(
-                    "--cwd, --ssh, --model and --mode require -p or --rpc".into(),
                 ));
             }
             action
@@ -127,3 +136,7 @@ fn help_text(action: Option<&Action>) -> String {
     };
     format!("noexp {detail}\n")
 }
+
+#[cfg(test)]
+#[path = "args_tests.rs"]
+mod tests;
