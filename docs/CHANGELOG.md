@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **TEST-CDP-FETCH-LIFETIME-01, 2026-12-05.** Browser request interception removes listeners and drains owned callbacks before disabling Fetch. Notifications and held workflow requests share this cleanup; real protocol errors remain visible. Existing time limits and UI assertions are unchanged. [Ledger](fix-ledger.md#test-cdp-fetch-lifetime-01)
+
 - **SSH-CANCEL-START-01, 2026-12-05.** Cancelled SSH commands cannot enter through the verified late-registration window. Complete PID publication, real group-exit confirmation and replayable stop/file-cleanup receipts preserve retry ownership under the original total deadline. User command umask remains unchanged. Local sshd regressions cover the demonstrated interleavings; arbitrary remote delivery delays and native Linux remain outside that evidence. [Ledger](fix-ledger.md#ssh-cancel-start-01)
 
 - **P9-WORKFLOW-RUN-WAIT, 2026-12-05.** Run commands wait for pending changes in their own conversation, then reload the current state while preserving the revision requested by the caller. Failed changes remain visible, independent conversations can run, and backend checks reject duplicate execution. Real delayed HTTP responses reproduce the formerly discarded command without changing focus or time limits. [Ledger](fix-ledger.md#p9-workflow-run-wait)

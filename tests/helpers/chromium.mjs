@@ -406,22 +406,58 @@ export async function selectHistoryItem(page, title) {
 }
 
 /**
+ * Owns Fetch callbacks through their real protocol completion and reports every callback failure.
+ * Call stop() before reusing the page; all callers share the same completed cleanup.
+ */
+export async function interceptFetch(page, patterns, handle) {
+  const pending = new Set();
+  const failures = [];
+  let stopping;
+  const check = () => {
+    if (failures.length) throw new AggregateError(failures, "Chromium Fetch callbacks failed");
+  };
+  const off = page.on("Fetch.requestPaused", (event) => {
+    const task = Promise.resolve().then(() => handle(event));
+    pending.add(task);
+    void task.then(() => pending.delete(task), (error) => {
+      pending.delete(task);
+      failures.push(error);
+    });
+  });
+  try {
+    await page.call("Fetch.enable", { patterns });
+  } catch (error) {
+    off();
+    await cleanupResources([() => Promise.allSettled([...pending]), check], error);
+  }
+  function stop() {
+    if (stopping) return stopping;
+    off();
+    stopping = (async () => {
+      await Promise.allSettled([...pending]);
+      await cleanupResources([() => page.call("Fetch.disable"), check]);
+    })();
+    return stopping;
+  }
+  return { check, stop };
+}
+
+/**
  * Holds the page's next `/api/command` request for `cmd` in Chromium's network stack. The real server
  * answers it only after `release()`, which resolves once that real response has reached the page.
  */
 export async function holdCommand(page, cmd) {
-  let held = null, failure = null;
-  const off = page.on("Fetch.requestPaused", ({ requestId, networkId, request }) => {
+  let held = null;
+  await page.call("Network.enable");
+  const interception = await interceptFetch(page, [{ urlPattern: "*/api/command", requestStage: "Request" }], async ({ requestId, networkId, request }) => {
     if (!held && request.postData && JSON.parse(request.postData).cmd === cmd) {
       held = { requestId, networkId };
       return;
     }
-    page.call("Fetch.continueRequest", { requestId }).catch((err) => { failure ??= err; });
+    await page.call("Fetch.continueRequest", { requestId });
   });
-  await page.call("Network.enable");
-  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Request" }] });
   return {
-    sent: () => until(() => { if (failure) throw failure; return held; }, `The ${cmd} command should be sent`),
+    sent: () => until(() => { interception.check(); return held; }, `The ${cmd} command should be sent`),
     async release() {
       const arrived = new Promise((resolve) => {
         const stop = page.on("Network.loadingFinished", ({ requestId }) => {
@@ -429,9 +465,7 @@ export async function holdCommand(page, cmd) {
         });
       });
       await page.call("Fetch.continueRequest", { requestId: held.requestId });
-      await page.call("Fetch.disable");
-      off();
-      if (failure) throw failure;
+      await interception.stop();
       await arrived;
       // Let the page parse the response and commit the render it causes.
       await page.evaluate("new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50))");

@@ -14,8 +14,8 @@ import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
 import { startServer } from "../bench/lib/server.mjs";
 import { makeWorkspace } from "../bench/lib/tools.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
-import { chromiumExecutable, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
-import { deferCleanup } from "./helpers/cleanup.mjs";
+import { chromiumExecutable, clickElement, interceptFetch, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
+import { cleanupResources, deferCleanup } from "./helpers/cleanup.mjs";
 
 test("[P9-CHROME] real trilingual shell has rail, centered settings, entity routes and measured notifications", { timeout: 240_000 }, async (t) => {
   const executable = chromiumExecutable();
@@ -105,14 +105,18 @@ test("[P9-CHROME] real trilingual shell has rail, centered settings, entity rout
   assert.ok((await terminal).status >= 400, "denied command is not executed");
 
   // Missing scheduled-run data remains an error, rather than becoming an empty success.
-  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Request" }] });
-  const off = page.on("Fetch.requestPaused", ({ requestId, request }) => {
+  const interception = await interceptFetch(page, [{ urlPattern: "*/api/command", requestStage: "Request" }], ({ requestId, request }) => {
     const name = request.postData ? JSON.parse(request.postData).cmd : null;
-    void page.call(name === "list_schedule_runs" ? "Fetch.failRequest" : "Fetch.continueRequest", name === "list_schedule_runs" ? { requestId, errorReason: "ConnectionRefused" } : { requestId });
+    return page.call(name === "list_schedule_runs" ? "Fetch.failRequest" : "Fetch.continueRequest", name === "list_schedule_runs" ? { requestId, errorReason: "ConnectionRefused" } : { requestId });
   });
-  await clickElement(page, '[data-testid=notifications-trigger]');
-  await until(() => js('document.querySelector("[data-testid=notifications-popover] [role=alert]")?.textContent.includes("Could not load scheduled runs")'), "notification read error is visible");
-  await page.call("Fetch.disable"); off();
+  let readError;
+  try {
+    await clickElement(page, '[data-testid=notifications-trigger]');
+    await until(() => js('document.querySelector("[data-testid=notifications-popover] [role=alert]")?.textContent.includes("Could not load scheduled runs")'), "notification read error is visible");
+  } catch (error) {
+    readError = error;
+  }
+  await cleanupResources([() => interception.stop()], readError);
   await pressKey(page, "Escape", "Escape");
 
   for (const [locale, settings, metrics] of [["zh-CN", "设置", "模型用量 · 当前对话"], ["zh-TW", "設定", "模型用量 · 目前對話"]]) {

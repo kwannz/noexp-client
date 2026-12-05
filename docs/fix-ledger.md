@@ -2929,3 +2929,13 @@ RED/GREEN 原始日志与最终提交后验收报告保存于 `bench/results/no-
 真实协议回归 14/14（新增 10 项与原释放 4 项）、相邻驱动组 26/26、核心管理 10/10、严格 22/22、格式与驱动零警告检查通过，独立只读复审无剩余阻断。一次空 filter 仅编译且未执行测试，单独保留，不计通过数。原 UI 与根全套验证在集成后执行，不用 worker 定向结果代替。
 
 原失败与进程链见 `bench/results/no-keychain/fourth-run/`；确定性 RED/GREEN 和最终方案见 `bench/results/no-keychain/ssh-cancel-evidence/`。保证限于已验证的登记、确认、回执与晚发布窗口，不声称任意远端 helper 交付延迟都不留元数据；真实远端 Linux 未配置，不能以本机 sshd 替代该环境验收。原 UI 的退出/零进程断言与等待时限不放宽；README 删除无法普遍保证的“一秒内”承诺。
+
+<a id="test-cdp-fetch-lifetime-01"></a>
+
+### TEST-CDP-FETCH-LIFETIME-01：浏览器请求拦截先结束回调，再关闭协议域
+
+来源：凭据集成第五轮 Node 全套 553/554，通知错误状态用例报告 `Fetch domain is not enabled`。原夹具丢弃继续/拒绝请求的 Promise，且关闭 Fetch 后才移除事件监听；真实 Chromium 重现关闭已发出后八个排队回调仍向失效协议域发命令。
+
+共用 `interceptFetch` 先移除监听，再等待已接管回调结算，最后关闭 Fetch；所有回调与清理错误继续上报，重复关闭共用同一个结果。通知故障注入和工作流 `holdCommand` 复用该入口；不改变产品、Browser.stop、用例时限或界面失败断言。
+
+真实本机 HTTP/CDP 回归先得到 2 FAIL/1 PASS，修复后 3/3；原通知和工具面板 16/16、严格门禁 22/22 通过。测试验证排队回调、已接管异步回调，以及实际无效 CDP 命令错误仍可观察；关闭后真实 HTTP 请求完成。早期第三条错误回归的观察时序问题另行保留，不充作被测实现 RED。证据在 `bench/results/no-keychain/chrome-fetch-evidence/`。首轮未重现的 Chromium 退出超时仍单独记录，不能由此次结果声称修复。

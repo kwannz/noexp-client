@@ -195,6 +195,8 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm tauri:dev` | Launch the Tauri desktop app in development mode |
 | `pnpm tauri:build` | Build native desktop installers (`.dmg`/`.app`, `.deb`/`.AppImage`, `.msi`/`.exe`) |
 
+Browser integration tests finish owned request-interception callbacks before disabling Chromium Fetch, and report callback or cleanup errors. Real HTTP/CDP regressions cover this lifecycle ([TEST-CDP-FETCH-LIFETIME-01](docs/fix-ledger.md#test-cdp-fetch-lifetime-01)).
+
 UI text lives in `src/core/i18n/catalog/<namespace>.ts`, one file per key namespace (the part of the key before the first dot), with each key's `en`, `zhCN` and `zhTW` text side by side. Add a key to its namespace's file in all three languages; `tsc` and `pnpm check` rule 16 reject a missing language.
 
 Rust code is formatted with rustfmt using the root [`rustfmt.toml`](rustfmt.toml) (stable options, defaults otherwise). Run `cargo fmt --all` before committing; `pnpm check` rule 17 fails when `cargo fmt --all -- --check` reports a difference, and also when cargo or rustfmt is not installed. The one-time workspace reformat is listed in [`.git-blame-ignore-revs`](.git-blame-ignore-revs); to keep `git blame` pointing at the real authors, run once per clone:
