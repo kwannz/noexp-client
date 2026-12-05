@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { descendantProcesses, processStates } from "../../bench/lib/processes.mjs";
+import { chromiumCredentialIsolation } from "./chromium-isolation.mjs";
 
 const DEFAULT_WIDTH = 1440;
 const DEFAULT_HEIGHT = 940;
@@ -127,7 +128,7 @@ async function launchBrowserInstance(binary, epoch) {
     "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding", "--disable-ipc-flooding-protection",
     "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check",
-    "about:blank",
+    ...chromiumCredentialIsolation, "about:blank",
   ], { stdio: "ignore" });
   const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
   let spawnError = null;

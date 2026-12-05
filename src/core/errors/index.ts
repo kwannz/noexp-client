@@ -102,6 +102,7 @@ const PRIORITY_ERROR_MAP: Readonly<Record<string, ErrorMapEntry>> = {
   "ACC-040": ["account.error.ACC-040.summary", "account.errorNext.lan"],
   "ACC-116": ["account.error.ACC-116.summary", "account.error.ACC-116.next"],
   "ACC-117": ["account.error.ACC-117.summary", "account.errorNext.config"],
+  "NET-015": ["error.gatewayFallback.summary", "error.gatewayFallback.next"],
   "NET-050": ["error.gatewayKeyMissing.summary", "error.gatewayKeyMissing.next", "open_settings"],
   "NET-051": ["error.gatewayKeyInvalid.summary", "error.gatewayKeyInvalid.next", "open_settings"],
   "NET-052": ["error.gatewayKeyDisabled.summary", "error.gatewayKeyDisabled.next", "open_settings"],

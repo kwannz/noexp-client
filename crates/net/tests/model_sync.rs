@@ -134,3 +134,37 @@ async fn sub2api_inconsistent_or_malformed_reasoning_metadata_is_rejected() {
         assert!(discover(json!([entry])).await.is_err());
     }
 }
+
+#[tokio::test]
+async fn bench_100_models_filters_image_speech_and_embedding_families_over_http() {
+    let mut entries = vec![json!({"id":"gpt-6.1-terra"})];
+    for version in 0..24 {
+        for id in [
+            format!("gpt-image-{version}"),
+            format!("tts-{version}"),
+            format!("gpt-4o-mini-tts-{version}"),
+            format!("text-embedding-{version}"),
+        ] {
+            entries.push(json!({"id":id}));
+        }
+        entries.push(json!({"id":format!("chat-alias-{version}")}));
+    }
+    entries.push(json!({"id":"gpt-4o-mini-tts"}));
+    let models = discover(json!(entries)).await.unwrap();
+    let expected: Vec<_> = std::iter::once("gpt-6.1-terra".to_string())
+        .chain((0..24).map(|v| format!("chat-alias-{v}")))
+        .collect();
+    assert_eq!(
+        models.into_iter().map(|m| m.id).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        discover(json!([
+            {"id":"tts-1"}, {"id":"gpt-4o-mini-tts"}, {"id":"text-embedding-3-small"}
+        ]))
+        .await
+        .unwrap_err()
+        .code(),
+        "NET-011"
+    );
+}

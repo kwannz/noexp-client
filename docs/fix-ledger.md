@@ -3239,3 +3239,43 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：Track 2 并发审计。旧实现释放排序锁后广播，多发布者能将较大stream_id先投递，HTTP SSE会丢掉随后较小的事件。现将同步广播放入同一个临界区，不跨await，不新增队列或锁。
 
 验证：16个真实线程的固定回归和128次proptest均先红后绿；两个广播通道逐项等于重放环顺序。红绿日志保存在 `bench/results/audit-100/`。
+
+<a id="bench-100-01"></a>
+
+### BENCH-100-01：Track 3 百场景独立评测入口
+
+来源：`CODEX_100_SCENARIO_BENCH_PLAN.md` Track 3 架构及最终门禁。新增 `pnpm bench:100`，十个分组具名导出 S001..S100，支持 group/only/json/fail-fast，复用既有 bench/lib 与 app-eval 的实际服务、浏览器、命令和资源回收路径。每项保留独立证据、实测耗时、契约边界与环境缺失原因；报告不生成竞品成绩。
+
+登记器回归先因入口缺失失败，随后验证漏号、重复编号、空选择、空证据和非法指标均拒绝。完整实跑及缺陷记录位于 `bench/results/bench-100/`；当前实现提交不提前宣称最终门禁通过。真实公网账户、原生桌面、专用 Ego/CUA 配置和非本机 OS 验收单列。
+
+<a id="bench-100-chrome-01"></a>
+
+### BENCH-100-CHROME-01：测试浏览器凭据存储未隔离导致临时 HOME 导航阻塞
+
+来源：Track 3 首跑 S001/S002/S004/S005/S007 的真实失败。Chromium 原生采样定位到 `SecItemAdd`、`defaultKeychainUI` 等系统授权调用栈；发现后立即终止所属进程，不推断实际条目写入。独立启动器与池化启动器统一使用浏览器 basic 密码存储及测试钥匙串后端参数，不改 noexp 产品认证逻辑。新增真实环回 HTTP Cookie 往返及正常退出回归，首跑失败和修复后通过日志保存在 `bench/results/bench-100/bugs/BENCH-100-CHROME-01/`。
+
+<a id="bench-100-chrome-port-01"></a>
+
+### BENCH-100-CHROME-PORT-01：真实浏览器重启误连旧调试端口
+
+来源：Track 3 浏览器隔离回归。复用同一独占临时配置重启浏览器，旧 DevToolsActivePort 在新进程发布前被读取，真实 WebSocket 连接失败。启动前仅删除该独占配置的旧端点，保持 Cookie 等配置。真实 HTTP 测试先复现失败，修复后重启回读同一个随机 Cookie 并正常退出。证据位于 `bench/results/bench-100/bugs/BENCH-100-CHROME-PORT-01/`。
+
+### BENCH-100-MCP-01：匿名 HTTP MCP 探测误入 OAuth 存储
+
+来源：Track 3 S068 的真实 pi 沙箱执行失败。受管插件清单没有 OAuth 配置能力，pi 却默认尝试创建 `mcp-auth.json` 并被沙箱拒绝。现在在生成的 HTTP 配置中明确提供空 Authorization 头，关闭 pi 的隐式 OAuth 路径，不扩大目录写权限。真实回归覆盖初始化、发现、加法计算及 401 拒绝，确认不创建 MCP OAuth 凭据文件。修复前后记录位于 `bench/results/bench-100/bugs/BENCH-100-MCP-01/`。
+
+### BENCH-100-GIT-01：Git 提及丢失真实基准提交标识
+
+来源：Track 3 S023，真实 Git 仓库的 dirty diff 附件缺少其 HEAD 来源。复用 `StructuredDiff.base_ref` 和 `notice` 生成附件上下文，保留实际最新提交标识与空仓库等说明。独立真实应用回归先验证缺失，再验证修复后的提交 SHA 与工作区新旧正文；不另建 Git 读取实现。
+
+### BENCH-100-MODELS-01：目录错误地提供 TTS 和嵌入模型
+
+来源：Track 3 S011 实际 HTTP 目录加入 TTS / embedding 后，七个文本模型断言失败。在唯一目录过滤器排除已知非聊天模型家族；真实 HTTP 回归覆盖 24 组版本化模型与聊天别名，及全非聊天目录的 NET-011 拒绝。
+
+### BENCH-100-WS-01：pi 代理丢失 WS 回退用户提示
+
+来源：Track 3 S014，WS 握手 405 后 SSE 正常完成，但前端没有收到 NET-015。代理沿既有 Rust sideband 发送 Notice，顺序器记录 trace 并发出非终态错误提示。独立真实 pi / HTTP / Chromium 回归同时核验正文完成、仅一次非终态提示及聊天 DOM 显示。三语提示明确正常继续且无需重发，保留原始诊断；新增真实解析器/翻译器回归。`crates/net/src/responses/**` 未改动。
+
+### BENCH-100-02：补齐百场景真实组合与逐阶段证据
+
+来源：Track 3 矩阵 S006、S029–S030、S060、S069、S084、S093、S099 及最终门禁。补充十个拒绝码、真实发送断连保留附件与重试、Composer 压缩与预算、SSH 转发重启、MCP 未知/断连/超时、角色插件 CRUD、500000/500001 文件条目扫描、同一服务内二十轮对话加十次 PTY。每阶段保留独立证据，worker 释放自己拥有的编译服务并验证进程退出。旧基准新增显式 `--skip-system-keychain`，只将 S1 记为未测，不伪造系统条目计数；其余断言与阈值保留。

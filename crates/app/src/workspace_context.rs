@@ -326,6 +326,12 @@ fn read_mention(
                 ));
             }
             let mut text = String::new();
+            if let Some(base_ref) = diff.base_ref {
+                text.push_str(&format!("Git base revision: {base_ref}\n"));
+            }
+            if let Some(notice) = diff.notice {
+                text.push_str(&format!("{notice}\n"));
+            }
             let mut paths = Vec::new();
             for file in diff.files {
                 relative(Path::new(&root), &file.path)?;

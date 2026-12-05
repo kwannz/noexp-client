@@ -42,7 +42,7 @@ export async function typeTerminalKeys(app, text) {
   }
 }
 
-export async function exercisePty(app, chat, rounds = 10) {
+export async function exercisePty(app, chat, rounds = 10, afterRound = () => {}) {
   const commands = [];
   app.page.on("Network.requestWillBeSent", ({ request }) => {
     if (request.url.endsWith("/api/command") && request.postData) {
@@ -104,6 +104,7 @@ export async function exercisePty(app, chat, rounds = 10) {
     const pid = Number((await readFile(path.join(session.cwd, `${name}.pid`), "utf8")).trim());
     await until(() => { try { process.kill(pid, 0); return false; } catch (error) { if (error.code === "ESRCH") return true; throw error; } }, "PTY process exited");
     observations.push({ execId: session.execId, size: resized.size, stty: actual, echoCount: 1, detached: i === 0, action: i % 2 ? "kill" : "stop", pidExited: true });
+    await afterRound(observations.at(-1));
   }
   await screenshot(app.page, "pty-after-ten-clean-stops");
   return observations;

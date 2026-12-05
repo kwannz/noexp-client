@@ -12,6 +12,21 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 - **CODE-AUDIT-01-CANCEL, 2026-12-05.** 取消请求失败后保留运行状态和停止按钮，继续接收服务端回复与真实终态。[台账](fix-ledger.md#code-audit-01-cancel)
 
 - **CODE-AUDIT-01-SHA, 2026-12-05.** 每次派生前重新读取 pi 二进制并校验 SHA-256，等长篡改后恢复 mtime 也会拒绝。删除元数据摘要缓存。[台账](fix-ledger.md#code-audit-01-sha)
+- `BENCH-100-02`：补齐真实 UI 失败重试、MCP 超时、SSH 转发重启、500k 文件扫描及同进程对话/PTY 长稳，保留逐阶段证据和环境缺口；旧基准可显式拒绝系统钥匙串盘点并记为未测。
+
+- `BENCH-100-WS-01`：pi 环回代理保留 WS → SSE 降级通知，运行不中断且聊天显示三语 NET-015 继续提示。
+
+- `BENCH-100-MODELS-01`：聊天目录排除 TTS 与嵌入模型，真实 HTTP 家族变体回归保留聊天别名。
+
+- `BENCH-100-GIT-01`：Git 提及上下文保留真实基准提交标识和来源说明，补真实仓库回归。
+
+- `BENCH-100-MCP-01`：修复匿名 HTTP MCP 探测误入 OAuth 存储导致沙箱拒绝；真实 pi 回归同时验证工具计算和认证挑战拒绝。
+
+- `BENCH-100-CHROME-PORT-01`：修复测试浏览器重启误读上次调试端口，增加真实持久 Cookie 重启回归。
+
+- `BENCH-100-CHROME-01`：真实浏览器测试统一隔离凭据存储，修复临时 HOME 导航受系统钥匙串授权阻塞。新增真实 Cookie 往返回归。
+
+- BENCH-100-01, 2026-12-05. 新增 `pnpm bench:100` 十组百场景入口、隔离执行与逐项证据；完整结果以本次评分卡为准。[台账](fix-ledger.md#bench-100-01)
 
 - **FINAL-SIDE-IDLE-01, 2026-12-05.** 侧聊回传回归等待前一条队列与浏览器主聊状态收尾。[台账](fix-ledger.md#final-side-idle-01)
 

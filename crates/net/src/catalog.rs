@@ -62,11 +62,13 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// Image models are served at `/v1/images/*`, which the product does not implement.
-const IMAGE_MODEL_PREFIX: &str = "gpt-image";
-
 fn is_chat_model(id: &str) -> bool {
-    !id.trim().is_empty() && !id.starts_with(IMAGE_MODEL_PREFIX)
+    let id = id.trim();
+    !id.is_empty()
+        && !["gpt-image", "tts-", "text-embedding-"]
+            .iter()
+            .any(|p| id.starts_with(p))
+        && !(id.starts_with("gpt-") && id.split('-').any(|part| part == "tts"))
 }
 
 fn chat_model(entry: Entry) -> AppResult<ModelSpec> {

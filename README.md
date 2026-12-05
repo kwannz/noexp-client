@@ -238,6 +238,7 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm build` | Run TypeScript typecheck (`tsc --noEmit`) and production Vite bundle (`dist/`) |
 | `pnpm preview` | Serve the built `dist/` bundle locally on port `1420` |
 | `pnpm typecheck` | Run TypeScript type checking without emitting files |
+| `pnpm bench:100` | Run S001–S100 in isolated application data and browser contexts; filter with `--group G1` or `--only S001,S015`. JSON, Markdown and bug records are written to `bench/results/bench-100/`. Local contracts and missing environments are explicitly distinguished from full passes; competitor names identify capability dimensions only. |
 | `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test --test-concurrency=4 "tests/*.test.mjs"`; at most four test files run concurrently; Node expands the pattern itself, so it behaves the same under cmd.exe, PowerShell and POSIX shells) |
 | `pnpm test:rust` | Run all Rust workspace tests (`node scripts/test-rust.mjs` → `cargo test --workspace --locked --features net/test-gateway`, then the gray net/store suite, with `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`, no shell variable syntax) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
@@ -541,3 +542,17 @@ Direct `/skills` navigation waits for session initialization before binding its 
 Interactive terminals accept input from live execution state and preserve focus across session updates. [APP-QA-PTY-INPUT-01](docs/fix-ledger.md#app-qa-pty-input-01)
 
 Composer resizing schedules height changes outside the observer callback, preserving multiline drafts without layout-loop errors. [APP-QA-RESIZE-01](docs/fix-ledger.md#app-qa-resize-01)
+
+Track 3 首跑发现并修复 `BENCH-100-CHROME-01`：测试浏览器使用临时配置内的凭据存储，真实 Cookie 往返及正常退出由独立回归验证。证据保存在 `bench/results/bench-100/bugs-found.json`。
+
+`BENCH-100-CHROME-PORT-01` 修复测试浏览器重启时旧调试端点竞态；持久 Cookie 在临时配置内跨真实进程重启验证。
+
+`BENCH-100-MCP-01` 修复受管匿名 HTTP MCP 在真实 pi 沙箱内的发现与调用；需要认证的端点仍明确拒绝，未增加 OAuth 凭据存储。
+
+`BENCH-100-GIT-01` 为 `@git` / `@diff` 的共享附件补全真实基准 revision 与 Git 返回的说明。
+
+`BENCH-100-MODELS-01` 修复聊天目录误收 TTS 与嵌入模型；目录过滤与同步继续共用唯一实现。
+
+`BENCH-100-WS-01` 让 pi 的 WS → SSE 回退通过既有运行事件显示 NET-015；真实浏览器回归验证提示与完整回答，三语明确无需重发。
+
+Track 3 的原始命令记录和逐阶段观察位于 `bench/results/bench-100/runs/`。`node bench/run.mjs --skip-system-keychain` 可在禁止盘点用户钥匙串的环境运行旧基准；S1 明确记为未测，0600 文件回归与全量测试仍需单独通过。500k 扫描、MCP 超时、SSH 转发重启和二十轮对话加十次 PTY 均执行实际代码路径。

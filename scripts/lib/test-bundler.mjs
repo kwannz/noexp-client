@@ -21,6 +21,11 @@ function getEsbuild() {
   return cachedEsbuild;
 }
 
+/** End the process-wide compiler when an isolated test worker has finished all builds. */
+export function stopTestBundler() {
+  getEsbuild().stop();
+}
+
 const LIVE_ZUSTAND_SHIM = [
   `import React from "react";`,
   `import { createStore } from "zustand/vanilla";`,

@@ -580,6 +580,14 @@ mod e2e_gateway {
                 while let Ok(ev) = sideband.try_recv() {
                     events.push(ev);
                 }
+                if matches!(transport, GatewayTransport::Websocket) && status_code == 404 {
+                    assert!(matches!(
+                        events.remove(0),
+                        PiProxyEvent::Notice { code, detail }
+                            if code == "NET-015"
+                                && detail == "WebSocket upgrade unavailable. Switching to Responses over HTTP."
+                    ));
+                }
                 assert_eq!(events.len(), 1, "{events:?}");
                 let PiProxyEvent::TerminalError {
                     code,
