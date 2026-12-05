@@ -1,5 +1,7 @@
 # noexp
 
+Pending approvals stay synchronized when startup responses arrive after live events. The app re-reads an outdated snapshot, retaining requests still waiting and keeping answered requests removed. Failed reads preserve known requests and show a retry. [P9-ASK-SNAPSHOT](docs/fix-ledger.md#p9-ask-snapshot)
+
 SSH disconnect confirms actual local master exit before reporting completion. An unconfirmed shutdown retains its control socket and forwarding records for retry and reports failure. [SSH-CLOSE-01](docs/fix-ledger.md#ssh-close-01) records the real suspended-process regression and the separate unresolved intermittent test observation.
 
 New profiles persist the kernel’s YOLO default. Reopening a profile preserves the permission mode the user saved.

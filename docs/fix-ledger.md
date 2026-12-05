@@ -2805,3 +2805,13 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 整合测试两次复现记忆检索 SQL 加速比低于原有 20 倍门槛。采样发现正式 `store.search` 已预热，但随后新开的直接 SQL 连接没有预热，首次查询 671µs，其后为 225–390µs；20 次均值因此混入首次准备与读页成本。测试现在对这条独立连接执行一次相同查询后再计时，与原有热查询口径一致。保留原有 20 次平均值、SQL 20 倍与异步 15 倍门槛，以及全部 10,000 条数据、结果、短词、升级和并发断言，不改产品实现。
 
 证据：`bench/results/overhaul/p9-memory-store-recheck.log` 与 `p9-memory-profile.log` 为 RED，`p9-memory-warmup-check.log` 的完整 store 单元套件 69/69 通过。守护测试为 `crates/store/src/memory/tests.rs::bench_p7_embedded_palace_10k_chinese_recall_short_fallback_and_parallel_palaces`。
+
+<a id="p9-ask-snapshot"></a>
+
+### P9-ASK-SNAPSHOT：迟到的审批快照不能覆盖实时请求
+
+来源：Phase 9 最终全量中的真实审批按钮间歇不可达。原 motion 用例在独立、浏览器并发及诊断全量中均通过，不能据此确定原始单次失败原因。随后控制真实 HTTP 响应的交付顺序，稳定复现另一项明确缺陷：服务端已完成的初始空快照在新审批 SSE 后返回，覆盖刚显示的卡片；后端仍有一个真实终端等待批准。失败截图与 DOM 确认英文界面、没有覆盖弹窗、卡片已消失。混合快照同时证明已拒绝请求会重新出现。
+
+修复：审批状态库分别追踪事件版本与加载代次。读取期间收到审批事件时，重新读取服务端完整待办，既保留尚未进入前端的旧请求，也保留新请求并移除已解决请求；并发读取只有最新一代可提交成功或失败状态。读取失败保留已知请求并沿用可见错误与重试入口，不吞错误。
+
+验证：`tests/motion-app-real.test.mjs::[P9-ASK-SNAPSHOT]` 暂停真实服务端响应，再让实际终端审批事件与拒绝事件交错；两个用例先分别失败于卡片不可达、旧请求复活，修复后用真实鼠标点击批准所有仍待处理命令并确认真实进程完成。混合用例额外保留一个页面从未收到的旧请求，防止以丢弃整个快照掩盖问题。`tests/pending-asks-real.test.mjs::[P9-ASK-SNAPSHOT]` 使用真实 HTTP 拒绝与延迟响应，验证重新读取失败保留已知请求、旧失败不覆盖新成功、旧成功不复活已解决请求。原四条动画/布局断言和 15 秒命中测试上限不变。原始失败、截图、DOM 与通过日志保存在隔离工作树 `bench/results/p9-motion/`；本项不把新复现的竞态当作原全量单次失败的确定归因。
