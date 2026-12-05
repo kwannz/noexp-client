@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **APP-QA-SKILLS-ROUTE-01, 2026-12-05.** Direct entity-page navigation waits for session initialization before binding the skills owner, preserving both the URL and conversation ownership checks. [Ledger](fix-ledger.md#app-qa-skills-route-01)
+
 - **APP-QA-WEB-READINESS-01, 2026-12-05.** Web readiness no longer calls a desktop-only computer status command. The capability remains unavailable with the existing desktop setup guidance. [Ledger](fix-ledger.md#app-qa-web-readiness-01)
 
 - **APP-QA-NAV-STREAM-01, 2026-12-05.** Page navigation aborts the previous SSE stream and restores subscriptions on return. Ten real document navigations now complete font and API loading without exhausting same-origin connections. [Ledger](fix-ledger.md#app-qa-nav-stream-01)

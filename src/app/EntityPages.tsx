@@ -7,9 +7,10 @@ import { useEffect } from "react";
 import { useLayoutStore } from "@/core/layoutStore";
 import { ENTITY_TOOLS, closeTool } from "./toolRegistry";
 
-export function useEntityNavigation() {
+export function useEntityNavigation(sessionReady: boolean) {
   const active = useLayoutStore((state) => state.activePage);
   useEffect(() => {
+    if (!sessionReady) return;
     let navigatingHistory = false;
     const fromUrl = () => {
       navigatingHistory = true;
@@ -34,7 +35,7 @@ export function useEntityNavigation() {
       unsubscribe();
       window.removeEventListener("popstate", fromUrl);
     };
-  }, []);
+  }, [sessionReady]);
   return ENTITY_TOOLS.some((tool) => tool.id === active);
 }
 

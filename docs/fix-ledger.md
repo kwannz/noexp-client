@@ -2997,3 +2997,11 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：应用层巡检真实服务日志。浏览器每次加载都请求 `get_computer_status`，被现有 desktop_only 边界拒绝为 STO-404。新增真实浏览器网络回归在修改前失败，见 `bench/results/app-eval/baseline/web-readiness-red.log`。
 
 就绪条仅在 Tauri 中请求桌面状态；Web 保持未就绪并使用原三语桌面客户端引导，仍执行真实共享诊断。不开放任何新 Web 电脑控制接口，不伪造可用性。真实回归及既有属性套件共七项通过，见 `bench/results/app-eval/web-readiness-green.log`。
+
+<a id="app-qa-skills-route-01"></a>
+
+### APP-QA-SKILLS-ROUTE-01：直接打开技能页被初始化关闭
+
+来源：APP-QA-BENCH-01 窄屏巡检。/skills 在会话尚未初始化时绑定空 owner，被既有所有权保护关闭并改回 /。新增真实回归先失败，见 `bench/results/app-eval/baseline/skills-route-red.log`。
+
+实体 URL 恢复等到真实会话 ready 后再绑定入口，保留技能只能应用到当前主/侧会话的所有权保护。直接访问、重载及原三语页面/通知回归通过，见 `bench/results/app-eval/skills-route-green.log`。不通过删除所有权断言修复导航。

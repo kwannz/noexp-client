@@ -126,7 +126,7 @@ export function App() {
   const {
     spaces, setSpaces, spacesError, loadSpaces, activeSpaceId, setActiveSpaceId, lastExecResult, setLastExecResult,
   } = useBrowserWorkspaceState(activeConvId, treeView?.conversation.id === activeConvId ? treeView.conversation.browserSpaceId ?? null : null);
-  const entityPageOpen = useEntityNavigation();
+  const entityPageOpen = useEntityNavigation(mainSelection.phase === "ready");
   const activePage = useLayoutStore((s) => s.activePage);
   const pendingApprovals = usePendingAsks((s) => s.asks);
   const setPendingApprovals = usePendingAsks((s) => s.setAsks);
