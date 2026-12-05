@@ -1,5 +1,7 @@
 # noexp
 
+计划修订冲突统一显示三语恢复指引。[PE10-WORKFLOW-ERROR-01](docs/fix-ledger.md#pe10-workflow-error-01)
+
 补齐工作流冲突提示的三语批准快照。[PE10-I18N-SNAPSHOT-01](docs/fix-ledger.md#pe10-i18n-snapshot-01)
 
 审批状态与权限原子提交，旧审批不能提升新草稿权限。[PE10-WORKFLOW-PERMISSION-01](docs/fix-ledger.md#pe10-workflow-permission-01)

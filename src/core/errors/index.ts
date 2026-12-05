@@ -145,6 +145,7 @@ const ERROR_MAP: Readonly<Record<string, ErrorMapEntry>> = {
   "STO-404": ["error.stoNotFound.summary", "error.stoNotFound.next"],
   "UPD-012": ["error.updateStale.summary", "error.updateStale.next"],
   "UPD-013": ["error.updateInstall.summary", "error.updateInstall.next"],
+  "WFL-013": ["wf.draftConflict", "wf.loadLatest"],
   "WKS-032": ["error.fileConflict.summary", "error.fileConflict.next"],
   "WKS-033": ["error.folderBinding.summary", "error.folderBinding.next"],
   "WKS-060": ["error.runActive.summary", "error.runActive.next"],

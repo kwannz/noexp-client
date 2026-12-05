@@ -6,6 +6,19 @@ import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const outDir = path.resolve(".test-cache-goal-p1-errors");
 
+test("PE10-WORKFLOW-ERROR-01 a rejected plan revision explains how to retain edits in all three languages", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "workflow-errors.mjs");
+  const { createTranslator } = await loadTsModule("src/core/i18n/index.ts", "workflow-i18n.mjs");
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const t = createTranslator(locale);
+    const view = describeAppError({ code: "WFL-013", class: "user_fixable", message: "Revision conflict", detail: "Revision conflict", causes: [] }, t);
+    assert.equal(view.summary, t("wf.draftConflict"));
+    assert.equal(view.nextStep, t("wf.loadLatest"));
+    assert.equal(view.action, undefined);
+    assert.ok(view.diagnosticText.includes("WFL-013"));
+  }
+});
+
 test("BENCH-100-WS-01 successful transport fallback has localized continuation guidance", async () => {
   const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "fallback-errors.mjs");
   const { createTranslator } = await loadTsModule("src/core/i18n/index.ts", "fallback-i18n.mjs");
