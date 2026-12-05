@@ -538,3 +538,5 @@ Track 3 首跑发现并修复 `BENCH-100-CHROME-01`：测试浏览器使用临�
 `BENCH-100-CHROME-PORT-01` 修复测试浏览器重启时旧调试端点竞态；持久 Cookie 在临时配置内跨真实进程重启验证。
 
 `BENCH-100-MCP-01` 修复受管匿名 HTTP MCP 在真实 pi 沙箱内的发现与调用；需要认证的端点仍明确拒绝，未增加 OAuth 凭据存储。
+
+`BENCH-100-GIT-01` 为 `@git` / `@diff` 的共享附件补全真实基准 revision 与 Git 返回的说明。

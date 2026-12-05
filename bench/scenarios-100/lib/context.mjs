@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { withApp } from "../../app-eval/fixture.mjs";
-import { makeWorkspace, bindWorkspace } from "../../lib/tools.mjs";
+import { makeWorkspace, bindWorkspace, git } from "../../lib/tools.mjs";
 import { record } from "./execution.mjs";
 
 export async function contextProbe(ctx, kind) {
@@ -32,9 +32,13 @@ export async function contextProbe(ctx, kind) {
       assert.match(measured.content, /old notes/);
       assert.match(measured.content, /new notes/);
       assert.match(measured.content, /notes.txt/);
+      const head = git(root, "rev-parse", "HEAD").trim();
+      assert.ok(measured.content.includes(head), "Git mention must identify the real latest commit underlying its dirty diff");
     } else {
       measured = await read({ kind: "file", path: "src/nested/main.rs" });
       assert.match(measured.content, /fn scenario_context/);
+      assert.match(measured.content, /ROOT_GUIDANCE/);
+      assert.match(measured.content, /NESTED_GUIDANCE/);
       assert.ok(measured.content.indexOf("ROOT_GUIDANCE") < measured.content.indexOf("NESTED_GUIDANCE"));
       await writeFile(path.join(root, "AGENTS.md"), "超额规则".repeat(20000));
       const refused = await app.client.commandRaw("read_workspace_mention", { conversationId: chat.id, target: { kind: "file", path: "src/nested/main.rs" } });

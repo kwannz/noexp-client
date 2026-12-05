@@ -3233,3 +3233,7 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### BENCH-100-MCP-01：匿名 HTTP MCP 探测误入 OAuth 存储
 
 来源：Track 3 S068 的真实 pi 沙箱执行失败。受管插件清单没有 OAuth 配置能力，pi 却默认尝试创建 `mcp-auth.json` 并被沙箱拒绝。现在在生成的 HTTP 配置中明确提供空 Authorization 头，关闭 pi 的隐式 OAuth 路径，不扩大目录写权限。真实回归覆盖初始化、发现、加法计算及 401 拒绝，确认不创建 MCP OAuth 凭据文件。修复前后记录位于 `bench/results/bench-100/bugs/BENCH-100-MCP-01/`。
+
+### BENCH-100-GIT-01：Git 提及丢失真实基准提交标识
+
+来源：Track 3 S023，真实 Git 仓库的 dirty diff 附件缺少其 HEAD 来源。复用 `StructuredDiff.base_ref` 和 `notice` 生成附件上下文，保留实际最新提交标识与空仓库等说明。独立真实应用回归先验证缺失，再验证修复后的提交 SHA 与工作区新旧正文；不另建 Git 读取实现。
