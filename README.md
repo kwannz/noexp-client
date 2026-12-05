@@ -1,5 +1,7 @@
 # noexp
 
+五个发布目标固定并校验 pi 二进制 SHA-256。[FINAL-PI-PIN-01](docs/fix-ledger.md#final-pi-pin-01)
+
 Settings identify the browser or desktop app in all three languages without exposing internal transport names. [APP-QA-SETTINGS-COPY-01](docs/fix-ledger.md#app-qa-settings-copy-01)
 
 Terminal Stop stays in place while a session becomes ready, preserving a click already in progress. [APP-QA-PTY-STOP-01](docs/fix-ledger.md#app-qa-pty-stop-01)

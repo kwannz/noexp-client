@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **FINAL-PI-PIN-01, 2026-12-05.** 五个发布目标固定并校验 pi 二进制 SHA-256。[台账](fix-ledger.md#final-pi-pin-01)
+
 - **APP-QA-SETTINGS-COPY-01, 2026-12-05.** Settings use plain browser/desktop names in all three languages. Real browser and visual checks reject the previously exposed internal transport terms. [Ledger](fix-ledger.md#app-qa-settings-copy-01)
 
 - **APP-QA-PTY-STOP-01, 2026-12-05.** The terminal Stop control survives session activation between mouse down and up; unavailable background/Kill controls remain disabled. [Ledger](fix-ledger.md#app-qa-pty-stop-01)

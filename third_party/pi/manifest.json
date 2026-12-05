@@ -26,7 +26,8 @@
       "size": 50667023,
       "format": "tar.gz",
       "packageDir": "pi",
-      "binary": "pi"
+      "binary": "pi",
+      "binarySha256": "16d11d4ce1c2c2b66e610ebb6871b4ca65171431b8068da72907622da9602a5e"
     },
     "linux-x64": {
       "asset": "pi-linux-x64.tar.gz",
@@ -34,7 +35,8 @@
       "size": 59006255,
       "format": "tar.gz",
       "packageDir": "pi",
-      "binary": "pi"
+      "binary": "pi",
+      "binarySha256": "6c00bc2a92f8a5ffdd6f29e4ee2b311d7e932f71e9c9056da5d5781346480fc9"
     },
     "linux-arm64": {
       "asset": "pi-linux-arm64.tar.gz",
@@ -42,7 +44,8 @@
       "size": 58873239,
       "format": "tar.gz",
       "packageDir": "pi",
-      "binary": "pi"
+      "binary": "pi",
+      "binarySha256": "e9e8545942874560e2f8807bc972fc6228ceaf577e38d1d79d35871346060548"
     },
     "windows-x64": {
       "asset": "pi-windows-x64.zip",
@@ -50,7 +53,8 @@
       "size": 62025323,
       "format": "zip",
       "packageDir": ".",
-      "binary": "pi.exe"
+      "binary": "pi.exe",
+      "binarySha256": "f7b0c9ed605d2f38b80c7282f63c8828e43c7c21fb5451050a3ff37288b7aae0"
     },
     "windows-arm64": {
       "asset": "pi-windows-arm64.zip",
