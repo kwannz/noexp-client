@@ -4,6 +4,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- P9-MENTIONS-HARDEN：文件上下文仅采纳成功工具结果，拒绝路径不再导致合法动态规则丢失；同会话换目录丢弃旧索引和附件；目录预算计入被过滤条目，阻塞读取移到后台。
 - P9-MENTIONS：增加真实工作区文件/目录/差异模糊提及与祖先、glob 指令动态加载，保留路径隔离和明确容量限制。
 
 - **P8-STRUCTURE, 2026-12-05.** Shared pi launch/bridge setup, bounded worker results, direct command dispatch and JSONL tool codecs. Restored the 256-token side-chat boundary, literal tool text and fanout diagnostics after auditing the handoff patch. Retained strict manual desktop protocol parsers after reproducing compatibility regressions in the proposed serde conversion. [Ledger](fix-ledger.md#p8-structure)

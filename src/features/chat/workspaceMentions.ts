@@ -1,7 +1,7 @@
 /**
  * 职责：加载真实工作区索引并为输入框提供即时模糊补全。
  * 边界与依赖：仅依赖共享契约、传输层与本模块菜单类型；不扫描浏览器本机文件。
- * 核心不变量：会话切换丢弃旧请求；错误与索引截断可见；选择时重新读取内容。
+ * 核心不变量：会话或绑定目录切换立即丢弃旧索引与请求；错误与扫描截断可见。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MentionTarget, WorkspaceMentionIndex } from "@/core/bindings";
@@ -44,26 +44,48 @@ export function workspaceMentionItems(targets: MentionTarget[], query: string, t
   return matches.sort((a, b) => a.score - b.score || a.item.label.localeCompare(b.item.label)).slice(0, 40).map(({ item }) => item);
 }
 
-export function useWorkspaceMentions(conversationId: string | null, bound: boolean, open: boolean) {
-  const [index, setIndex] = useState<WorkspaceMentionIndex>({ targets: [], truncated: false });
+export function useWorkspaceMentions(conversationId: string | null, workspaceFolder: string | null, open: boolean) {
+  const owner = JSON.stringify([conversationId, workspaceFolder]);
+  const currentOwner = useRef(owner);
+  currentOwner.current = owner;
+  const [index, setIndex] = useState<{ owner: string; value: WorkspaceMentionIndex }>({
+    owner, value: { targets: [], truncated: false },
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const request = useRef(0);
   const load = useCallback(() => {
     const id = ++request.current;
     setError(null);
-    if (!conversationId || !bound) { setIndex({ targets: [], truncated: false }); setLoading(false); return; }
+    if (!conversationId || !workspaceFolder) {
+      setIndex({ owner, value: { targets: [], truncated: false } });
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    const isCurrent = () => id === request.current && currentOwner.current === owner;
     ipc.listWorkspaceMentions(conversationId).then((value) => {
-      if (id === request.current) { setIndex(value); setLoading(false); }
+      if (!isCurrent()) return;
+      setIndex({ owner, value });
+      setLoading(false);
     }, (err: unknown) => {
-      if (id !== request.current) return;
+      if (!isCurrent()) return;
       logWarn("chat", "workspace_mentions_failed", err);
       setError(err);
       setLoading(false);
     });
-  }, [conversationId, bound]);
-  useEffect(() => { setIndex({ targets: [], truncated: false }); load(); return () => { request.current += 1; }; }, [load]);
+  }, [conversationId, workspaceFolder, owner]);
+  useEffect(() => {
+    setIndex({ owner, value: { targets: [], truncated: false } });
+    load();
+    return () => { request.current += 1; };
+  }, [load, owner]);
   useEffect(() => { if (open) load(); }, [open, load]);
-  return { ...index, loading, error, retry: load };
+  const current = index.owner === owner;
+  return {
+    ...(current ? index.value : { targets: [], truncated: false }),
+    loading: current ? loading : Boolean(conversationId && workspaceFolder),
+    error: current ? error : null,
+    retry: load,
+  };
 }

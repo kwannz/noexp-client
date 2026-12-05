@@ -2615,3 +2615,13 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 - 修复：共享 MentionTarget 与真实文件索引；文件/目录清单/差异走受保护读取并作为附件；现有 stdio 上下文桥按文件加载工作区内祖先 AGENTS.md 与 .noexp/rules/*.md。
 - 边界：不跟随链接，不读取敏感路径，索引 10,000 项显式截断；附件与匹配指令各限 32 KiB，超限拒绝且给出原因。
 - 验证：`crates/app/tests/p9_workspace_mentions.rs`、`tests/p9-workspace-mentions.test.mjs`、`tests/p9-workspace-mentions-real.test.mjs`；包含真实 pi 动态规则与 Chromium 选择/取消/失败。
+
+
+### P9-MENTIONS-HARDEN — 上下文候选、工作区归属与实际扫描预算
+
+- 出处：Phase 9 交付项 3 的配对审查与真实回归。
+- 问题：失败文件工具或伪附件标签导致整批动态指令丢失；同会话重新绑定目录后旧附件仍进入草稿；目录先完整枚举再截断，被过滤项不计预算。
+- 修复：按调用 ID 与工具名关联成功结果；候选路径单独过滤，真实规则错误继续返回；索引与读取结果归属同时绑定会话、实际目录和请求序号；共享目录枚举在迭代时限额计数，所有文件/目录/规则阻塞读取由 spawn_blocking 承载。
+- 边界：达到扫描预算即标记截断，包含敏感条目与链接；不额外探测超预算条目；规则输出在追加时检查 32 KiB 总量。
+- 回归：`tests/p9-workspace-mentions-real.test.mjs` 真实 pi 验证被拒绝读取、伪附件混入后合法规则仍在，真实 Chromium 延迟响应验证同会话 A→B 重绑定；`crates/app/tests/p9_workspace_mentions.rs::mention_scan_budget_counts_filtered_directory_entries` 在旧实现返回 false、新实现返回 true；`crates/core/tests/workspace_entry_budget.rs` 与 `tests/p9-workspace-mentions.test.mjs` 各运行 512 次实际属性输入。
+- 证据纠正：旧 pi 会捕获上下文钩子错误并继续回答，真实失败为动态规则缺失，不能表述为整轮持续阻断。原始失败与通过日志位于独立 worker 的 `bench/results/mentions/`。
