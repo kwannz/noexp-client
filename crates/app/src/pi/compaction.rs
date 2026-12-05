@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use core::context::{compact_conversation_with_model, FileTools};
+use core::context::compact_conversation_with_model;
 use drivers::pi::{PiBridgeHandler, PiSessionTarget};
-use kernel::pi::{BeforeToolCallDecision, PiBridgeOp, PiBuiltinTool, PiProxyTokenGrant};
+use kernel::pi::{BeforeToolCallDecision, PiBridgeOp, PiProxyTokenGrant};
 use kernel::{
     AppError, AppResult, CompactionEndPayload, CompactionOutcome, CompactionReason,
     CompactionSegment, CompactionStartPayload, ConversationTreeView, EventSink, ModelClient,
@@ -23,14 +23,6 @@ use super::config::thinking_level_str;
 use super::projector::{prepare_conversation_pi_session, project_compaction_tail};
 use super::runner::{active_leaf_id, resolve_workspace_cwd, PiLaunchOpts};
 use super::runtime::PiRuntime;
-
-fn pi_file_tools() -> FileTools {
-    FileTools {
-        read: PiBuiltinTool::Read.as_str(),
-        write: PiBuiltinTool::Write.as_str(),
-        edit: PiBuiltinTool::Edit.as_str(),
-    }
-}
 
 pub async fn run_bridge_compaction(
     store: &SqliteStore,
@@ -51,7 +43,6 @@ pub async fn run_bridge_compaction(
     let seg = compact_conversation_with_model(
         store as &dyn Store,
         model_client,
-        &pi_file_tools(),
         conversation_id,
         custom,
         cancel_rx,
@@ -262,7 +253,6 @@ impl PiRuntime {
                             compact_conversation_with_model(
                                 store.as_ref() as &dyn Store,
                                 self.model_client(),
-                                &pi_file_tools(),
                                 &conv.id,
                                 instructions,
                                 &mut crx,

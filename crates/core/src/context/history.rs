@@ -6,41 +6,33 @@ use std::collections::HashMap;
 
 use kernel::{AppError, AppResult, MessageNode, Store};
 
-pub(crate) struct RunHistory<'a> {
-    pub current: &'a [MessageNode],
-}
-
-impl<'a> RunHistory<'a> {
-    pub fn for_active_path(
-        store: &dyn Store,
-        reference_end_id: Option<&str>,
-        path: &'a [MessageNode],
-    ) -> AppResult<Self> {
-        let prefix_len = match reference_end_id {
-            None => 0,
-            Some(end) => match path.iter().position(|node| node.id == end) {
-                Some(index) => index + 1,
-                None if path.is_empty() => 0,
-                None => {
-                    let original = ancestors_through(store, end)?;
-                    let shared = path
-                        .iter()
-                        .zip(&original)
-                        .take_while(|(active, copied)| active.id == copied.id)
-                        .count();
-                    if shared == 0 {
-                        return Err(AppError::Storage(
-                            "Side chat reference and selected branch have no common ancestor"
-                                .into(),
-                        ));
-                    }
-                    shared
+pub(super) fn current_conversation_messages<'a>(
+    store: &dyn Store,
+    reference_end_id: Option<&str>,
+    path: &'a [MessageNode],
+) -> AppResult<&'a [MessageNode]> {
+    let prefix_len = match reference_end_id {
+        None => 0,
+        Some(end) => match path.iter().position(|node| node.id == end) {
+            Some(index) => index + 1,
+            None if path.is_empty() => 0,
+            None => {
+                let original = ancestors_through(store, end)?;
+                let shared = path
+                    .iter()
+                    .zip(&original)
+                    .take_while(|(active, copied)| active.id == copied.id)
+                    .count();
+                if shared == 0 {
+                    return Err(AppError::Storage(
+                        "Side chat reference and selected branch have no common ancestor".into(),
+                    ));
                 }
-            },
-        };
-        let (_, current) = path.split_at(prefix_len);
-        Ok(Self { current })
-    }
+                shared
+            }
+        },
+    };
+    Ok(&path[prefix_len..])
 }
 
 fn ancestors_through(store: &dyn Store, message_id: &str) -> AppResult<Vec<MessageNode>> {

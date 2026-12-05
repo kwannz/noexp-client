@@ -15,9 +15,10 @@ use kernel::{
 
 use crate::context::aux_turn::aux_request;
 use crate::context::cut_point::find_cut_point;
+use crate::context::history::current_conversation_messages;
 use crate::context::summary_prompt::{
     history_prompt, merge_summary, serialize_conversation, take_file_lists, turn_prefix_prompt,
-    FileLists, FileTools, SummaryKind, NUDGE, SUMMARIZATION_SYSTEM_PROMPT,
+    FileLists, SummaryKind, NUDGE, SUMMARIZATION_SYSTEM_PROMPT,
 };
 
 const NOTHING_TO_COMPACT_CODE: &str = "CTX-026";
@@ -27,7 +28,6 @@ const NOTHING_TO_COMPACT_CODE: &str = "CTX-026";
 pub async fn compact_conversation_with_model(
     store: &dyn Store,
     model_client: &dyn ModelClient,
-    file_tools: &FileTools,
     conversation_id: &str,
     instructions: Option<&str>,
     cancel_rx: &mut watch::Receiver<bool>,
@@ -35,21 +35,20 @@ pub async fn compact_conversation_with_model(
     let config = store.get_config()?;
     let view = store.get_tree_view(conversation_id)?;
     let segments = store.list_compaction_segments(conversation_id)?;
-    let history = super::RunHistory::for_active_path(
+    let history = current_conversation_messages(
         store,
         view.conversation.context_end_message_id.as_deref(),
         &view.active_path,
     )?;
-    let context = effective_context(history.current, &segments);
-    let Some(preparation) = prepare_compaction(store, file_tools, history.current, &context, 0)?
-    else {
+    let context = effective_context(history, &segments);
+    let Some(preparation) = prepare_compaction(store, history, &context)? else {
         return Err(AppError::coded(
             NOTHING_TO_COMPACT_CODE,
             ErrorClass::UserFixable,
             "Nothing to compact: there is no older message before the latest one, which compaction keeps.",
         ));
     };
-    match summarize_preparation(
+    let segment = summarize_preparation(
         model_client,
         &config,
         conversation_id,
@@ -57,13 +56,8 @@ pub async fn compact_conversation_with_model(
         instructions,
         cancel_rx,
     )
-    .await?
-    {
-        None => Err(AppError::Cancelled(
-            "Context compaction cancelled by user".to_string(),
-        )),
-        Some(segment) => store.save_compaction_segment(&segment),
-    }
+    .await?;
+    store.save_compaction_segment(&segment)
 }
 
 struct CompactionPreparation<'a> {
@@ -80,17 +74,15 @@ struct CompactionPreparation<'a> {
 
 fn prepare_compaction<'a>(
     store: &dyn Store,
-    file_tools: &FileTools,
     active_path: &'a [MessageNode],
     context: &EffectiveContext<'a>,
-    keep_recent_tokens: u32,
 ) -> AppResult<Option<CompactionPreparation<'a>>> {
     let entries = &context.entries;
     let boundary_start = entries
         .iter()
         .rposition(|entry| matches!(entry, ContextEntry::Summary(_)))
         .map_or(0, |idx| idx + 1);
-    let cut = find_cut_point(entries, boundary_start, entries.len(), keep_recent_tokens);
+    let cut = find_cut_point(entries, boundary_start);
     let Some(ContextEntry::Message(first_kept)) = entries.get(cut.first_kept) else {
         return Ok(None);
     };
@@ -135,7 +127,7 @@ fn prepare_compaction<'a>(
         store.run_items(&replies)?
     };
     for records in run_items.values() {
-        files.add_calls(file_tools, records);
+        files.add_calls(records);
     }
 
     let index_of = |id: &str| active_path.iter().position(|node| node.id == id);
@@ -183,7 +175,7 @@ async fn summarize_preparation(
     preparation: &CompactionPreparation<'_>,
     instructions: Option<&str>,
     cancel_rx: &mut watch::Receiver<bool>,
-) -> AppResult<Option<CompactionSegment>> {
+) -> AppResult<CompactionSegment> {
     let history = if preparation.messages_to_summarize.is_empty() {
         None
     } else {
@@ -194,18 +186,16 @@ async fn summarize_preparation(
             preparation.previous_summary.as_deref(),
             instructions,
         );
-        match generate_summary(
-            model_client,
-            config,
-            SummaryKind::History,
-            &prompt,
-            cancel_rx,
+        Some(
+            generate_summary(
+                model_client,
+                config,
+                SummaryKind::History,
+                &prompt,
+                cancel_rx,
+            )
+            .await?,
         )
-        .await?
-        {
-            Some(text) => Some(text),
-            None => return Ok(None),
-        }
     };
     let history = history.or_else(|| preparation.previous_summary.clone());
     let turn_prefix = if preparation.turn_prefix.is_empty() {
@@ -213,18 +203,16 @@ async fn summarize_preparation(
     } else {
         let conversation = serialize_conversation(&preparation.turn_prefix, &preparation.run_items);
         let prompt = turn_prefix_prompt(&conversation, instructions);
-        match generate_summary(
-            model_client,
-            config,
-            SummaryKind::TurnPrefix,
-            &prompt,
-            cancel_rx,
+        Some(
+            generate_summary(
+                model_client,
+                config,
+                SummaryKind::TurnPrefix,
+                &prompt,
+                cancel_rx,
+            )
+            .await?,
         )
-        .await?
-        {
-            Some(text) => Some(text),
-            None => return Ok(None),
-        }
     };
     let summary_text = merge_summary(
         history.as_deref(),
@@ -233,7 +221,7 @@ async fn summarize_preparation(
     );
 
     let compacted_tokens = estimate_tokens(&summary_text);
-    Ok(Some(CompactionSegment {
+    Ok(CompactionSegment {
         id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
         level: CompactionLevel::Summary,
@@ -246,7 +234,7 @@ async fn summarize_preparation(
         summary_text,
         restored: false,
         created_at: Utc::now().to_rfc3339(),
-    }))
+    })
 }
 
 async fn generate_summary(
@@ -255,24 +243,19 @@ async fn generate_summary(
     kind: SummaryKind,
     prompt: &str,
     cancel_rx: &mut watch::Receiver<bool>,
-) -> AppResult<Option<String>> {
+) -> AppResult<String> {
     let request = || ModelStreamRequest::auxiliary(config, SUMMARIZATION_SYSTEM_PROMPT, prompt);
-    let first = match aux_request(
+    let first = aux_request(
         model_client,
         request(),
         "context compaction",
         None,
         Some(&mut *cancel_rx),
     )
-    .await
-    {
-        Ok(output) => output,
-        Err(AppError::Cancelled(_)) => return Ok(None),
-        Err(err) => return Err(err),
-    };
+    .await?;
     check_summary_reply(kind, &first)?;
     if kind.is_filled_by(&first.content) {
-        return Ok(Some(first.content.trim().to_string()));
+        return Ok(first.content.trim().to_string());
     }
 
     tracing::info!(
@@ -284,22 +267,17 @@ async fn generate_summary(
     let mut input = nudged.input.to_vec();
     input.push(json!({"role":"user","content":[{"type":"input_text","text":NUDGE}]}));
     nudged.input = input.into();
-    let retry = match aux_request(
+    let retry = aux_request(
         model_client,
         nudged,
         "context compaction",
         None,
         Some(&mut *cancel_rx),
     )
-    .await
-    {
-        Ok(output) => output,
-        Err(AppError::Cancelled(_)) => return Ok(None),
-        Err(err) => return Err(err),
-    };
+    .await?;
     check_summary_reply(kind, &retry)?;
     if kind.is_filled_by(&retry.content) {
-        return Ok(Some(retry.content.trim().to_string()));
+        return Ok(retry.content.trim().to_string());
     }
     Err(summary_failure(if retry.content.trim().is_empty() {
         "Compaction produced no summary".to_string()

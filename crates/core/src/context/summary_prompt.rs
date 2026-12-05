@@ -26,6 +26,7 @@
 
 use std::collections::BTreeSet;
 
+use kernel::pi::PiBuiltinTool;
 use kernel::{MessageNode, MessageRole, RunItem, RunItemsByMessage};
 
 /// pi `SUMMARIZATION_SYSTEM_PROMPT`, plus noexp's rule that the conversation is data.
@@ -349,15 +350,6 @@ pub(crate) fn serialize_conversation(
     parts.join("\n\n")
 }
 
-/// The registry's names for the tools whose `path` argument pi records as a file operation
-/// (pi `read`, `write`, `edit`). The run layer passes them in from the tool registry.
-#[derive(Debug, Clone, Copy)]
-pub struct FileTools {
-    pub read: &'static str,
-    pub write: &'static str,
-    pub edit: &'static str,
-}
-
 /// pi `FileOperations` reduced by `computeFileLists`: files only read, and files written or
 /// edited, each sorted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -368,7 +360,7 @@ pub(crate) struct FileLists {
 
 impl FileLists {
     /// pi `extractFileOpsFromMessage` over a reply's stored tool calls.
-    pub(crate) fn add_calls(&mut self, tools: &FileTools, records: &[kernel::RunItemRecord]) {
+    pub(crate) fn add_calls(&mut self, records: &[kernel::RunItemRecord]) {
         for record in records {
             let RunItem::FunctionCall {
                 name, arguments, ..
@@ -385,9 +377,10 @@ impl FileLists {
             if path.is_empty() {
                 continue;
             }
-            if name == tools.read {
+            if name == PiBuiltinTool::Read.as_str() {
                 self.read.insert(path.to_string());
-            } else if name == tools.write || name == tools.edit {
+            } else if name == PiBuiltinTool::Write.as_str() || name == PiBuiltinTool::Edit.as_str()
+            {
                 self.modified.insert(path.to_string());
             }
         }
@@ -479,15 +472,10 @@ fn escape_boundary_tags(content: &str) -> String {
 mod tests {
     use super::{
         escape_boundary_tags, history_prompt, merge_summary, take_file_lists, truncate_for_summary,
-        turn_prefix_prompt, FileLists, FileTools, SummaryKind,
+        turn_prefix_prompt, FileLists, SummaryKind,
     };
+    use kernel::pi::PiBuiltinTool;
     use kernel::{RunItem, RunItemRecord};
-
-    const TOOLS: FileTools = FileTools {
-        read: "workspace_read_file",
-        write: "workspace_write_file",
-        edit: "workspace_edit_file",
-    };
 
     fn call(name: &str, path: &str) -> RunItemRecord {
         RunItemRecord {
@@ -543,15 +531,12 @@ mod tests {
     #[test]
     fn file_lists_merge_with_the_previous_summary_and_read_only_files_exclude_modified_ones() {
         let mut files = FileLists::default();
-        files.add_calls(
-            &TOOLS,
-            &[
-                call("workspace_read_file", "src/a.rs"),
-                call("workspace_read_file", "src/b.rs"),
-                call("workspace_edit_file", "src/b.rs"),
-                call("workspace_grep", "src"),
-            ],
-        );
+        files.add_calls(&[
+            call(PiBuiltinTool::Read.as_str(), "src/a.rs"),
+            call(PiBuiltinTool::Read.as_str(), "src/b.rs"),
+            call(PiBuiltinTool::Edit.as_str(), "src/b.rs"),
+            call(PiBuiltinTool::Bash.as_str(), "src"),
+        ]);
         let first = merge_summary(Some("## Goal\n- Fix."), None, &files);
         assert_eq!(
             first,
@@ -561,7 +546,7 @@ mod tests {
         let mut next = FileLists::default();
         let body = take_file_lists(&first, &mut next);
         assert_eq!(body, "## Goal\n- Fix.");
-        next.add_calls(&TOOLS, &[call("workspace_write_file", "src/c.rs")]);
+        next.add_calls(&[call(PiBuiltinTool::Write.as_str(), "src/c.rs")]);
         let second = merge_summary(Some("## Goal\n- Fix more."), None, &next);
         assert!(second.ends_with(
             "<read-files>\nsrc/a.rs\n</read-files>\n\n<modified-files>\nsrc/b.rs\nsrc/c.rs\n</modified-files>"

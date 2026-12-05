@@ -5,12 +5,12 @@ use crate::context::rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
 use kernel::{AppResult, MemoryEntry, MemorySearchHit, MemorySource, MemoryStore, MessageRole};
 
 pub const DEFAULT_MEMORY_ROOM: &str = "general";
-pub const MAX_MEMORY_ENTRY_CHARS: usize = 2000;
+const MAX_MEMORY_ENTRY_CHARS: usize = 2000;
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 2000;
 pub const DEFAULT_RECALL_LIMIT: usize = 8;
 
 /// Neutralizes forged `<untrusted_*>` / `</untrusted_*>` and `<system>` / `</system>` boundary tags.
-pub fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
+fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let lower = content.to_ascii_lowercase();
     let bytes = content.as_bytes();
@@ -219,7 +219,7 @@ pub struct DistillableTurn {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DistillCandidate {
+struct DistillCandidate {
     pub message_id: String,
     pub room: String,
     pub content: String,
@@ -244,7 +244,7 @@ const DISTILL_USER_CUES: &[(&str, &str)] = &[
 /// EXCLUSIVELY from pure, untainted `MessageRole::User` utterances.
 /// Webpage text, tool outputs, assistant replies, and any tainted turn are
 /// unconditionally ignored.
-pub fn extract_pure_user_distill_candidates(turns: &[DistillableTurn]) -> Vec<DistillCandidate> {
+fn extract_pure_user_distill_candidates(turns: &[DistillableTurn]) -> Vec<DistillCandidate> {
     let mut out = Vec::new();
     for turn in turns {
         if turn.role != MessageRole::User || turn.tainted_by_untrusted {
