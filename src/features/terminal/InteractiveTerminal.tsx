@@ -135,6 +135,11 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
     setError(null);
     void runCommand({ execId: id, conversationId, cwd, command, size: { rows: emulator.current?.rows ?? 24, cols: emulator.current?.cols ?? 80 } });
   };
+  const stop = () => {
+    if (!selected) return;
+    const operation = active ? ipc.signalTerminal(selected, "stop") : ipc.cancelTerminalCommand(selected);
+    void operation.catch(setError);
+  };
   const detach = async () => {
     if (!selected) return;
     setDetaching(true);
@@ -151,10 +156,10 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
     <header className="flex flex-wrap items-center gap-2 border-b border-hairline p-2">
       <span className="flex-1 text-sm">{t("terminal.interactive")}</span>
       <Button size="xs" variant="ghost" onClick={onClose}>{t("terminal.commandView")}</Button>
-      {active && accepting && <>
-        <Button size="xs" disabled={active.detached || detaching} onClick={() => void detach()}>{t(active.detached ? "terminal.detached" : "terminal.detach")}</Button>
-        <Button size="xs" onClick={() => void ipc.signalTerminal(active.execId, "stop").catch(setError)}>{t("common.stop")}</Button>
-        <Button size="xs" variant="danger" onClick={() => void ipc.signalTerminal(active.execId, "kill").catch(setError)}>{t("terminal.kill")}</Button>
+      {running && <>
+        <Button size="xs" disabled={!active || active.detached || detaching} onClick={() => void detach()}>{t(active?.detached ? "terminal.detached" : "terminal.detach")}</Button>
+        <Button size="xs" onClick={stop}>{t("common.stop")}</Button>
+        <Button size="xs" variant="danger" disabled={!active} onClick={() => { if (active) void ipc.signalTerminal(active.execId, "kill").catch(setError); }}>{t("terminal.kill")}</Button>
       </>}
     </header>
     {(lan || remote) && <p role="note" className="border-b border-hairline p-2 text-xs text-ink-secondary">{t("terminal.lanNotice")}</p>}
@@ -169,7 +174,6 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
     <form className="flex gap-2 border-t border-hairline p-2" onSubmit={(event) => { event.preventDefault(); start(); }}>
       <input data-testid="interactive-command-input" className="min-w-0 flex-1 bg-transparent font-mono text-sm" value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("terminal.commandPlaceholder")} aria-label={t("terminal.commandPlaceholder")} readOnly={running} disabled={remote} />
       <Button type="submit" size="sm" disabled={remote || running || !command.trim()}>{t("terminal.runButton")}</Button>
-      {running && !active && <Button type="button" size="sm" onClick={() => { if (selected) void ipc.cancelTerminalCommand(selected).catch(setError); }}>{t("common.stop")}</Button>}
     </form>
   </section>;
 }

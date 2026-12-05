@@ -3121,3 +3121,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 第五轮完整测试，侧聊测试在实际 ALTER TABLE 故障注入前遇到 database is locked，见 `fifth-final-run/gate-test.log`。独立测试连接默认不等待服务后台写事务，导致失败发生在被测恢复流程之前。
 
 沿用现有真实工具面板故障注入的 SQLite busy_timeout=5000，让注入连接等待写锁；不更改产品数据库或任何恢复断言，不重试测试用例。完整侧聊流程 23 项原断言通过，见 `side-lock-green.log`。
+
+
+<a id="app-qa-pty-stop-01"></a>
+
+### APP-QA-PTY-STOP-01：会话就绪时替换 Stop 吞掉鼠标点击
+
+来源：APP-QA-BENCH-01 第五轮新终端回归，点击 Stop 后真实 PTY 未回收，见 `fifth-final-run/gate-test.log`。原界面在启动期间把 Stop 放在命令表单里，实际 session 轮询完成后销毁它并在头部新建按钮；鼠标按下与松开之间发生该更新时点击丢失。
+
+新增真实浏览器回归暂停会话轮询请求，在 Stop 上按下鼠标，再释放轮询并松开鼠标。旧实现的控件身份断言失败，见 `baseline/pty-stop-red.log`。运行期间始终保留同一组头部控制，未就绪的后台保留和 Kill 禁用，Stop 根据实际状态取消待启动请求或停止现有进程；没有延迟或重试用户点击。控件保留、实际鼠标释放回收进程及其他终端回归共五项通过，见 `pty-stop-green.log`。

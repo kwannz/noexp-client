@@ -1,5 +1,7 @@
 # noexp
 
+Terminal Stop stays in place while a session becomes ready, preserving a click already in progress. [APP-QA-PTY-STOP-01](docs/fix-ledger.md#app-qa-pty-stop-01)
+
 The side-chat storage failure test waits for the live SQLite writer before injecting its schema fault. [APP-QA-SIDE-LOCK-01](docs/fix-ledger.md#app-qa-side-lock-01)
 
 Interactive terminal input is acknowledged in order per session; a failed write stops queued bytes instead of sending an incomplete command. [APP-QA-PTY-ORDER-01](docs/fix-ledger.md#app-qa-pty-order-01)
