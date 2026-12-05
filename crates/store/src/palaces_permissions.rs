@@ -78,6 +78,9 @@ impl SqliteStore {
 
     pub fn save_palace(&self, palace: &PalaceConfig) -> AppResult<PalaceConfig> {
         let name = require_non_empty(&palace.name, "Palace name cannot be empty")?;
+        if !palace.id.is_empty() {
+            kernel::text::validate_palace_id(&palace.id)?;
+        }
         let saved = PalaceConfig {
             id: id_or_new(&palace.id, ""),
             name: name.to_string(),

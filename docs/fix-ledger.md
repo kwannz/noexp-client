@@ -3391,3 +3391,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-LOG-VALUES-01：参数错误日志拒绝任意原始值与未验证标识
 
 来源：PE10-INTEGRATION-01。真实落盘失败测试证明 serde 类型错误及未知命令名可带入无前缀秘密。日志只保留注册表中的静态命令名、有效 UUID、输入错误的安全类别；详细参数错误仍返回原调用方。三个真实失败请求验证原始值不落盘且每个失败都有日志。
+
+
+<a id="pe10-palace-input-01"></a>
+
+### PE10-PALACE-INPUT-01：宫殿 ID 在写入元数据前统一校验且失败无残留
+
+来源：PE10-INTEGRATION-01。真实 AppContext 保存测试复现无效 ID 被存入 SQLite 后才由密钥层拒绝。SqliteStore 写入前复用 kernel 校验器；带密钥和不带密钥的大小写、斜杠及空白 ID 都拒绝，列表与文件目录均无残留；空 ID 仍生成合法 UUID。

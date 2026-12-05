@@ -1,5 +1,7 @@
 # noexp
 
+宫殿 ID 在写入元数据前统一校验且失败无残留。[PE10-PALACE-INPUT-01](docs/fix-ledger.md#pe10-palace-input-01)
+
 参数错误日志拒绝任意原始值与未验证标识。[PE10-LOG-VALUES-01](docs/fix-ledger.md#pe10-log-values-01)
 
 令牌前缀与 PEM 私钥重叠时完整遮蔽私钥正文。[PE10-PEM-UNION-01](docs/fix-ledger.md#pe10-pem-union-01)
