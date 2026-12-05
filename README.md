@@ -1,5 +1,11 @@
 # noexp
 
+三路合入、下游文件树同步与最终五目标验收。[FINAL-INTEGRATION-01](docs/fix-ledger.md#final-integration-01)
+
+合入 Worker C 的五目标打包、递归安全审计及原生 CI。[CROSS-PLATFORM-PACKAGE-01](docs/fix-ledger.md#cross-platform-package-01)
+
+合入 Worker B 的模型上下文、别名及公开网页目录同步回归。[SUB2API-ADAPT-SYNC-01](docs/fix-ledger.md#sub2api-adapt-sync-01)
+
 推理选择器按网关元数据过滤，主聊天采用可执行的默认强度。[SUB2API-ADAPT-SYNC-02](docs/fix-ledger.md#sub2api-adapt-sync-02)
 
 异构 Mac 只生成 CLI/server 暂存包，原生安装包要求当前架构。[FINAL-PACKAGE-TARGET-01](docs/fix-ledger.md#final-package-target-01)

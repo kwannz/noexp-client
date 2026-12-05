@@ -4,6 +4,12 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **FINAL-INTEGRATION-01, 2026-12-05.** 三路合入、下游文件树同步与最终五目标验收。[台账](fix-ledger.md#final-integration-01)
+
+- **CROSS-PLATFORM-PACKAGE-01, 2026-12-05.** 合入 Worker C 的五目标打包、递归安全审计及原生 CI。[台账](fix-ledger.md#cross-platform-package-01)
+
+- **SUB2API-ADAPT-SYNC-01, 2026-12-05.** 合入 Worker B 的模型上下文、别名及公开网页目录同步回归。[台账](fix-ledger.md#sub2api-adapt-sync-01)
+
 - **SUB2API-ADAPT-SYNC-02, 2026-12-05.** 推理选择器按网关元数据过滤，主聊天采用可执行的默认强度。[台账](fix-ledger.md#sub2api-adapt-sync-02)
 
 - **FINAL-PACKAGE-TARGET-01, 2026-12-05.** 异构 Mac 只生成 CLI/server 暂存包，原生安装包要求当前架构。[台账](fix-ledger.md#final-package-target-01)

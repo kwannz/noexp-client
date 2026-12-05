@@ -3174,3 +3174,24 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### SUB2API-ADAPT-SYNC-02：推理选择器按网关元数据过滤，主聊天采用可执行的默认强度
 
 来源：FINAL-INTEGRATION-01。协议和真实组件渲染先失败，修复后 efforts/levels 两种字段、低中高特高极高、空元数据、错误输入通过；真实 Chromium 三语聊天与设置只显示声明档位，真实 pi 请求实际发送 xhigh 默认强度。未知 ultra 记录警告并展示不支持，不承诺自动委派。共享契约只更新 sub2api/docs/noexp-client/contract.md。绑定经生成脚本更新，bigint 为 0。
+
+
+<a id="sub2api-adapt-sync-01"></a>
+
+### SUB2API-ADAPT-SYNC-01：合入 Worker B 的模型上下文、别名及公开网页目录同步回归
+
+来源：FINAL-INTEGRATION-01。合入 69ede89e17e3e91266a1a09664e9c3b344c23862，目录提供的上下文优先，显式未知不猜测，图像模型不进入聊天入口。需公开快照的跨仓测试以本轮实际运行结果为准。
+
+
+<a id="cross-platform-package-01"></a>
+
+### CROSS-PLATFORM-PACKAGE-01：合入 Worker C 的五目标打包、递归安全审计及原生 CI
+
+来源：FINAL-INTEGRATION-01。客户端 f7880a63a7a54bec039ab5475626e0cfcfccd215 与 sub2api CI 859deafff114015d41dced9567612da8133f9153 均以 no-ff 合入。发布版本保持 0.1.0，产物均忽略，原 Worker 报告属于历史记录；本轮最终 SHA、产物哈希与原生边界以 FINAL-INTEGRATION-01 报告为准。
+
+
+<a id="final-integration-01"></a>
+
+### FINAL-INTEGRATION-01：三路合入、下游文件树同步与最终五目标验收
+
+来源：FINAL-INTEGRATION-01。按用户指定两棵隔离工作树执行，不触碰 main/生产工作树，不 push/tag，不改三个不可变契约文件。Worker A 已有 APP-QA-BENCH-01 及各修复映射；B/C 与集成新增编号补齐。sub2api 的 FINAL-TOPUP-FLOOR-01 由其 backend/internal/service/payment_minimum_test.go 验证，客户端不复制网关契约。最终验证矩阵、源码同步哈希、清理证明与未测项写入忽略目录 bench/results/final-integration/FINAL-INTEGRATION-01-report.md；本条记录流程，不预先宣称所有门禁通过。
