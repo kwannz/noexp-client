@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **FINAL-PACKAGE-TARGET-01, 2026-12-05.** 异构 Mac 只生成 CLI/server 暂存包，原生安装包要求当前架构。[台账](fix-ledger.md#final-package-target-01)
+
 - **FINAL-LINUX-RESOURCES-01, 2026-12-05.** 安装后的 Linux 与 AppImage 从资源目录定位 pi 及扩展。[台账](fix-ledger.md#final-linux-resources-01)
 
 - **FINAL-WINDOWS-TEST-01, 2026-12-05.** Windows 测试编译只排除 Unix 可执行脚本夹具。[台账](fix-ledger.md#final-windows-test-01)

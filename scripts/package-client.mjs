@@ -30,7 +30,7 @@ export function targetPlan(target, host = process.platform, arch = process.arch)
   const spec = TARGETS[target];
   if (!spec) throw new Error(`Unknown target: ${target}`);
   const [os, cpu, crossTriple] = spec;
-  const native = host === os && (os === "darwin" || cpu === arch);
+  const native = host === os && cpu === arch;
   const triple = native && os === "win32" ? "x86_64-pc-windows-msvc"
     : native && target === "linux-arm64" ? "aarch64-unknown-linux-gnu" : crossTriple;
   return { target, os, arch: cpu, triple, native, cli: os === "win32" ? "noexp.exe" : "noexp",

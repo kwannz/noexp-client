@@ -1,5 +1,7 @@
 # noexp
 
+异构 Mac 只生成 CLI/server 暂存包，原生安装包要求当前架构。[FINAL-PACKAGE-TARGET-01](docs/fix-ledger.md#final-package-target-01)
+
 安装后的 Linux 与 AppImage 从资源目录定位 pi 及扩展。[FINAL-LINUX-RESOURCES-01](docs/fix-ledger.md#final-linux-resources-01)
 
 Windows 测试编译只排除 Unix 可执行脚本夹具。[FINAL-WINDOWS-TEST-01](docs/fix-ledger.md#final-windows-test-01)
@@ -223,7 +225,18 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm gen:bindings` | Regenerate TypeScript bindings in `src/core/bindings/` from `crates/kernel` via `ts-rs` |
 | `pnpm tauri` | Invoke Tauri CLI inside `crates/desktop` (e.g. `pnpm tauri info`) |
 | `pnpm tauri:dev` | Launch the Tauri desktop app in development mode |
+| `pnpm bench:app` | Run the full application evaluation and Codex/Cursor capability scorecard in `bench/results/app-eval/` |
+| `pnpm package:mac` | On macOS, package both Mac architectures; the current architecture includes `.app` and UDZO `.dmg`, the other is CLI/server staging |
+| `pnpm package:win` | Package Windows x64; native Windows also builds MSI/NSIS, other hosts produce CLI/server staging |
+| `pnpm package:linux` | Package Linux x64; a matching Linux host also builds deb/AppImage/rpm, other hosts produce CLI/server staging |
+| `pnpm package:all` | Package host-family targets, both Mac architectures on macOS, otherwise the current host architecture |
+| `pnpm tauri:build:gray` | Build the isolated gray desktop app for an explicitly configured test gateway |
+| `pnpm server:build:gray` | Build the isolated gray server binary |
 | `pnpm tauri:build` | Build native desktop installers (`.dmg`/`.app`, `.deb`/`.AppImage`, `.msi`/`.exe`) |
+
+Packages are written to ignored `dist-release/<target>/`, including the CLI, server, web resources, verified pi sidecar, `bundle-manifest.json` and `SHA256SUMS.txt`. Run `node scripts/package-client.mjs --verify dist-release/<target>` to verify every file and recursively inspect archives. For all five targets, run `node scripts/package-client.mjs --target <target>` for `macos-arm64`, `macos-x64`, `windows-x64`, `linux-x64` and `linux-arm64`. A build on a different OS or architecture is CLI/server staging and does not establish native GUI acceptance. Windows pi execution remains unavailable until an OS filesystem sandbox exists; Job Objects only govern process lifetime.
+
+Build dependencies are Rust/rustup with the selected target installed, Node, pnpm, tar and 7-Zip (`7zz` on macOS, `7z` on Linux, or the standard 7-Zip installation on Windows). Foreign targets require `cargo-zigbuild` and Zig, plus platform compiler inputs where required. Native macOS builds require Xcode command-line tools and `hdiutil`; Linux desktop builds require GTK/WebKit, pkg-config and the distribution packaging tools. Every release records its source commit and whether it was dirty. Final delivery packages must use a committed, clean tree; binaries and caches must stay out of Git.
 
 The S1 benchmark independently runs the complete test suite with a ten-minute watchdog, then checks the real local credential file and unchanged system keychain entry count. Elapsed test time and termination details are retained as evidence; S1 does not score test duration.
 

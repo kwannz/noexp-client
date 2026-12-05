@@ -3160,3 +3160,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### FINAL-LINUX-RESOURCES-01：安装后的 Linux 与 AppImage 从资源目录定位 pi 及扩展
 
 来源：FINAL-INTEGRATION-01。共享资源搜索保留可执行文件目录、macOS Resources 和源码回退，补充 executable/resources、APPDIR/usr/lib/noexp、/usr/lib/noexp。真实临时目录在旧搜索中先失败，修复后五种布局、缺失与优先级通过。证据 linux-resources-red.log / linux-resources-green.log。
+
+
+<a id="final-package-target-01"></a>
+
+### FINAL-PACKAGE-TARGET-01：异构 Mac 只生成 CLI/server 暂存包，原生安装包要求当前架构
+
+来源：FINAL-INTEGRATION-01。按本轮五目标交付范围收紧 native 判断，ARM Mac 不再将 x64 视为本架构安装器。既有目标选择测试先失败后通过，归档、敏感文件、符号链接和清单篡改检查均通过。README 记录全部入口、依赖与 dist-release 边界。

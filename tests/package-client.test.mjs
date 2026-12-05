@@ -22,7 +22,7 @@ test("target selection distinguishes native installers from foreign CLI staging"
   const arm = targetPlan("linux-arm64", "darwin", "arm64");
   assert.equal(arm.triple, "aarch64-unknown-linux-musl");
   assert.equal(targetPlan("linux-arm64", "linux", "arm64").triple, "aarch64-unknown-linux-gnu");
-  assert.equal(targetPlan("macos-x64", "darwin", "arm64").native, true);
+  assert.equal(targetPlan("macos-x64", "darwin", "arm64").native, false);
   assert.deepEqual(targetPlan("linux-x64", "linux", "x64").bundles, ["deb", "appimage", "rpm"]);
   assert.throws(() => targetPlan("../private"), /Unknown target/);
 });
