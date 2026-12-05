@@ -469,3 +469,5 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `BENCH-100-CHROME-01` | 10 | `contract` | `tests/chromium-credential-isolation-real.test.mjs::BENCH-100-CHROME-01` | 临时 HOME 下真实 Cookie 往返及浏览器正常退出 |
 
 | `BENCH-100-CHROME-PORT-01` | 10 | `contract` | `tests/chromium-credential-isolation-real.test.mjs::BENCH-100-CHROME-PORT-01` | 重启独占浏览器配置真实 Cookie 往返与正常退出 |
+
+| `BENCH-100-MCP-01` | 10 | `contract` | `tests/http-mcp-real.test.mjs::BENCH-100-MCP-01` | 真实受限 pi 的匿名 HTTP MCP 往返与认证挑战拒绝 |

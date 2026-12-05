@@ -3229,3 +3229,7 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### BENCH-100-CHROME-PORT-01：真实浏览器重启误连旧调试端口
 
 来源：Track 3 浏览器隔离回归。复用同一独占临时配置重启浏览器，旧 DevToolsActivePort 在新进程发布前被读取，真实 WebSocket 连接失败。启动前仅删除该独占配置的旧端点，保持 Cookie 等配置。真实 HTTP 测试先复现失败，修复后重启回读同一个随机 Cookie 并正常退出。证据位于 `bench/results/bench-100/bugs/BENCH-100-CHROME-PORT-01/`。
+
+### BENCH-100-MCP-01：匿名 HTTP MCP 探测误入 OAuth 存储
+
+来源：Track 3 S068 的真实 pi 沙箱执行失败。受管插件清单没有 OAuth 配置能力，pi 却默认尝试创建 `mcp-auth.json` 并被沙箱拒绝。现在在生成的 HTTP 配置中明确提供空 Authorization 头，关闭 pi 的隐式 OAuth 路径，不扩大目录写权限。真实回归覆盖初始化、发现、加法计算及 401 拒绝，确认不创建 MCP OAuth 凭据文件。修复前后记录位于 `bench/results/bench-100/bugs/BENCH-100-MCP-01/`。

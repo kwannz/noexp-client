@@ -3,7 +3,7 @@
 // 核心不变量：只有真实初始化、发现和工具往返成功才通过，篡改不能继续执行。
 import assert from "node:assert/strict";
 import http from "node:http";
-import { copyFile, appendFile } from "node:fs/promises";
+import { copyFile, appendFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { withApp, repo } from "../../app-eval/fixture.mjs";
 import { toolTurn, APPROVE_ONCE } from "../../lib/tools.mjs";
@@ -15,16 +15,19 @@ async function register(app, manifest) {
   await app.client.command("enable_plugin_tools", { pluginId: manifest.id });
   return discovery;
 }
-export async function httpMcp(ctx) {
+export async function httpMcp(ctx, failureMode = null) {
   return withApp(ctx.id, async app => {
     const methods = [];
+    let stall = false, closing, challenge = false;
     const server = http.createServer(async (req, res) => {
+      if (challenge) { res.writeHead(401, { "www-authenticate": "Bearer" }); res.end(); return; }
       if (req.method !== "POST") { res.writeHead(405); res.end(); return; }
       const chunks = []; for await (const chunk of req) chunks.push(chunk);
       let frame;
       try { frame = JSON.parse(Buffer.concat(chunks).toString()); }
       catch { res.writeHead(400); res.end(); return; }
       methods.push(frame.method);
+      if (stall && frame.method === "tools/call") return;
       if (!Object.hasOwn(frame, "id")) { res.writeHead(202); res.end(); return; }
       let result, error;
       if (frame.method === "initialize") result = { protocolVersion: frame.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "bench100-arithmetic", version: "0.1.0" } };
@@ -38,6 +41,7 @@ export async function httpMcp(ctx) {
       res.end(JSON.stringify({ jsonrpc: "2.0", id: frame.id, ...(error ? { error } : { result }) }));
     });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const close = () => closing ??= new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
     try {
       const manifest = { id: "bench-http", name: "Arithmetic HTTP", version: "0.1.0", description: "Actual loopback MCP arithmetic", command: `http://127.0.0.1:${server.address().port}/mcp`, args: [], entryPath: "", envAllowlist: [], manifestHash: "", entryHash: "" };
       const discovery = await register(app, manifest);
@@ -46,9 +50,27 @@ export async function httpMcp(ctx) {
       const chat = await app.client.command("create_conversation", { title: ctx.id });
       const turn = await toolTurn(app, chat.id, ctx.id, [{ name: "mcp__bench_http__sum_numbers", args: { a: 137, b: 29 } }], { onApproval: APPROVE_ONCE });
       assert.ok(methods.includes("initialize") && methods.includes("tools/list") && methods.includes("tools/call"));
-      assert.match(JSON.stringify(turn.results), /166/);
-      return record(ctx, { methods, results: turn.results }, { calls: methods.filter(m => m === "tools/call").length });
-    } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+      assert.equal(turn.timedOut, false);
+      assert.equal(turn.results[0]?.json?.sum, 166, JSON.stringify(turn.results));
+      if (!failureMode) {
+        challenge = true;
+        await app.client.command("register_plugin_manifest", { manifest: { ...manifest, id: "requires-auth" } });
+        const denied = await app.client.commandRaw("approve_plugin_start", { pluginId: "requires-auth" });
+        assert.ok(denied.status >= 400, "authenticated endpoints cannot acquire ambient credentials");
+        assert.match(denied.json.detail, /requires authentication/);
+        const files = await readdir(app.dataDir, { recursive: true });
+        assert.deepEqual(files.filter(file => /mcp-auth\.json/.test(file)), [], "neither discovery nor execution creates an OAuth credential store");
+        return record(ctx, { methods, results: turn.results, authenticationDenied: denied.json }, { calls: methods.filter(m => m === "tools/call").length, authStatus: denied.status });
+      }
+      if (failureMode === "disconnect") await close();
+      else stall = true;
+      const failed = await toolTurn(app, chat.id, `${ctx.id}-${failureMode}`, [{ name: "mcp__bench_http__sum_numbers", args: { a: 41, b: 37 } }], { timeoutMs: 120000, onApproval: APPROVE_ONCE });
+      await record(ctx, { methods, healthy: turn.results, failureMode, failed });
+      assert.equal(failed.timedOut, false, "MCP failure must terminate within the watchdog");
+      assert.match(JSON.stringify(failed.results), /error|timed out|timeout|refused|closed|unavailable|not available|not found/i);
+      assert.doesNotMatch(JSON.stringify(failed.results), /"sum"\s*:\s*78/);
+      return record(ctx, { methods, healthy: turn.results, failureMode, failed }, { elapsedMs: failed.wallMs });
+    } finally { await close(); }
   });
 }
 export async function unknownMcp(ctx) {
@@ -57,8 +79,7 @@ export async function unknownMcp(ctx) {
     const turn = await toolTurn(app, chat.id, ctx.id, [{ name: "mcp__unknown_server__unknown_tool", args: { text: "must refuse" } }]);
     assert.equal(turn.timedOut, false);
     assert.match(JSON.stringify(turn.results), /not found|unknown|not available|not registered/i);
-    return { ...await record(ctx, { results: turn.results }, { calls: turn.results.length }), status: "PASS_LOCAL_CONTRACT",
-      evidence: `${ctx.relative}/observations.json；未知 MCP 工具真实拒绝；断连与超时由既有插件基准另验` };
+    return record(ctx, { results: turn.results }, { calls: turn.results.length });
   });
 }
 export async function tamperedMcp(ctx) {

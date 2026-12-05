@@ -457,6 +457,9 @@ pub(crate) fn build_single_mcp_server_entry(manifest: &kernel::PluginManifest) -
         json!({
             "type": "streamable-http",
             "url": cmd_trimmed,
+            // Managed manifests currently expose anonymous HTTP only. An explicit empty
+            // Authorization header disables pi's implicit OAuth credential-store access.
+            "headers": { "Authorization": "" },
             "description": manifest.description,
             "exposure": "direct",
             "enabled": true
