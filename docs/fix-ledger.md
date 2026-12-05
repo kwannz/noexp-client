@@ -2607,3 +2607,16 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 接手快照的三路只读审查发现侧聊 token 余量翻倍、工具结果文本被误当附件丢弃、fanout 错误日志丢失，以及 serde 改写改变了严格协议边界。保留原有手工协议解析器，撤回有兼容性差异的两份解析器改写。修复另一个实际失败：并行任务 panic 后结果不能从返回列表消失，群聊与委派现在保留该任务的失败结果。桌面取消也等待正在读取的目标缓存释放，再完整清空窗口与快照归属；回归 `cancellation_waits_for_cached_target_readers_and_invalidates_targets` 在修复前确实失败，避免合并锁之后取消跳过失效处理。
 
 回归先在快照上失败，修复后通过：`pi::runner::tests::bounded_workers_keep_a_result_for_a_panicking_worker`、`pi::side_chat::boundary_tests::side_reference_keeps_the_256_token_instruction_boundary`、`computer::driver::boundary_tests::action_reply_rejects_malformed_shapes_counts_and_evidence`、`computer::protocol::tests::window_sharing_indicator_is_filtered_before_window_validation` 和 `crates/store/tests/p8_jsonl_tool_text.rs`。检查直接执行实际解析器、Tokio 任务及 JSONL 编解码器，未替换被测对象。完整门禁与未测环境见 `overhaul-execution.md`；审查过程与失败日志保留在 `bench/results/overhaul/`。
+
+
+<a id="p9-pty"></a>
+
+### P9-PTY：真实交互终端、后台保留审批与退出清理
+
+来源：Phase 9 交互终端验收项。原有命令执行只提供管道输出，不能与真实终端程序交互或调整行列；离开调用方后缺少经明确审批的后台保留流程。
+
+实现：`portable-pty` 只经 `drivers/process.rs` 派生，复用现有终端沙箱和统一 AskGate；xterm 显示真实输出、发送键盘输入并同步 rows/cols。后台保留是固定单次确认，所有权限模式都必须确认。活跃会话可重新选择、停止或强制终止；附着请求断开会取消，获批保留的请求断开后继续完成历史与任务记账。重复执行 ID 在审批前拒绝。桌面退出和 HTTP 服务停止先终止终端，再等待请求收尾。Unix 根据真实 session ID 枚举全部进程组，包含交互 shell 的后台 job；Windows 使用 Job Object，无法加入时拒绝启动。局域网浏览器有三语提示，交互控制、相关审批及通用取消入口都校验真实 peer。
+
+失败与回归：`crates/drivers/tests/pty_sessions.rs` 先因缺少 PTY API 失败；真实 `/bin/sh -i` 后台 job 暴露了仅杀前台/root 进程组会留孤儿的问题（`job-group-red.log`），已由会话进程组枚举修复。`crates/app/tests/pty_commands.rs` 先复现获批后台请求断开后任务永久 running（`disconnect-red.log`），现由独立执行任务收尾。两者共 8 个真实测试覆盖输入、resize、UTF-8 分块、Stop 最后输出排空、空命令、失败、取消、detach 拒绝/批准、重复 ID、LAN 拒绝和进程清理。`tests/terminal-pty.test.mjs` 通过真实 HTTP 服务验证前台/后台子进程及待审批请求在正常退出时全部结束，同时用真实 Ask payload 检查三语渲染；既有 terminal/permissions Node 回归保留。
+
+真机：macOS arm64 上的真实 server + ego lite 已走过空状态、键盘输入、`stty size`（38 × 83）、exit 0、exit 7、后台保留审批、离开再选择及 Kill。通过局域网 IP 访问时，输入框禁用且实际 HTTP 调用返回 `ACC-040`。审批标题与原因已在真实中文界面和三语 SSR 中核验。截图与原始日志保存在当前隔离工作树的 `bench/results/p9-pty/`。Linux/Windows 原生 PTY、打包后的桌面窗口以及真实远程 SSH 未在此分支验收；桌面编译与清理接线受 workspace 编译门禁检查。CLI 两条退出路径由 Phase 9 集成调用 `AppContext::shutdown_terminals()`；本分支不宣称 CLI 已接线。

@@ -1,3 +1,6 @@
+//! 职责：执行受管命令并管理交互终端会话。
+//! 边界与依赖：复用沙箱、统一进程边界与公共终端契约。
+//! 核心不变量：所有派生先授权，未保留的会话必须在释放时结束。
 //! Managed local terminal execution driver (`crates/drivers/src/terminal/mod.rs`).
 //!
 //! Enforces Rule 2 (subprocess spawning confined to `crates/drivers`), binds execution to
@@ -5,7 +8,9 @@
 //! captured output against runaway commands, and guarantees `< 1s` forced cancellation via
 //! `exec_id` registry + whole-tree termination in `crate::process`.
 
+mod interactive;
 pub mod sandbox;
+pub use interactive::DetachedSessionRegistry;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -79,6 +84,7 @@ impl Drop for ActiveExecGuard {
 #[derive(Debug, Clone)]
 pub struct ManagedTerminal {
     active: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    sessions: Arc<DetachedSessionRegistry>,
     default_timeout: Duration,
     max_capture_bytes: usize,
     data_dir: Option<PathBuf>,
@@ -94,6 +100,7 @@ impl ManagedTerminal {
     pub fn new() -> Self {
         Self {
             active: Arc::new(Mutex::new(HashMap::new())),
+            sessions: Arc::new(DetachedSessionRegistry::default()),
             default_timeout: Duration::from_secs(DEFAULT_TERMINAL_TIMEOUT_SECS),
             max_capture_bytes: DEFAULT_MAX_CAPTURE_BYTES,
             data_dir: None,
@@ -110,6 +117,7 @@ impl ManagedTerminal {
     pub fn with_limits(default_timeout: Duration, max_capture_bytes: usize) -> Self {
         Self {
             active: Arc::new(Mutex::new(HashMap::new())),
+            sessions: Arc::new(DetachedSessionRegistry::default()),
             default_timeout,
             max_capture_bytes: max_capture_bytes.max(1024),
             data_dir: None,
@@ -121,6 +129,19 @@ impl ManagedTerminal {
         let clean = exec_id.trim();
         if clean.is_empty() {
             return false;
+        }
+        if self
+            .pty_sessions()
+            .iter()
+            .any(|session| session.exec_id == clean)
+        {
+            return match self.signal_pty(clean, kernel::TerminalSignal::Kill) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::error!(%error, exec_id = clean, "Failed cancelling interactive terminal");
+                    false
+                }
+            };
         }
         let guard = match self.active.lock() {
             Ok(g) => g,

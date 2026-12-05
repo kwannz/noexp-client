@@ -4,7 +4,7 @@
  * 核心不变量：客户端预生成 `execId` 保障流式块即时归属与秒级中断；严禁跨会话泄漏命令记录或将已完成条目回退为运行中。
  */
 import { create } from "zustand";
-import type { BackgroundTaskInfo, TerminalExecResult, TerminalStreamChunkPayload } from "@/core/bindings";
+import type { BackgroundTaskInfo, TerminalExecResult, TerminalStreamChunkPayload, TerminalSize } from "@/core/bindings";
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import { ipc } from "@/core/transport";
 import { logWarn } from "@/core/log";
@@ -39,6 +39,8 @@ export interface ExpandedOutputState {
 }
 
 export interface RunTerminalCommandInput {
+  execId?: string;
+  size?: TerminalSize;
   conversationId?: string | null;
   cwd?: string | null;
   command: string;
@@ -165,7 +167,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
       const conversationId = input.conversationId ?? null;
       if (!trimmed || get().entries.some((e) => e.conversationId === conversationId && e.manualControl)) return null;
 
-      const execId = generateTerminalExecId();
+      const execId = input.execId ?? generateTerminalExecId();
       set((s) => ({
         entries: [...s.entries, {
           ...baseEntry(execId, conversationId, "running"),
@@ -180,7 +182,9 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
             execId, cwd: input.cwd ?? "", command: r.command, exitCode: r.exitCode,
             stdout: r.stdout, stderr: r.stderr, storedOutputId: r.storedOutputId, durationMs: r.durationMs,
           }))
-          : await ipc.executeTerminalCommand({ execId, conversationId, cwd: input.cwd ?? null, command: trimmed, timeoutSecs: input.timeoutSecs ?? null });
+          : input.size
+            ? await ipc.executeInteractiveTerminal({ req: { execId, conversationId, cwd: input.cwd ?? null, command: trimmed, timeoutSecs: input.timeoutSecs ?? null }, size: input.size })
+            : await ipc.executeTerminalCommand({ execId, conversationId, cwd: input.cwd ?? null, command: trimmed, timeoutSecs: input.timeoutSecs ?? null });
         const wasCancelled = get().entries.find((e) => e.execId === execId)?.manualControl === "cancelling";
         set((s) => ({ entries: applyTerminalResult(s.entries, execId, result, wasCancelled) }));
         return result;

@@ -17,6 +17,7 @@ import {
   selectConversationTerminalEntries, useTerminalStore,
   type ExpandedOutputState, type TerminalEntry,
 } from "@/features/terminal/store";
+import { InteractiveTerminal } from "./InteractiveTerminal";
 import { TerminalOutput } from "@/features/terminal/TerminalOutput";
 
 export interface TerminalPaneProps {
@@ -41,6 +42,7 @@ export function TerminalPane({
   const clearEntries = useTerminalStore((s) => s.clearEntries);
   const subscribeStream = useTerminalStore((s) => s.subscribeStream);
 
+  const [interactive, setInteractive] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = conversationId ?? "";
   const commandInput = drafts[draftKey] ?? "";
@@ -85,6 +87,8 @@ export function TerminalPane({
       : { conversationId, cwd, command: trimmed });
   };
 
+  if (interactive && !remote) return <InteractiveTerminal key={conversationId} conversationId={conversationId} cwd={cwd} className={className} onClose={() => setInteractive(false)} />;
+
   return (
     <div ref={paneRef} data-testid="terminal-pane"
       className={cn("flex h-full min-h-[260px] flex-col rounded-xl border border-hairline bg-surface overflow-hidden", className)}>
@@ -110,6 +114,7 @@ export function TerminalPane({
           {isRunning && (
             <Badge variant="warm"><Loader2 className="h-3 w-3 animate-spin" /><span>{tr("terminal.runningBadge")}</span></Badge>
           )}
+          {!remote && <Button type="button" variant="ghost" size="xs" onClick={() => setInteractive(true)}>{tr("terminal.interactive")}</Button>}
           <Button type="button" variant="ghost" size="xs" disabled={visibleEntries.length === 0} onClick={() => clearEntries(conversationId)}>
             <Trash2 className="h-3 w-3" /><span>{tr("terminal.clearButton")}</span>
           </Button>

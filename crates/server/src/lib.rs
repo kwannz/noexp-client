@@ -153,6 +153,7 @@ impl StartedServer {
 
     pub async fn shutdown(mut self) -> AppResult<()> {
         self.shutdown_tx.send_replace(true);
+        self.ctx.shutdown_terminals();
         if let Some(scheduler) = self.scheduler.take() {
             scheduler.shutdown().await;
         }
@@ -171,6 +172,7 @@ impl StartedServer {
 impl Drop for StartedServer {
     fn drop(&mut self) {
         self.shutdown_tx.send_replace(true);
+        self.ctx.shutdown_terminals();
     }
 }
 

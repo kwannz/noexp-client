@@ -412,6 +412,19 @@ pub trait WorkspaceHost: Send + Sync {
         on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
     ) -> AppResult<TerminalExecResult>;
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
+    async fn exec_pty(
+        &self,
+        req: &TerminalExecRequest,
+        policy: &TerminalSandboxPolicy,
+        size: crate::TerminalSize,
+        on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
+    ) -> AppResult<TerminalExecResult>;
+    fn terminal_sessions(&self) -> Vec<crate::TerminalSessionInfo>;
+    async fn write_terminal(&self, exec_id: &str, input: &str) -> AppResult<()>;
+    fn resize_terminal(&self, exec_id: &str, size: crate::TerminalSize) -> AppResult<()>;
+    fn detach_terminal(&self, exec_id: &str) -> AppResult<crate::TerminalSessionInfo>;
+    fn signal_terminal(&self, exec_id: &str, signal: crate::TerminalSignal) -> AppResult<()>;
+    fn shutdown_terminals(&self);
 }
 
 /// 8. Narrow gateway credential port injected by `app` into `net::pi_gateway_proxy` (ADR-018),

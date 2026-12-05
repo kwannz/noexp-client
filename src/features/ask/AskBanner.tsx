@@ -85,7 +85,9 @@ function AskCard({
     ? (active.ruleLayer === "fixed" ? "danger" : "warm") : (meta?.tone ?? "danger");
   const isSsh = (!isLocalTerminal && Boolean(meta?.isSsh)) || active.kind === "trust_host";
   const visiblePreviews = filterVisibleActionPreviews(active.actionsPreview);
-  const localizedWhyAsked = formatAskWhyAsked(vm.whyAsked, t);
+  const terminalDetach = active.ruleId === "fixed.terminal_detach";
+  const localizedWhyAsked = terminalDetach ? t("terminal.detachWhy") : formatAskWhyAsked(vm.whyAsked, t);
+  const summary = terminalDetach ? t("terminal.detachSummary", { command: active.matchedSnippet ?? active.summary }) : active.summary;
   const isHighRisk = badgeTone === "danger" || active.ruleLayer === "fixed";
 
   const kindIcon = active.kind === "trust_host" ? <Fingerprint className="h-4 w-4 text-accent-rose shrink-0" />
@@ -114,7 +116,7 @@ function AskCard({
         </div>
       </div>
 
-      <p className="text-[12px] leading-relaxed text-ink-primary font-medium">{active.summary}</p>
+      <p className="text-[12px] leading-relaxed text-ink-primary font-medium">{summary}</p>
 
       {(localizedWhyAsked || vm.ruleId) && (
         <div className="rounded-lg bg-canvas/85 border border-hairline px-2.5 py-2 space-y-1 text-[11.5px]">
@@ -127,7 +129,7 @@ function AskCard({
           {vm.ruleId && (
             <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-ink-muted">
               <span>{t("ask.ruleLabel")}:</span>
-              <code className="font-mono text-ink-primary bg-elevated px-1.5 py-0.5 rounded border border-hairline">{vm.ruleId}</code>
+              <code className="font-mono text-ink-primary bg-elevated px-1.5 py-0.5 rounded border border-hairline">{terminalDetach ? t("terminal.detach") : vm.ruleId}</code>
             </div>
           )}
         </div>
@@ -137,7 +139,7 @@ function AskCard({
         <div className="font-mono text-[11px] text-accent-cool bg-canvas border border-hairline rounded-md px-2.5 py-1 truncate">{active.targetUrl}</div>
       )}
 
-      {vm.matchedSnippet && (
+      {vm.matchedSnippet && !terminalDetach && (
         <div className="rounded-md bg-canvas border border-accent-warm/35 p-2 space-y-1">
           <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-ink-muted">
             {vm.isFingerprint && <Fingerprint className="h-3 w-3 text-accent-warm shrink-0" />}

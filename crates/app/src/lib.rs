@@ -19,6 +19,7 @@ pub mod dispatch_plugins;
 pub mod dispatch_review;
 mod dispatch_ssh;
 pub mod dispatch_studio;
+mod dispatch_terminal;
 mod dispatch_workflows;
 pub mod dispatch_workspace;
 pub mod event_log;

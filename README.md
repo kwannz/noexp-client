@@ -1,5 +1,7 @@
 # noexp
 
+Phase 9 adds a real interactive terminal with keyboard input, automatic row/column resizing and explicit approval to keep a command running in the background. Attached commands stop when their panel or request closes; retained commands remain selectable with Stop/Kill controls. Application exit terminates their process groups. Interactive controls and their approvals require a local connection, including in `--lan` mode. [P9-PTY](docs/fix-ledger.md#p9-pty) records verification and platform limits.
+
 Phase 8C shares pi launch and bridge setup, command dispatch and tool-record codecs. Bounded parallel workers retain failures, tool output preserves literal file markup, and desktop protocol parsing retains its strict object and field validation. [P8-STRUCTURE](docs/fix-ledger.md#p8-structure) records the regressions found while auditing the handoff snapshot.
 
 Phase 8 integration restores exhaustive classification of run-event metadata. Adding an event now requires an explicit decision about its run ID and sequence. See [P8-EVENT-META](docs/fix-ledger.md#p8-event-meta) and the [Phase 8/9 execution record](docs/overhaul-execution.md) for verification status.

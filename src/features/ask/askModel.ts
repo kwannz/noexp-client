@@ -36,7 +36,7 @@ const LAYER_META: Record<RuleLayer, { key: TranslationKey; tone: "danger" | "war
 export function isLocalTerminalApproval(req: AskRequest): boolean {
   if (req.kind !== "guard_action" || req.category !== "high_risk_ssh") return false;
   const rule = req.ruleId?.trim().toLowerCase() ?? "";
-  if (rule.startsWith("perm.") || rule === "fixed.sandbox_unavailable" || rule.startsWith("workspace.")) return true;
+  if (rule.startsWith("perm.") || rule === "fixed.sandbox_unavailable" || rule === "fixed.terminal_detach" || rule.startsWith("workspace.")) return true;
   if (rule.startsWith("ssh.")) return false;
   const summary = req.summary.trim().toLowerCase();
   return (summary.startsWith("run terminal command:") || summary.startsWith("run command:")) && !summary.includes("ssh");

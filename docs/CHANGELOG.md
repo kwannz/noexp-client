@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **P9-PTY, 2026-12-05.** Added portable-pty terminals, xterm input and resize, Ask-approved background retention and Stop/Kill controls. Shell job groups end on cancellation and application exit. Completion tracking survives an approved background request disconnect; remote peers cannot approve or control interactive terminals. macOS process and HTTP exit tests pass; Linux and Windows native acceptance remains open. [Ledger](fix-ledger.md#p9-pty)
+
 - **P8-STRUCTURE, 2026-12-05.** Shared pi launch/bridge setup, bounded worker results, direct command dispatch and JSONL tool codecs. Restored the 256-token side-chat boundary, literal tool text and fanout diagnostics after auditing the handoff patch. Retained strict manual desktop protocol parsers after reproducing compatibility regressions in the proposed serde conversion. [Ledger](fix-ledger.md#p8-structure)
 
 - **P8-FORMAL-DOC, 2026-12-05.** Documented the formal verification command, native-tool requirements and all 22 enforced checks. [Ledger](fix-ledger.md#p8-formal-doc)
