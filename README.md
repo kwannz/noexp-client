@@ -464,3 +464,5 @@ P9-MENTIONS-HARDEN：文件工具只有收到同调用 ID、同工具名的成�
 The memory recall benchmark runs in its own Cargo test process and warms each measured connection before timing. It retains the 20× SQL and 15× asynchronous speedup gates over the same 10,000-record baseline. See [P9-MEMORY-BENCH](docs/fix-ledger.md#p9-memory-bench).
 
 Settings keeps unsaved non-credential preferences in the current browser tab across reloads. API Keys remain in memory until saved to the local credential file; a reload confirmation protects unsaved credential edits. Explicitly discarding the draft clears its tab copy. See [APP-QA-SETTINGS-DRAFT-01](docs/fix-ledger.md#app-qa-settings-draft-01).
+
+Delegation benchmarks validate worker ordering separately from verifier requests and check actual accepted/rejected worktree changes. [APP-QA-DELEGATE-PROTOCOL-01](docs/fix-ledger.md#app-qa-delegate-protocol-01)

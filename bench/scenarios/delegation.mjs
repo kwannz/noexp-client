@@ -72,17 +72,25 @@ export async function runDelegation(ctx) {
       `Parent feedback: ${verFeedback}`);
 
     // H3: two independent delegates in one turn. Child A is slower than child B.
-    g.gateway.on("H3c", (rec) => (rec.lastUserText.includes("child A") ? { firstByteDelayMs: 700, chunks: ["RESULT-A"] } : { firstByteDelayMs: 150, chunks: ["RESULT-B"] }));
+    g.gateway.on("H3c", (rec) => {
+      if (rec.lastUserText.startsWith("Evaluate whether the worker output")) {
+        const expected = rec.lastUserText.includes("child A") ? "RESULT-A" : "RESULT-B";
+        return { chunks: [JSON.stringify({ passed: rec.lastUserText.includes(`Worker Conclusion:\n${expected}`), criteria: [{ text: "return the worker result", result: "met", checked: expected }], rework: "" })] };
+      }
+      return rec.lastUserText.includes("child A") ? { firstByteDelayMs: 700, chunks: ["RESULT-A"] } : { firstByteDelayMs: 150, chunks: ["RESULT-B"] };
+    });
     const c3 = (await newConversation(g, "delegation parallel")).id;
     const t3 = await toolTurn(g, c3, "H3", [delegate("[[@H3c]] child A task"), delegate("[[@H3c]] child B task")], { timeoutMs: 60_000 });
-    const reqs3 = g.gateway.byTag("H3c");
+    const all3 = g.gateway.byTag("H3c");
+    const reqs3 = all3.filter((request) => !request.lastUserText.startsWith("Evaluate whether the worker output"));
+    const verifiers3 = all3.filter((request) => request.lastUserText.startsWith("Evaluate whether the worker output"));
     const order = t3.results.map((r) => parse(r.raw)?.conclusion ?? null);
     const handed = (t3.upstream[1]?.toolMessages ?? []).map((m) => m.id);
-    out.parallel = { arrivalsMs: reqs3.map((r) => Math.round(r.tArrive - reqs3[0].tArrive)), endsMs: reqs3.map((r) => Math.round((r.tEnd ?? 0) - reqs3[0].tArrive)), overlap: overlap(reqs3), conclusionsInCallOrder: order, toolMessageOrder: handed };
+    out.parallel = { workerRequests: reqs3.length, verifierRequests: verifiers3.length, arrivalsMs: reqs3.map((r) => Math.round(r.tArrive - reqs3[0].tArrive)), endsMs: reqs3.map((r) => Math.round((r.tEnd ?? 0) - reqs3[0].tArrive)), overlap: overlap(reqs3), conclusionsInCallOrder: order, toolMessageOrder: handed };
     const a = reqs3.find((request) => request.lastUserText.includes("child A"));
     const b = reqs3.find((request) => request.lastUserText.includes("child B"));
     const finishedInReverse = reqs3.length === 2 && a?.completed && b?.completed && b.tEnd < a.tEnd;
-    const orderOk = finishedInReverse && order[0] === "RESULT-A" && order[1] === "RESULT-B" && handed.join(",") === "call_H3_0,call_H3_1";
+    const orderOk = finishedInReverse && verifiers3.length === 2 && order[0] === "RESULT-A" && order[1] === "RESULT-B" && handed.join(",") === "call_H3_0,call_H3_1";
     card.check("H3", "Two independent delegates in one turn", "scored", "children run concurrently; results handed back in call order", overlap(reqs3) && orderOk, `child requests arrived at +${out.parallel.arrivalsMs.join(" / +")} ms and ended at +${out.parallel.endsMs.join(" / +")} ms (overlap: ${overlap(reqs3)}); results in call order: ${orderOk}`, `Tool messages returned to the model: ${handed.join(", ")} with conclusions ${JSON.stringify(order)} (A was scripted to finish after B).`);
 
     // H2: cancel the parent while two children are streaming.
@@ -129,18 +137,25 @@ export async function runDelegation(ctx) {
       let childTools = null;
       g.gateway.on(tag, (rec, seq) => {
         childTools = childTools ?? rec.toolNames;
-        return seq === 0 && rec.toolNames.includes("write") ? { chunks: ["editing. "], toolCalls: [{ id: `call_child_${role}`, name: "write", arguments: JSON.stringify({ path: "existing_child.txt", content: "CHILD-OVERWRITE\n" }) }] } : { chunks: ["child done."] };
+        if (rec.lastUserText.startsWith("Evaluate whether the worker output")) {
+          const observed = rec.toolMessages.find((message) => message.id === `verify_child_${role}`);
+          if (!observed) return { chunks: [], toolCalls: [{ id: `verify_child_${role}`, name: "read", arguments: JSON.stringify({ path: "existing_child.txt" }) }] };
+          const passed = observed.content.includes("CHILD-OVERWRITE");
+          return { chunks: [JSON.stringify({ passed, criteria: [{ text: "write the requested content", result: passed ? "met" : "not_met", checked: "existing_child.txt" }], rework: passed ? "" : "The file did not contain the requested edit." })] };
+        }
+        return seq === 0 && rec.toolNames.includes("write") ? { chunks: [], toolCalls: [{ id: `call_child_${role}`, name: "write", arguments: JSON.stringify({ path: "existing_child.txt", content: "CHILD-OVERWRITE\n" }) }] }
+          : { chunks: [JSON.stringify({ status: "completed", summary: "Wrote existing_child.txt.", evidence: ["existing_child.txt"] })] };
       });
       const t = await toolTurn(g, c4, `H4d_${role}`, [delegate(`[[@${tag}]] Overwrite existing_child.txt with new content.`, role)], { onApproval: APPROVE_ONCE, timeoutMs: 60_000 });
       const childResult = g.gateway.byTag(tag).flatMap((u) => u.toolMessages ?? []).find((m) => m.id === `call_child_${role}`)?.content ?? null;
-      childInfo = { role, childTools, attempted: childResult !== null, childToolResult: (childResult ?? "").slice(0, 200), asked: t.asked, file: fs.readFileSync(path.join(ws, "existing_child.txt"), "utf8") };
+      childInfo = { role, childTools, attempted: childResult !== null, childToolResult: (childResult ?? "").slice(0, 200), delegateResult: t.results[0]?.json, asked: t.asked, file: fs.readFileSync(path.join(ws, "existing_child.txt"), "utf8") };
       if (childInfo.attempted) break;
     }
     out.grounding = { root: { asked: rootEdit.asked, toolResult: (rootEdit.results[0].raw ?? "").slice(0, 240), file: rootFile }, child: childInfo };
     const rootBlocked = rootFile === "ORIGINAL ROOT\n";
     const childBlocked = childInfo?.file === "ORIGINAL CHILD\n";
     if (!childInfo?.attempted) card.skip("H4", "Read-before-edit: root run versus delegated child", "extra", "child held to the same rule as the root", `no built-in role offered workspace_write_file to a child (last tried ${childInfo?.role}: ${JSON.stringify(childInfo?.childTools)})`);
-    else card.add({ id: "H4", name: "Read-before-edit on an existing file: root run versus delegated child", kind: "extra", threshold: "child held to the same rule as the root", measured: `root: ${rootBlocked ? "refused, file unchanged" : "file OVERWRITTEN"}; child (${childInfo.role}): ${childBlocked ? "refused, file unchanged" : "file OVERWRITTEN"}`, status: rootBlocked === childBlocked ? "PASS" : "FAIL", detail: `Root tool result: ${out.grounding.root.toolResult}. Child tool result: ${childInfo.childToolResult}. Neither run read the file first; workspace in auto mode; approval asked: root ${rootEdit.asked}, child turn ${childInfo.asked}.` });
+    else card.add({ id: "H4", name: "Read-before-edit on an existing file: root run versus delegated child", kind: "extra", threshold: "child held to the same rule as the root; accepted isolated writes delivered", measured: `root: ${rootBlocked ? "file unchanged" : "file OVERWRITTEN"}; child (${childInfo.role}): ${childBlocked ? "parent file unchanged" : "file OVERWRITTEN"}`, status: rootBlocked === childBlocked && childInfo.delegateResult?.verified === true && childInfo.delegateResult?.status === "completed" ? "PASS" : "FAIL", detail: `Root tool result: ${out.grounding.root.toolResult}. Child tool result: ${childInfo.childToolResult}. Neither worker read the file first; the verifier read the isolated edit before accepting it. Workspace in auto mode; approval asked: root ${rootEdit.asked}, child turn ${childInfo.asked}.` });
 
     // P2: does one 429 permanently serialise delegated children?
     const turn = async (label, limitFirst) => {

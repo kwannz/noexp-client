@@ -2973,3 +2973,11 @@ S1 的挂起保护改为 600 秒，并将实际测试耗时、预算、退出信
 在当前标签页保留经过白名单挑选的非凭据偏好，重载时只把编辑字段合回最新服务配置；保存或显式放弃后清除。API Key、账户状态不写入 localStorage/sessionStorage；尚未保存的凭据和桌面更新来源使用浏览器 beforeunload 保护。存储读取、格式或写入失败显示三语提示并记日志，不能静默宣称草稿已保留。默认模型也纳入脏草稿检测。
 
 回归 `tests/settings-draft-reload-real.test.mjs` 实际执行输入、Esc、继续编辑、重载、恢复、未提前保存配置、凭据零浏览器落盘、取消重载和明确放弃。修复后与原三语设置/通知、账户和 i18n 套件共 15 项通过；GREEN 见 `bench/results/app-eval/settings-green.log`。
+
+<a id="app-qa-delegate-protocol-01"></a>
+
+### APP-QA-DELEGATE-PROTOCOL-01：委派基准正确处理独立验收请求
+
+来源：APP-QA-BENCH-01 Pillar F。原 H3 把 verifier/rework 请求计为 worker，H4 给 verifier 返回普通文本且工具调用拼入 `ok` 前缀，真实严格解析拒绝该结论后按设计丢弃隔离修改。失败证据为 `bench/results/app-eval/baseline/delegation-protocol-red.log`；这不是产品提交丢失。
+
+协议对端现在区分 worker 与 verifier，验收实际读取工作区内容并返回约定 JSON。保留两 worker 并发、逆序完成、结果调用序与父子权限一致断言，另要求两个 verifier 和真实完成状态。`tests/delegation-benchmark-real.test.mjs` 实际重跑 H3/H4；`tests/delegate-working-tree-real.test.mjs` 证明通过的未提交编辑合入父仓、未通过的编辑隔离删除，父仓原有脏文件不变且分支/工作树清理。GREEN 两项见 `bench/results/app-eval/delegation-protocol-green.log`。
