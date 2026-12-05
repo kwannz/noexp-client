@@ -1,5 +1,7 @@
 # noexp
 
+计划保存原子校验修订并保留冲突草稿。[PE10-WORKFLOW-REVISION-01](docs/fix-ledger.md#pe10-workflow-revision-01)
+
 工作流保存期间撤回编辑仍保留用户输入。[PE10-WORKFLOW-SAVE-01](docs/fix-ledger.md#pe10-workflow-save-01)
 
 工作流迟到刷新保留未保存计划。[PE10-WORKFLOW-DRAFT-01](docs/fix-ledger.md#pe10-workflow-draft-01)

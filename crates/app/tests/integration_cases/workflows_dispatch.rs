@@ -406,6 +406,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                         conversation_id: conv.id.clone(),
                         stage: WorkflowStage::Plan,
                         summary: "Implement feature with verification".to_string(),
+                        updated_at: plan_draft.updated_at.clone(),
                         steps: vec![
                             WorkflowPlanStep {
                                 id: "s1".to_string(),

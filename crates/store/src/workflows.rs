@@ -297,7 +297,15 @@ impl SqliteStore {
             "WorkflowState conversation_id cannot be empty",
         )?;
         let now = now_iso();
-        self.with_conn(|c| {
+        self.in_immediate_tx(|c| {
+            let current = WORKFLOW_REPO.get_opt(c, conv_id)?;
+            let revision = current.as_ref().map(|state| state.updated_at.as_str()).unwrap_or("");
+            if state.updated_at != revision {
+                return Err(AppError::coded(
+                    "WFL-013", kernel::ErrorClass::UserFixable,
+                    "This plan changed in another window. Your draft was not saved. Load the latest plan, review the differences, and save again.",
+                ));
+            }
             c.execute(
                 "INSERT INTO workflow_states (
                     conversation_id, stage, summary, steps_json, grounding_warnings_json,
@@ -321,8 +329,14 @@ impl SqliteStore {
                     serde_json::to_string(&state.open_questions)?,
                 ],
             )
-            .db()
-            .map(|_| ())
+            .db()?;
+            if matches!(state.stage, WorkflowStage::Plan | WorkflowStage::AwaitingApproval) {
+                c.execute(
+                    "UPDATE conversations SET permission_mode = 'plan', updated_at = ?2 WHERE id = ?1 AND permission_mode != 'plan'",
+                    params![conv_id, now],
+                ).db()?;
+            }
+            Ok(())
         })?;
         Ok(WorkflowState {
             conversation_id: conv_id.to_string(),

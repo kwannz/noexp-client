@@ -435,6 +435,8 @@ export const toolsCatalog = {
   "wf.openQuestionsTitle": { en: "Open Questions", zhCN: "待确认事项", zhTW: "待確認事項" },
   "wf.planApprovedNotice": { en: "Plan approved and a checkpoint was created. Choose Run approved plan to send it to the chat.", zhCN: "计划已批准，已自动创建检查点。点击“执行已批准的计划”把它发到对话里执行。", zhTW: "計畫已核准，已自動建立檢查點。點擊「執行已核准的計畫」把它送到對話裡執行。" },
   "wf.planSaved": { en: "Plan saved.", zhCN: "计划已保存。", zhTW: "計畫已儲存。" },
+  "wf.draftConflict": { en: "The saved plan changed while you were editing. Your draft is preserved. Copy any edits you want to keep before loading the latest plan and reviewing it again.", zhCN: "已保存的计划在编辑期间发生了变化。你的草稿已保留。请先复制需要保留的改动，再载入最新计划并重新审核。", zhTW: "已儲存的計畫在編輯期間發生了變化。你的草稿已保留。請先複製需要保留的改動，再載入最新計畫並重新審核。" },
+  "wf.loadLatest": { en: "Load latest plan and discard this draft", zhCN: "载入最新计划并放弃此草稿", zhTW: "載入最新計畫並放棄此草稿" },
   "wf.reviewAgain": { en: "Review again before another run", zhCN: "再次执行前重新审核", zhTW: "再次執行前重新審核" },
   "wf.runApproved": { en: "Run approved plan", zhCN: "执行已批准的计划", zhTW: "執行已核准的計畫" },
   "wf.runBusy": { en: "A reply is still running in this chat. Stop it or wait for it to finish.", zhCN: "这个对话里还有回复在进行。请先停止它或等它结束。", zhTW: "這個對話裡還有回覆在進行。請先停止它或等它結束。" },

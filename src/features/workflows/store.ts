@@ -68,7 +68,7 @@ export function createEmptyWorkflowState(conversationId: string): WorkflowState 
   return {
     conversationId, stage: "plan", summary: "", steps: [], verification: [],
     openQuestions: [], groundingWarnings: [], readFiles: [], verifiedCommands: [],
-    updatedAt: new Date().toISOString(),
+    updatedAt: "",
   };
 }
 
@@ -82,7 +82,7 @@ export function buildWorkflowPlanPayload(
   return {
     ...base, conversationId,
     stage: base.stage === "completed" || base.stage === "cancelled" ? "plan" : base.stage,
-    summary: summaryDraft.trim(), steps: [...stepsDraft], updatedAt: new Date().toISOString(),
+    summary: summaryDraft.trim(), steps: [...stepsDraft],
   };
 }
 
@@ -95,7 +95,11 @@ export function isWorkflowDraftDirty(
   return activeWorkflow.steps.some((existing, idx) => {
     const next = stepsDraft[idx];
     return !next || existing.id !== next.id || existing.title !== next.title
-      || existing.done !== next.done || (existing.verifyCmd ?? null) !== (next.verifyCmd ?? null);
+      || existing.done !== next.done || (existing.verifyCmd ?? null) !== (next.verifyCmd ?? null)
+      || existing.detail !== next.detail || existing.risk !== next.risk
+      || (existing.evidence ?? null) !== (next.evidence ?? null)
+      || existing.files.length !== next.files.length || existing.files.some((file, i) => file !== next.files[i])
+      || existing.commands.length !== next.commands.length || existing.commands.some((command, i) => command !== next.commands[i]);
   });
 }
 

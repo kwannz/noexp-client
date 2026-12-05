@@ -449,7 +449,7 @@ fn prop_rebuild_all_preserves_layer2_metadata_and_losslessly_rebuilds_layer1_fts
             grounding_warnings: Vec::new(),
             read_files: Vec::new(),
             verified_commands: Vec::new(),
-            updated_at: "2026-12-05T00:00:00Z".into(),
+            updated_at: String::new(),
         })
         .unwrap();
 

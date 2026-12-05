@@ -355,6 +355,22 @@ async function runWorkflowUi(t, deferApproval = false) {
     "an edit back to the old value during save must survive the save readback");
   assert.equal(await disabled("workflow-save-button"), false, "the reverted draft still needs saving against the committed plan");
   assert.equal(interceptionError, undefined);
+  await clickElement(page, '[data-testid="workflow-save-button"]');
+  await until(async () => (await client.command("get_workflow_state", { conversationId: conv.id })).summary === savedSummary,
+    "the latest local draft is saved");
+  await until(async () => (await disabled("workflow-save-button")) === false, "the save readback settles");
+  await typeIn('[data-testid="workflow-summary-input"]', " local edit");
+  const remotePlan = await client.command("get_workflow_state", { conversationId: conv.id });
+  remotePlan.steps.push({ ...remotePlan.steps[0], id: "remote-step", title: "Another window added this step" });
+  await client.command("save_workflow_plan", { state: remotePlan });
+  await clickElement(page, '[data-testid="workflow-plan-section"] > div:first-child button');
+  await until(() => js('!!document.querySelector(\'[data-testid="workflow-draft-conflict"]\')'), "a newer revision is shown as a conflict");
+  assert.equal(await js('document.querySelector(\'[data-testid="workflow-summary-input"]\').value'), `${savedSummary} local edit`);
+  assert.equal(await disabled("workflow-save-button"), true, "the old steps cannot overwrite the remote addition");
+  await clickElement(page, '[data-testid="workflow-load-latest"]');
+  await until(async () => (await text()).includes("Another window added this step"), "explicitly loading the latest plan includes its new step");
+  assert.equal(await js('document.querySelector(\'[data-testid="workflow-summary-input"]\').value'), savedSummary);
+  assert.equal(await disabled("workflow-save-button"), false);
   assert.deepEqual(errors, []);
 }
 

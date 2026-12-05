@@ -34,7 +34,7 @@ impl AppContext {
     }
 
     pub fn save_workflow_plan(&self, mut state: WorkflowState) -> AppResult<WorkflowState> {
-        let conv = self.store.get_conversation(&state.conversation_id)?;
+        self.store.get_conversation(&state.conversation_id)?;
         state.summary = state.summary.trim().to_string();
         for step in &mut state.steps {
             step.title = step.title.trim().to_string();
@@ -68,14 +68,6 @@ impl AppContext {
             state.stage,
             WorkflowStage::Plan | WorkflowStage::AwaitingApproval
         ) {
-            if conv.permission_mode != PermissionMode::Plan {
-                if let Err(err) = self
-                    .store
-                    .update_conversation_permission(&conv.id, PermissionMode::Plan)
-                {
-                    tracing::warn!(code = "WFL-001", conversation_id = %conv.id, error = %err, "Failed to align conversation to Plan permission mode");
-                }
-            }
             if state.stage == WorkflowStage::Plan && !state.steps.is_empty() {
                 state.stage = WorkflowStage::AwaitingApproval;
             }
@@ -201,11 +193,6 @@ impl AppContext {
 
         match stage {
             WorkflowStage::Plan => {
-                if conv.permission_mode != PermissionMode::Plan {
-                    let _updated = self
-                        .store
-                        .update_conversation_permission(conversation_id, PermissionMode::Plan)?;
-                }
                 state.stage = WorkflowStage::Plan;
             }
             WorkflowStage::AwaitingApproval => state.stage = WorkflowStage::AwaitingApproval,
@@ -236,6 +223,7 @@ impl AppContext {
                 state.stage = WorkflowStage::Verify;
                 let saved_entering = self.store.save_workflow_state(&state)?;
                 self.sync_workflow_background_task(&saved_entering, sink.as_ref());
+                state = saved_entering;
 
                 let cfg = self.store.get_config()?;
                 let active_cwd = Self::active_workspace_dir(&conv)

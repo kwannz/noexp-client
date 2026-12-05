@@ -106,8 +106,12 @@ export function WorkflowDrawer({
   const activeWorkflow = conversationId ? (workflowByConversation[conversationId] ?? null) : null;
   const [summaryDraft, setSummaryDraft] = useState("");
   const [stepsDraft, setStepsDraft] = useState<WorkflowPlanStep[]>([]);
-  const draftBase = useRef<{ conversationId: string | null; workflow: WorkflowState | null; edited: boolean }>({
-    conversationId: null, workflow: null, edited: false,
+  const [draftRevision, setDraftRevision] = useState("");
+  const draftBase = useRef<{
+    conversationId: string | null; workflow: WorkflowState | null;
+    observed: WorkflowState | null; edited: boolean; epoch: number;
+  }>({
+    conversationId: null, workflow: null, observed: null, edited: false, epoch: 0,
   });
   const [newStepTitle, setNewStepTitle] = useState("");
   const [newStepVerify, setNewStepVerify] = useState("");
@@ -124,12 +128,16 @@ export function WorkflowDrawer({
 
   useEffect(() => {
     const previous = draftBase.current;
-    if (previous.conversationId === conversationId && previous.workflow === activeWorkflow) return;
+    if (previous.conversationId === conversationId && previous.observed === activeWorkflow) return;
     const keepDraft = previous.conversationId === conversationId && previous.edited;
+    const synchronized = !keepDraft || !isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft);
     draftBase.current = {
-      conversationId, workflow: activeWorkflow,
-      edited: keepDraft && isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft),
+      conversationId, observed: activeWorkflow,
+      workflow: synchronized ? activeWorkflow : previous.workflow,
+      edited: !synchronized,
+      epoch: previous.epoch + (previous.conversationId === conversationId ? 0 : 1),
     };
+    if (synchronized) setDraftRevision(activeWorkflow?.updatedAt ?? "");
     if (!keepDraft) {
       setSummaryDraft(activeWorkflow?.summary ?? "");
       setStepsDraft(activeWorkflow?.steps ?? []);
@@ -146,6 +154,7 @@ export function WorkflowDrawer({
   const agentBusy = backgroundJobs.some((j) => j.conversationId === conversationId && j.kind === "agent_run" && isBackgroundJobActive(j.status));
   const currentStage = activeWorkflow?.stage ?? "plan";
   const draftDirty = isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft);
+  const draftConflict = draftDirty && draftRevision !== (activeWorkflow?.updatedAt ?? "");
   const currentStageIdx = getWorkflowStageIndex(currentStage);
   const doneSteps = stepsDraft.filter((s) => s.done).length;
 
@@ -158,18 +167,32 @@ export function WorkflowDrawer({
     setNewStepVerify("");
   };
 
+  const persistDraft = async () => {
+    if (!conversationId || draftConflict) return null;
+    const base = draftDirty ? draftBase.current.workflow : activeWorkflow;
+    const epoch = draftBase.current.epoch;
+    const submitted = buildWorkflowPlanPayload(base, conversationId, summaryDraft, stepsDraft);
+    const saved = await saveWorkflowPlan(submitted);
+    // The store returns a fresh read, which may already contain another window's write.
+    if (!saved || draftBase.current.conversationId !== conversationId || draftBase.current.epoch !== epoch
+      || isWorkflowDraftDirty(saved, submitted.summary, submitted.steps)) return null;
+    draftBase.current.workflow = saved;
+    setDraftRevision(saved.updatedAt);
+    return saved;
+  };
+
   const handleSavePlan = async () => {
-    if (!conversationId || mutating) return;
+    if (!conversationId || mutating || draftConflict) return;
     setNotice(null);
-    const saved = await saveWorkflowPlan(buildWorkflowPlanPayload(activeWorkflow, conversationId, summaryDraft, stepsDraft));
+    const saved = await persistDraft();
     if (saved) { setNotice(t("wf.planSaved")); onWorkflowChanged?.(saved); }
   };
 
   const handleApprove = async () => {
-    if (!conversationId || mutating) return;
+    if (!conversationId || mutating || draftConflict) return;
     setNotice(null);
     const reviewed = draftDirty
-      ? await saveWorkflowPlan(buildWorkflowPlanPayload(activeWorkflow, conversationId, summaryDraft, stepsDraft))
+      ? await persistDraft()
       : activeWorkflow;
     if (!reviewed) return;
     const updated = await approveWorkflowPlan(reviewed);
@@ -183,10 +206,10 @@ export function WorkflowDrawer({
   };
 
   const handleAdvance = async (nextStage: "awaiting_approval" | "verify" | "completed" | "cancelled") => {
-    if (!conversationId || mutating) return;
+    if (!conversationId || mutating || (draftConflict && nextStage !== "cancelled")) return;
     setNotice(null);
     if (nextStage !== "cancelled" && isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft)) {
-      const saved = await saveWorkflowPlan(buildWorkflowPlanPayload(activeWorkflow, conversationId, summaryDraft, stepsDraft));
+      const saved = await persistDraft();
       if (!saved) return;
       if (saved.stage === nextStage) { onWorkflowChanged?.(saved); return; }
     }
@@ -275,9 +298,22 @@ export function WorkflowDrawer({
 
               {currentStage === "cancelled" && <Badge variant="danger">{t("wf.stage.cancelled")}</Badge>}
 
+              {draftConflict && !mutating && (
+                <div data-testid="workflow-draft-conflict" role="alert" className="space-y-2 rounded-lg border border-accent-warm p-3 text-[12px]">
+                  <p>{t("wf.draftConflict")}</p>
+                  <Button type="button" variant="outline" size="sm" data-testid="workflow-load-latest" onClick={() => {
+                    draftBase.current = { ...draftBase.current, conversationId, workflow: activeWorkflow, observed: activeWorkflow, edited: false };
+                    setDraftRevision(activeWorkflow?.updatedAt ?? "");
+                    setSummaryDraft(activeWorkflow?.summary ?? "");
+                    setStepsDraft(activeWorkflow?.steps ?? []);
+                    setNotice(null);
+                  }}>{t("wf.loadLatest")}</Button>
+                </div>
+              )}
+
               <Presence>
                 {activeWorkflow && currentStage === "awaiting_approval" && (
-                  <PlanApprovalCard workflow={activeWorkflow} busy={mutating} onApprove={handleApprove} onCancel={() => handleAdvance("cancelled")} />
+                  <PlanApprovalCard workflow={activeWorkflow} busy={mutating || draftConflict} onApprove={handleApprove} onCancel={() => handleAdvance("cancelled")} />
                 )}
               </Presence>
 
@@ -336,12 +372,12 @@ export function WorkflowDrawer({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="outline" size="sm" data-testid="workflow-save-button" disabled={mutating} onClick={() => void handleSavePlan()}>
+                <Button type="button" variant="outline" size="sm" data-testid="workflow-save-button" disabled={mutating || draftConflict} onClick={() => void handleSavePlan()}>
                   <Save className="h-3.5 w-3.5" /><span>{t("wf.savePlan")}</span>
                 </Button>
                 {currentStage === "plan" && (
                   <Button type="button" variant="accent" size="sm" data-testid="workflow-submit-review-button"
-                    disabled={mutating || (!summaryDraft.trim() && stepsDraft.length === 0)} onClick={() => void handleAdvance("awaiting_approval")}>
+                    disabled={mutating || draftConflict || (!summaryDraft.trim() && stepsDraft.length === 0)} onClick={() => void handleAdvance("awaiting_approval")}>
                     <ArrowRight className="h-3.5 w-3.5" /><span>{t("wf.submitForReview")}</span>
                   </Button>
                 )}
@@ -353,17 +389,17 @@ export function WorkflowDrawer({
                 )}
                 {currentStage === "dispatched" && !agentBusy && (
                   <Button type="button" variant="outline" size="sm" data-testid="workflow-review-again"
-                    disabled={mutating} onClick={() => void handleAdvance("awaiting_approval")}>
+                    disabled={mutating || draftConflict} onClick={() => void handleAdvance("awaiting_approval")}>
                     <RefreshCw className="h-3.5 w-3.5" /><span>{t("wf.reviewAgain")}</span>
                   </Button>
                 )}
                 {(currentStage === "execute" || currentStage === "dispatched") && (
-                  <Button type="button" variant="accent" size="sm" disabled={mutating || agentBusy} onClick={() => void handleAdvance("verify")}>
+                  <Button type="button" variant="accent" size="sm" disabled={mutating || draftConflict || agentBusy} onClick={() => void handleAdvance("verify")}>
                     <ArrowRight className="h-3.5 w-3.5" /><span>{t("wf.advanceVerify")}</span>
                   </Button>
                 )}
                 {currentStage === "verify" && (
-                  <Button type="button" variant="accent" size="sm" disabled={mutating} onClick={() => void handleAdvance("completed")}>
+                  <Button type="button" variant="accent" size="sm" disabled={mutating || draftConflict} onClick={() => void handleAdvance("completed")}>
                     <Check className="h-3.5 w-3.5" /><span>{t("wf.markCompleted")}</span>
                   </Button>
                 )}
