@@ -1,5 +1,7 @@
 # noexp
 
+Interactive terminal input is acknowledged in order per session; a failed write stops queued bytes instead of sending an incomplete command. [APP-QA-PTY-ORDER-01](docs/fix-ledger.md#app-qa-pty-order-01)
+
 Automatic compaction is unavailable in this version. Settings show its saved preferences read-only; `/compact` remains the manual entry point. [APP-QA-COMPACTION-STATUS-01](docs/fix-ledger.md#app-qa-compaction-status-01)
 
 SSH shutdown retains native process ownership after OpenSSH unlinks its control socket, while preserving replacement-session protection. [APP-QA-SSH-SOCKET-01](docs/fix-ledger.md#app-qa-ssh-socket-01)

@@ -1,7 +1,7 @@
 /**
  * 职责：连接真实 PTY 会话与终端模拟器，呈现输入、尺寸与后台保留控制。
  * 边界与依赖：仅依赖本功能状态、共享 IPC 与 UI；审批由后端统一处理。
- * 核心不变量：未保留的会话离开面板即取消；远端浏览器不可操作本机交互终端。
+ * 核心不变量：输入按确认保序，失败阻止后续字节；未保留会话离开即取消，远端不可操作本机终端。
  */
 import { useEffect, useRef, useState } from "react";
 import type { IDisposable, Terminal } from "@xterm/xterm";
@@ -28,6 +28,7 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
   const container = useRef<HTMLDivElement>(null);
   const emulator = useRef<Terminal | null>(null);
   const ownership = useRef(new Map<string, boolean>());
+  const inputQueues = useRef(new Map<string, Promise<void>>());
   const rendered = useRef({ id: "", output: "" });
   const entries = useTerminalStore((state) => state.entries);
   const runCommand = useTerminalStore((state) => state.runCommand);
@@ -90,7 +91,15 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
       observer.observe(element);
       input = current.onData((value) => {
         const state = inputState.current;
-        if (state.selected && state.accepting && !state.remote) void ipc.writeTerminal(state.selected, value).catch(setError);
+        if (!state.selected || !state.accepting || state.remote) return;
+        const id = state.selected;
+        const next = (inputQueues.current.get(id) ?? Promise.resolve()).then(async () => {
+          await ipc.writeTerminal(id, value);
+        });
+        inputQueues.current.set(id, next);
+        void next.then(() => {
+          if (inputQueues.current.get(id) === next) inputQueues.current.delete(id);
+        }, setError);
       });
       resize = current.onResize((size) => {
         const state = inputState.current;

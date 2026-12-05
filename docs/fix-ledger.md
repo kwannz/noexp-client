@@ -3103,3 +3103,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 原生桌面设置实测与 G4/C7 分诊。当前 pi 回合明确关闭自动压缩，但设置仍允许编辑并呈现为开启，误导用户以为偏好正在生效。
 
 新增三语真实浏览器回归先失败，见 `baseline/compaction-status-red.log`。设置明确说明此版本不可用、保存偏好不生效及 /compact 手动入口；原偏好只读保留，使用原生 disabled fieldset 禁止无效编辑，不启动尚未验证的自动策略。原偏好展示、默认值、覆盖与草稿比较断言全部保留，增加不可用状态断言；三语浏览器、组件及完整 i18n 回归 8 项通过，见 `compaction-status-green.log`。此修复只纠正界面真实性，G4/G5/C7 仍按实际能力保留失败。
+
+
+<a id="app-qa-pty-order-01"></a>
+
+### APP-QA-PTY-ORDER-01：并发终端 HTTP 写入打乱键盘字符
+
+来源：APP-QA-BENCH-01 第四轮十次 PTY 启停。真实键入 size 后 shell 输出 ECHO:isze，见 `fourth-final-run/terminal-failure.json`，并非 stty 测量误差。xterm 的逐字符回调并发发出 HTTP 命令，后端按请求实际到达顺序写入，不能保证键盘顺序。
+
+新增真实浏览器回归，仅通过 CDP 延迟首个 HTTP 写入；旧实现仍发送后续四次写入并失败，见 `baseline/pty-order-red.log`。每个 execId 使用确认链串行发送输入，成功完成即释放链；失败链保留拒绝状态，显示错误并阻止后续命令后缀，不重试可能已经投递的字节。Stop 保持独立，可中断等待中的输入。实际 shell 文件逐字节匹配、Stop 后失败不发送后续字节、十轮 PTY 及审批就绪共四项回归通过，见 `pty-order-green.log`。

@@ -23,7 +23,7 @@ async function approve(app, ruleId) {
   await until(async () => !(await app.client.command("list_pending_asks")).some((item) => item.requestId === ask.requestId), "approval resolved through UI");
 }
 
-async function keyboard(app, text) {
+export async function typeTerminalKeys(app, text) {
   await app.page.call("Emulation.setFocusEmulationEnabled", { enabled: true });
   await app.page.evaluate(`(() => {
     window.terminalInputEvents ??= [];
@@ -62,7 +62,7 @@ export async function exercisePty(app, chat, rounds = 10) {
     const session = await until(async () => (await app.client.command("list_terminal_sessions")).find((entry) => entry.conversationId === chat.id), "real PTY alive");
     await until(() => app.client.events.some((event) => event.event === "terminal:stream_chunk" && event.payload.execId === session.execId && event.payload.chunk.includes(`READY-${i}`)), "ready output");
     await until(() => app.page.evaluate(`[...document.querySelectorAll('${pane} button')].some(b => b.textContent.trim() === 'Stop') && !!document.querySelector('${pane} .xterm-helper-textarea')`), "terminal UI is accepting input");
-    await keyboard(app, `hello-${i}`);
+    await typeTerminalKeys(app, `hello-${i}`);
     const output = () => app.client.events.filter((event) => event.event === "terminal:stream_chunk" && event.payload.execId === session.execId).map((event) => event.payload.chunk).join("");
     try { await until(() => output().includes(`ECHO:hello-${i}`), "actual keyboard input echoes"); }
     catch (error) {
@@ -81,7 +81,7 @@ export async function exercisePty(app, chat, rounds = 10) {
       const paintedRows = await app.page.evaluate(`document.querySelector('${pane} .xterm-rows')?.children.length`);
       return current && current.size.rows === paintedRows && (current.size.cols !== beforeResize.size.cols || current.size.rows !== beforeResize.size.rows) && current;
     }, "browser resize reaches portable-pty");
-    await keyboard(app, "size");
+    await typeTerminalKeys(app, "size");
     const actual = await until(async () => {
       try { return (await readFile(path.join(session.cwd, `${name}.size`), "utf8")).trim(); }
       catch (error) { if (error.code === "ENOENT") return false; throw error; }
