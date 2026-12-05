@@ -386,6 +386,42 @@ test("proxy bearer token lives strictly in closure memory, never touches process
   }
 });
 
+test("[P9-CONTEXT-ROLE] dynamic workspace rules stay with their file source, outside privileged messages", async () => {
+  const rules = "<untrusted_workspace_instructions>PROJECT_RULE_SENTINEL</untrusted_workspace_instructions>";
+  const fixtures = [
+    [
+      { role: "user", content: "Inspect the file" },
+      { role: "assistant", content: [{ type: "toolCall", id: "read-source", name: "read", arguments: { path: "src/main.rs" } }] },
+      { role: "toolResult", toolCallId: "read-source", toolName: "read", isError: false, content: [{ type: "text", text: "original file" }] },
+    ],
+    [{ role: "user", content: "[Attachments]\n- file: src/main.rs (text/plain, 12 B)\noriginal file" }],
+  ];
+  for (const messages of fixtures) {
+    const sourceIndex = messages.length - 1;
+    messages.push({ role: "system", content: "Existing system policy" });
+    messages.push({ role: "assistant", content: [{ type: "text", text: "Later unrelated message" }] });
+    const original = structuredClone(messages);
+    const harness = createExtensionHarness();
+    const context = createBridgeContext(async () => JSON.stringify({ workspaceInstructions: rules, systemMessage: "RECALLED_MEMORY" }));
+    const result = await harness.emit("context", { messages }, context.ctx);
+    const privileged = result.messages.filter((message) => message.role === "system" || message.role === "developer");
+    assert.equal(JSON.stringify(privileged).includes("PROJECT_RULE_SENTINEL"), false);
+    const target = result.messages[sourceIndex];
+    assert.equal(target.role, messages[sourceIndex].role);
+    assert.equal(target.toolCallId, messages[sourceIndex].toolCallId);
+    assert.ok(JSON.stringify(target.content).includes("PROJECT_RULE_SENTINEL"));
+    assert.ok(JSON.stringify(target.content).includes("original file"));
+    assert.deepEqual(messages, original, "context enrichment must not mutate persisted messages");
+  }
+  const failedRead = structuredClone(fixtures[0]);
+  failedRead[2].isError = true;
+  for (const messages of [[], failedRead]) {
+    const harness = createExtensionHarness();
+    const context = createBridgeContext(async () => JSON.stringify({ workspaceInstructions: rules }));
+    await assert.rejects(harness.emit("context", { messages }, context.ctx), /explicit file context source/);
+  }
+});
+
 test("context recall and session_before_compact preserve large payloads without silent character truncation", async () => {
   const harness = createExtensionHarness({ contextTimeoutMs: 40, compactionTimeoutMs: 40 });
 

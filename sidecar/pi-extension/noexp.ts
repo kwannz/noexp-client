@@ -4,7 +4,7 @@
  * 核心不变量/约束：（1）`tool_call` 与 `user_bash` 严格 fail-closed，任何超时、取消、非法 JSON、异常或缺失 `allow === true` 一律阻断，并内置 `.noexp_secret`/`.noexp_palace_*.secret`/`~/.ssh`（含符号链接）纵深防御；（2）代理 Bearer 令牌仅驻留私有闭包并在 `agent_settled`/中止/异常时立即擦除；（3）上下文召回、压缩通知与 7 个桥接工具无静默截断、零吞错、零假返回。
  */
 
-import { contextFilePaths } from "./context.ts";
+import { appendWorkspaceInstructions, contextFilePaths } from "./context.ts";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { connect as connectNet, createServer as createNetServer, type Server as NetServer, type Socket as NetSocket } from "node:net";
 import { homedir } from "node:os";
@@ -855,9 +855,10 @@ export function createNoexpPiExtension(options: NoexpExtensionOptions = {}): (pi
       const recallBlock = formatUntrustedMemoryRecall(outcome.value);
       const workspaceBlock = typeof outcome.value.workspaceInstructions === "string" ? outcome.value.workspaceInstructions : "";
       if (recallBlock === null && !workspaceBlock) return undefined;
-      return {
-        messages: [...event.messages, { role: "system", content: [recallBlock, workspaceBlock].filter(Boolean).join("\n\n"), timestamp: Date.now() }],
-      };
+      const messages = workspaceBlock ? appendWorkspaceInstructions(event.messages, workspaceBlock) : event.messages;
+      return { messages: recallBlock === null ? messages : [
+        ...messages, { role: "system", content: recallBlock, timestamp: Date.now() },
+      ] };
     });
 
     pi.on("session_before_compact", async (event, ctx) => {

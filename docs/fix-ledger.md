@@ -2840,3 +2840,11 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 最终全量的官方测试通过后，灰度 store 单元进程再次在记忆 SQL 20 倍门槛处失败，显示四舍五入值为 20.0 倍。仅预热连接仍不足以消除同进程内迁移属性测试的并发负载。现在把整个原始基准函数逐字移入 `crates/store/tests/memory_recall_bench.rs`，由 Cargo 在独立测试进程执行；统一条目构造函数移入 `tests/support/memory_entry.rs` 供原单元测试和新目标共同使用。
 
 这不是删测或放宽阈值：10,000 条数据、20 次平均值、SQL 20 倍及异步 15 倍门槛、短词、迁移和真正的多宫殿并发断言均不变。默认 `cargo test --workspace` 与灰度测试都发现该目标。RED：`bench/results/overhaul/final-test-memory-contention-red.log`；定向 GREEN：`p9-memory-isolated-green.log`，68 条存储单元测试及独立基准 1 条均通过；`p9-memory-isolated-gray-green.log` 另验证灰度目标 1/1 通过。测量结论只适用于此固定负载下的热检索，不宣称在任意竞争负载下都满足相同比值。
+
+<a id="p9-context-role"></a>
+
+### P9-CONTEXT-ROLE：动态工作区规则保持文件来源权限
+
+最终真实 S2 基准发现，Phase 9 的 `workspaceInstructions` 被与记忆召回一起放进系统消息。首次请求没有项目文档泄漏，但显式读文件后的规则进入了高权限角色，违反项目内容隔离边界。修复统一复用文件来源收集器，只把规则附加到实际用户附件或同 ID、同工具名且成功的文件工具结果；保留原角色、工具调用身份和内容，不修改持久化消息。不存在有效来源时直接拒绝，不退回系统消息。
+
+RED：`bench/results/overhaul/p9-context-role-red.log` 与 `final-bench-context-role-red.log`。GREEN：真实扩展回归覆盖来源之后的无关消息、输入不变、空来源及失败读取；不修改断言的真实 pi / server S2 再次通过，确认初始与工具返回后的请求均无 instructions/system/developer 泄漏。证据为 `p9-context-role-unit-green.log`、`p9-context-role-s2-green.log`。
