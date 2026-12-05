@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-EXPIRY-01, 2026-12-06.** 令牌到期边界和凭据 generation 合并增加随机参考验证。[台账](fix-ledger.md#pe10-expiry-01)
+
 - **PE10-HUNKS-01, 2026-12-06.** 真实 Git 多块补丁验证混合换行与行号漂移。[台账](fix-ledger.md#pe10-hunks-01)
 
 - **PE10-UTF8-01, 2026-12-06.** 流式 Unicode 分片与真实 PTY 跨缓冲边界保持原字节。[台账](fix-ledger.md#pe10-utf8-01)

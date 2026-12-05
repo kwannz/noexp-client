@@ -22,6 +22,13 @@ pub(super) struct AuthState {
 }
 
 impl AuthState {
+    fn current_access(&self, now: Instant) -> Option<Secret> {
+        self.access
+            .as_ref()
+            .filter(|(_, expiry)| *expiry > now)
+            .map(|(token, _)| token.clone())
+    }
+
     pub(super) fn clear(&mut self) {
         self.access = None;
         self.endpoints = None;
@@ -98,10 +105,8 @@ impl AccountService {
         force: bool,
     ) -> AppResult<Secret> {
         if !force {
-            if let Some((token, expiry)) = &state.access {
-                if *expiry > Instant::now() {
-                    return Ok(token.clone());
-                }
+            if let Some(token) = state.current_access(Instant::now()) {
+                return Ok(token);
             }
         }
         state.access = None;
@@ -319,3 +324,7 @@ impl AccountService {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "pe10_expiry_tests.rs"]
+mod pe10_expiry_tests;

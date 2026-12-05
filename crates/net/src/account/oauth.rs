@@ -463,3 +463,7 @@ fn decode_tokens(body: &str) -> AppResult<TokenSet> {
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "pe10_expiry_tests.rs"]
+mod pe10_expiry_tests;

@@ -1,5 +1,7 @@
 # noexp
 
+令牌到期边界和凭据 generation 合并增加随机参考验证。[PE10-EXPIRY-01](docs/fix-ledger.md#pe10-expiry-01)
+
 真实 Git 多块补丁验证混合换行与行号漂移。[PE10-HUNKS-01](docs/fix-ledger.md#pe10-hunks-01)
 
 流式 Unicode 分片与真实 PTY 跨缓冲边界保持原字节。[PE10-UTF8-01](docs/fix-ledger.md#pe10-utf8-01)

@@ -123,3 +123,36 @@ mod mirror_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod pe10_properties {
+    use super::*;
+    use proptest::prelude::*;
+    fn meta() -> impl Strategy<Value = SlotMergeMeta> {
+        (
+            any::<u64>(),
+            any::<i64>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+        )
+            .prop_map(
+                |(generation, updated_at_ms, has_payload, has_device_id, blind_degraded)| {
+                    SlotMergeMeta {
+                        generation,
+                        updated_at_ms,
+                        has_payload,
+                        has_device_id,
+                        blind_degraded,
+                    }
+                },
+            )
+    }
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 512, failure_persistence: None, ..Default::default() })]
+        #[test]
+        fn pe10_arbitrary_generation_and_clock_skew_preserve_merge_invariants(left in meta(), right in meta(), from_file in any::<bool>()) {
+            verify_slot_generation_merge_invariants(left, right, from_file);
+        }
+    }
+}
