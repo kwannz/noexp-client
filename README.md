@@ -462,3 +462,5 @@ P9-MENTIONS-HARDEN：文件工具只有收到同调用 ID、同工具名的成�
 没有用量报告时明确显示未报告，读取失败显示原因。
 
 The memory recall benchmark runs in its own Cargo test process and warms each measured connection before timing. It retains the 20× SQL and 15× asynchronous speedup gates over the same 10,000-record baseline. See [P9-MEMORY-BENCH](docs/fix-ledger.md#p9-memory-bench).
+
+Settings keeps unsaved non-credential preferences in the current browser tab across reloads. API Keys remain in memory until saved to the local credential file; a reload confirmation protects unsaved credential edits. Explicitly discarding the draft clears its tab copy. See [APP-QA-SETTINGS-DRAFT-01](docs/fix-ledger.md#app-qa-settings-draft-01).

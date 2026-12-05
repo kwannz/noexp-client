@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **APP-QA-SETTINGS-DRAFT-01, 2026-12-05.** Unsaved non-credential settings survive a reload in the same tab. Saved or explicitly discarded drafts are cleared; credentials remain in memory and trigger a reload confirmation. Failed draft storage is visible. Real-browser regression covers recovery, cancellation and discard. [Ledger](fix-ledger.md#app-qa-settings-draft-01)
+
 - **TEST-S1-SUITE-BUDGET-01, 2026-12-05.** The S1 full-suite watchdog is now ten minutes after the expanded suite demonstrably exceeded its old five-minute limit. Raw evidence includes elapsed time, timeout and termination details. Test scope, credential-isolation checks and performance score thresholds are unchanged. [Ledger](fix-ledger.md#test-s1-suite-budget-01)
 
 - **SSH-CANCEL-SETTLE-01, 2026-12-05.** Already-cancelled SSH work is never dispatched. First authentication precedes user-job registration under the original deadline; natural completion remains verifiable until cleanup. Rejected first connections can be approved and retried without phantom jobs. Original command output and exit codes remain intact, while failed cleanup retains retry ownership. [Ledger](fix-ledger.md#ssh-cancel-settle-01)

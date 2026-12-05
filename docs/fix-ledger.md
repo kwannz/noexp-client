@@ -2963,3 +2963,13 @@ RED/GREEN 原始日志与最终提交后验收报告保存于 `bench/results/no-
 S1 的挂起保护改为 600 秒，并将实际测试耗时、预算、退出信号及底层错误码写入原始结果。测试命令、官方/灰度范围、属性例数、S1 通过条件与全部性能评分阈值均不变。S1 仍须完整测试退出 0、前后实际 0600 文件及系统条目数不变；最终报告另核对 S1 与外层的 Node/Rust 完整测试数量一致。不存在固定时长、常量镜像或跳过测试来替代验证。
 
 真实 RED 见 `bench/results/no-keychain/seventh-run/benchmark.json`、`s1-timeout.log` 和 `failure.json`。修复后通过与否以随后提交后的完整门禁和 S1 新运行记录为准，不从外层成功推定 S1 已成功。
+
+<a id="app-qa-settings-draft-01"></a>
+
+### APP-QA-SETTINGS-DRAFT-01：设置草稿在重载后丢失
+
+来源：APP-QA-BENCH-01 Pillar B.4。真实生产页面中输入未保存规则，Esc 后选择继续编辑，再重新载入并打开设置，规则变成空字符串。RED 为 `bench/results/app-eval/baseline/settings-regression-red.log`。
+
+在当前标签页保留经过白名单挑选的非凭据偏好，重载时只把编辑字段合回最新服务配置；保存或显式放弃后清除。API Key、账户状态不写入 localStorage/sessionStorage；尚未保存的凭据和桌面更新来源使用浏览器 beforeunload 保护。存储读取、格式或写入失败显示三语提示并记日志，不能静默宣称草稿已保留。默认模型也纳入脏草稿检测。
+
+回归 `tests/settings-draft-reload-real.test.mjs` 实际执行输入、Esc、继续编辑、重载、恢复、未提前保存配置、凭据零浏览器落盘、取消重载和明确放弃。修复后与原三语设置/通知、账户和 i18n 套件共 15 项通过；GREEN 见 `bench/results/app-eval/settings-green.log`。

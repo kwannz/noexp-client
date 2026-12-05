@@ -449,6 +449,7 @@ export const systemCatalog = {
   "settings.transportWebsocket": { en: "WebSocket preferred", zhCN: "优先 WebSocket", zhTW: "優先 WebSocket" },
   "settings.unsavedDesc": { en: "Your gateway or rule edits have not been saved yet.", zhCN: "你的网关或全局规则修改尚未保存。", zhTW: "你的閘道或全域規則變更尚未儲存。" },
   "settings.unsavedTitle": { en: "Discard unsaved changes?", zhCN: "放弃未保存的修改？", zhTW: "捨棄未儲存的變更？" },
+  "settings.draftMemoryFailed": { en: "These edits could not be kept for a reload. Save them before reloading.", zhCN: "无法为重新载入保留这些修改，请先保存。", zhTW: "無法為重新載入保留這些變更，請先儲存。" },
   "versions.changesCount": { en: "{count} highlights", zhCN: "{count} 项更新", zhTW: "{count} 項更新" },
   "versions.changesLabel": { en: "Key Changes (one per line)", zhCN: "核心变更（每行一条）", zhTW: "核心變更（每行一條）" },
   "versions.copyMarkdown": { en: "Copy CHANGELOG Entry", zhCN: "复制 CHANGELOG 片段", zhTW: "複製 CHANGELOG 片段" },

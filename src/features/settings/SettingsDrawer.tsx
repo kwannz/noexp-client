@@ -23,6 +23,7 @@ import { DesktopUpdateSettings, useDesktopUpdateEditor } from "@/features/settin
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 import { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";
+import { clearSettingsDraft, rememberSettingsDraft, restoreSettingsDraft, settingsPreferences } from "./draftMemory";
 import { useNoexpAccount, type NoexpAccount } from "@/core/account/useNoexpAccount";
 
 const settingsCloseEvent = "settings:request-close";
@@ -61,18 +62,9 @@ interface SettingsDrawerProps {
 export function isSettingsDraftDirty(draft: GlobalConfig | null, config: GlobalConfig | null): boolean {
   if (!draft || !config) return false;
   return (
-    draft.gatewayTransport !== config.gatewayTransport ||
     draft.apiKey !== config.apiKey ||
     draft.hasApiKey !== config.hasApiKey ||
-    draft.globalUserRules !== config.globalUserRules ||
-    draft.maxSelfHealRetries !== config.maxSelfHealRetries ||
-    draft.defaultPermissionMode !== config.defaultPermissionMode ||
-    draft.strictGrounding !== config.strictGrounding ||
-    (draft.defaultReasoningEffort ?? "default") !== (config.defaultReasoningEffort ?? "default") ||
-    (draft.commitStyle || "repo_conventions") !== (config.commitStyle || "repo_conventions") ||
-    JSON.stringify(draft.commandAllowPrefixes) !== JSON.stringify(config.commandAllowPrefixes) ||
-    JSON.stringify(draft.commandDenyPrefixes) !== JSON.stringify(config.commandDenyPrefixes) ||
-    JSON.stringify(draft.compaction) !== JSON.stringify(config.compaction)
+    JSON.stringify(settingsPreferences(draft)) !== JSON.stringify(settingsPreferences(config))
   );
 }
 
@@ -91,6 +83,7 @@ export function SettingsDrawer({
   const [testResult, setTestResult] = useState<GatewayTestResult | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [saveError, setSaveError] = useState<{ error: unknown } | null>(null);
+  const [draftMemoryFailed, setDraftMemoryFailed] = useState(false);
 
   const wasOpenRef = useRef(false);
   const saveSession = useRef<symbol | null>(null);
@@ -105,7 +98,9 @@ export function SettingsDrawer({
 
   useLayoutEffect(() => {
     if (open && (!wasOpenRef.current || !draft) && config) {
-      setDraft({ ...config });
+      const restored = restoreSettingsDraft(config);
+      setDraft(restored.draft);
+      setDraftMemoryFailed(restored.failed);
       setShowKey(false);
       setTestResult(null);
       setConfirmDiscard(false);
@@ -120,6 +115,14 @@ export function SettingsDrawer({
   }, [open, focusApiKeyNonce]);
 
   const updates = useDesktopUpdateEditor(open);
+  useEffect(() => {
+    if (!open || !draft || !config) return;
+    const volatile = draft.apiKey !== config.apiKey || draft.hasApiKey !== config.hasApiKey || updates?.edited || draftMemoryFailed;
+    if (!volatile) return;
+    const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", protect);
+    return () => window.removeEventListener("beforeunload", protect);
+  }, [open, draft, config, updates?.edited, draftMemoryFailed]);
   const syncDraftFromConfig = useCallback((next: GlobalConfig) => {
     setDraft((previous) => {
       if (!previous) return next;
@@ -174,7 +177,11 @@ export function SettingsDrawer({
 
   const saveBlocked = saving || account.credentialsBusy || updates?.state.phase === "saving" || Boolean(updates?.edited && updates.invalid);
   const isNativeTauri = isTauriRuntime();
-  const patchDraft = (patch: Partial<GlobalConfig>) => setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+  const patchDraft = (patch: Partial<GlobalConfig>) => {
+    const next = { ...draft, ...patch };
+    if (config) setDraftMemoryFailed(!rememberSettingsDraft(config, next));
+    setDraft(next);
+  };
 
   const handleCopy = async () => {
     if (!draft.apiKey || !(await copyToClipboard(draft.apiKey))) return;
@@ -191,6 +198,7 @@ export function SettingsDrawer({
       if (saveSession.current !== session) return;
       if ((configChanged || !updates?.edited) && !(await saveDraft({ ...draft, gatewayMigrationNotice: false }))) return;
       if (saveSession.current !== session) return;
+      if (!clearSettingsDraft()) { setDraftMemoryFailed(true); return; }
       setConfirmDiscard(false);
       onClose();
     } finally {
@@ -239,11 +247,16 @@ export function SettingsDrawer({
             </div>
             <div className="flex items-center justify-end gap-2">
               <Button variant="ghost" size="xs" onClick={() => setConfirmDiscard(false)}>{t("settings.keepEditing")}</Button>
-              <Button variant="outline" size="xs" onClick={() => { setConfirmDiscard(false); onClose(); }}>{t("settings.discard")}</Button>
+              <Button variant="outline" size="xs" onClick={() => {
+                if (!clearSettingsDraft()) { setDraftMemoryFailed(true); return; }
+                setConfirmDiscard(false); onClose();
+              }}>{t("settings.discard")}</Button>
               <Button variant="accent" size="xs" disabled={saveBlocked} onClick={() => void handleSave()}>{t("common.save")}</Button>
             </div>
           </div>
         )}
+
+        {draftMemoryFailed && <p role="alert" className="text-sm text-accent-rose">{t("settings.draftMemoryFailed")}</p>}
 
         <div className="rounded-lg bg-elevated/60 border border-hairline p-3 space-y-3">
           <div className="flex items-center justify-between gap-3">
