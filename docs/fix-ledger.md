@@ -3279,3 +3279,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### BENCH-100-02：补齐百场景真实组合与逐阶段证据
 
 来源：Track 3 矩阵 S006、S029–S030、S060、S069、S084、S093、S099 及最终门禁。补充十个拒绝码、真实发送断连保留附件与重试、Composer 压缩与预算、SSH 转发重启、MCP 未知/断连/超时、角色插件 CRUD、500000/500001 文件条目扫描、同一服务内二十轮对话加十次 PTY。每阶段保留独立证据，worker 释放自己拥有的编译服务并验证进程退出。旧基准新增显式 `--skip-system-keychain`，只将 S1 记为未测，不伪造系统条目计数；其余断言与阈值保留。
+
+
+<a id="code-audit-01-palace"></a>
+
+### CODE-AUDIT-01-PALACE：宫殿密钥与集合名拒绝有歧义的 ID
+
+来源：PE10-INTEGRATION-01。候选固定回归及 512 例属性测试均在修前失败。文件名和 Qdrant 集合共用 kernel 的原值校验，拒绝大小写、空白和路径分隔符碰撞，删除重复清洗器；不改写现有密钥文件。证据：bench/results/pe10-integration/palace-{red,store-red,green}.log。

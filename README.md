@@ -1,5 +1,7 @@
 # noexp
 
+宫殿密钥与集合名拒绝有歧义的 ID。[CODE-AUDIT-01-PALACE](docs/fix-ledger.md#code-audit-01-palace)
+
 合入 WS 零进展断流恢复及脱敏关闭诊断。[WS-LIVE-FIX-01](docs/fix-ledger.md#ws-live-fix-01)
 并发事件按同一顺序入环和广播。[CODE-AUDIT-01-EVENT](docs/fix-ledger.md#code-audit-01-event)
 

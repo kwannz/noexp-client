@@ -7,4 +7,4 @@ mod embedded;
 #[cfg(test)]
 mod tests;
 
-pub use embedded::{sanitize_palace_file_stem, EmbeddedSqliteMemoryStore, PalaceSecretStore};
+pub use embedded::{EmbeddedSqliteMemoryStore, PalaceSecretStore};

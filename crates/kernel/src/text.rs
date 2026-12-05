@@ -3,6 +3,23 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use crate::error::{AppError, AppResult};
 use crate::types::{Attachment, MessageNode};
 
+/// Palace IDs used in collection and secret filenames must remain one-to-one on
+/// case-insensitive filesystems. Never normalize an untrusted ID into another palace.
+pub fn validate_palace_id(id: &str) -> AppResult<&str> {
+    if !id
+        .bytes()
+        .any(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    {
+        return Err(AppError::InvalidInput(
+            "Invalid palace ID: use lowercase ASCII letters, digits, '-' or '_', with at least one letter or digit; select the original palace ID without spaces or path separators".into(),
+        ));
+    }
+    Ok(id)
+}
+
 /// CREAO-02: the most bytes of one text file whose contents go to the model with a message.
 const MAX_TEXT_ATTACHMENT_BYTES: usize = 32 * 1024;
 /// CREAO-02: the most attachments one message may carry (the composer enforces the same count).

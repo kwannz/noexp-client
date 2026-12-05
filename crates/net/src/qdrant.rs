@@ -32,28 +32,12 @@ pub type PalaceEndpointResolver =
     Arc<dyn Fn(&str) -> AppResult<QdrantPalaceEndpoint> + Send + Sync>;
 pub type PalaceIdLister = Arc<dyn Fn() -> AppResult<Vec<String>> + Send + Sync>;
 
-/// Sanitizes a palace ID into an isolated Qdrant collection name (`noexp_palace_<id>`).
+/// Validates the exact palace ID before deriving its isolated Qdrant collection name.
 pub fn qdrant_collection_name(palace_id: &str) -> AppResult<String> {
-    let trimmed = palace_id.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput("Palace ID cannot be empty".into()));
-    }
-    let clean: String = trimmed
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if clean.is_empty() || clean.chars().all(|c| c == '_') {
-        return Err(AppError::InvalidInput(format!(
-            "Invalid palace ID for Qdrant collection: {palace_id}"
-        )));
-    }
-    Ok(format!("noexp_palace_{clean}"))
+    Ok(format!(
+        "noexp_palace_{}",
+        kernel::text::validate_palace_id(palace_id)?
+    ))
 }
 
 fn entry_id_to_qdrant_point_id(entry_id: &str) -> String {

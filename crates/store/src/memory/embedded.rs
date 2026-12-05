@@ -125,26 +125,6 @@ impl PalaceFiles {
     }
 }
 
-pub fn sanitize_palace_file_stem(palace_id: &str) -> AppResult<String> {
-    let trimmed = require_non_empty(palace_id, "Palace ID cannot be empty")?;
-    let cleaned: String = trimmed
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if cleaned.is_empty() || cleaned.chars().all(|c| c == '_') {
-        return Err(AppError::InvalidInput(format!(
-            "Invalid palace ID: {palace_id}"
-        )));
-    }
-    Ok(cleaned)
-}
-
 str_enum!(source_str, parse_source, MemorySource, default = MemorySource::ExplicitUser;
     MemorySource::AutoDistill => "auto_distill" => MemorySource::AutoDistill,
     MemorySource::ExplicitUser => "explicit_user" => MemorySource::ExplicitUser,
@@ -687,7 +667,7 @@ impl PalaceSecretStore {
     }
 
     fn backend_for_palace(&self, palace_id: &str) -> AppResult<SecretStore> {
-        let stem = sanitize_palace_file_stem(palace_id)?;
+        let stem = kernel::text::validate_palace_id(palace_id)?;
         Ok(SecretStore::for_file_backend(
             self.secrets_dir
                 .join(format!(".noexp_palace_{stem}.secret")),
