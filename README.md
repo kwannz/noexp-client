@@ -1,5 +1,7 @@
 # noexp
 
+并发事件按同一顺序入环和广播。[CODE-AUDIT-01-EVENT](docs/fix-ledger.md#code-audit-01-event)
+
 回滚入口复用工作区历史互斥。[CODE-AUDIT-01-HISTORY](docs/fix-ledger.md#code-audit-01-history)
 
 取消请求失败不会把正在执行的回合显示为已取消。停止按钮保留，后续回复继续接收。[CODE-AUDIT-01-CANCEL](docs/fix-ledger.md#code-audit-01-cancel)

@@ -3227,3 +3227,9 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：Track 2 并发审计。整库检查点回滚、单文件恢复和逐块撤销原先只检查当前会话，活跃终端仍可被覆盖。三个入口现统一持有既有 begin_history_edit 守卫，覆盖同目录与父子目录、同会话与其他会话。
 
 验证：三条固定回归及64次proptest在真实临时Git/PTY上先红后绿，终端结束后同一操作正常执行；p9_terminal_history全部11项通过。红绿日志保存在 `bench/results/audit-100/`。
+
+### CODE-AUDIT-01-EVENT：并发事件按同一顺序入环和广播
+
+来源：Track 2 并发审计。旧实现释放排序锁后广播，多发布者能将较大stream_id先投递，HTTP SSE会丢掉随后较小的事件。现将同步广播放入同一个临界区，不跨await，不新增队列或锁。
+
+验证：16个真实线程的固定回归和128次proptest均先红后绿；两个广播通道逐项等于重放环顺序。红绿日志保存在 `bench/results/audit-100/`。

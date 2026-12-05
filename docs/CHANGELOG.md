@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **CODE-AUDIT-01-EVENT, 2026-12-05.** 并发事件按同一顺序入环和广播。[台账](fix-ledger.md#code-audit-01-event)
+
 - **CODE-AUDIT-01-HISTORY, 2026-12-05.** 回滚入口复用工作区历史互斥。[台账](fix-ledger.md#code-audit-01-history)
 
 - **CODE-AUDIT-01-CANCEL, 2026-12-05.** 取消请求失败后保留运行状态和停止按钮，继续接收服务端回复与真实终态。[台账](fix-ledger.md#code-audit-01-cancel)
