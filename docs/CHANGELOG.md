@@ -4,6 +4,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **APP-QA-COMPACTION-STATUS-01, 2026-12-05.** Settings truthfully mark automatic compaction unavailable and preserve its preferences read-only, with a manual /compact explanation in all three languages. [Ledger](fix-ledger.md#app-qa-compaction-status-01)
 - **APP-QA-SSH-SOCKET-01, 2026-12-05.** Owned SSH masters are reclaimed when their endpoint disappears before process exit; native identity and replacement protection remain enforced. [Ledger](fix-ledger.md#app-qa-ssh-socket-01)
 - **APP-QA-PTY-READY-01, 2026-12-05.** Terminal resize waits for an actual backend session, avoiding false errors before approval while preserving immediate keyboard input. [Ledger](fix-ledger.md#app-qa-pty-ready-01)
 - **APP-QA-RESIZE-MEASURE-01, 2026-12-05.** Ten-round PTY regression synchronizes viewport layout and xterm fitting before strict stty comparison. [Ledger](fix-ledger.md#app-qa-resize-measure-01)

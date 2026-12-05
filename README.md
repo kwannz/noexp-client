@@ -1,5 +1,7 @@
 # noexp
 
+Automatic compaction is unavailable in this version. Settings show its saved preferences read-only; `/compact` remains the manual entry point. [APP-QA-COMPACTION-STATUS-01](docs/fix-ledger.md#app-qa-compaction-status-01)
+
 SSH shutdown retains native process ownership after OpenSSH unlinks its control socket, while preserving replacement-session protection. [APP-QA-SSH-SOCKET-01](docs/fix-ledger.md#app-qa-ssh-socket-01)
 
 Terminal resize begins after the backend confirms a live session; pending approval no longer produces a misleading stopped-session error. [APP-QA-PTY-READY-01](docs/fix-ledger.md#app-qa-pty-ready-01)

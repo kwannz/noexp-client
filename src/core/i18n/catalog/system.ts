@@ -389,6 +389,7 @@ export const systemCatalog = {
   "settings.autoRetriesSummary": { en: "Auto-retries: {count}", zhCN: "自动重试：{count} 次", zhTW: "自動重試：{count} 次" },
   "settings.autoRetriesTitle": { en: "Automatic Retries", zhCN: "自动重试次数", zhTW: "自動重試次數" },
   "settings.compactionAddOverride": { en: "Add a model…", zhCN: "添加模型…", zhTW: "新增模型…" },
+  "settings.compactionUnavailable": { en: "Automatic compaction is unavailable in this version. Saved preferences below do not take effect. Use /compact in a conversation to compact it manually.", zhCN: "当前版本不支持自动压缩。下方仅展示已保存的偏好，不会生效；可在对话中使用 /compact 手动压缩。", zhTW: "目前版本不支援自動壓縮。下方僅顯示已儲存的偏好，不會生效；可在對話中使用 /compact 手動壓縮。" },
   "settings.compactionDesc": { en: "When a conversation's context passes the model's window minus the reserve, older messages are replaced by a summary. The originals are kept and can be restored.", zhCN: "对话的上下文超过模型窗口减去预留时，较早的消息会换成摘要。原文保留，可以恢复。", zhTW: "對話的上下文超過模型視窗減去預留時，較早的訊息會換成摘要。原文保留，可以恢復。" },
   "settings.compactionEnabled": { en: "Compact automatically", zhCN: "自动压缩", zhTW: "自動壓縮" },
   "settings.compactionKeepRecent": { en: "Keep recent (tokens)", zhCN: "保留最近（token）", zhTW: "保留最近（token）" },

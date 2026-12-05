@@ -3094,3 +3094,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 CLI 全量回归中的双连接并发退出，见 `third-final-run/cli-rpc.log`。OpenSSH 可在退出进程前先 unlink 控制 socket；清理代码把 socket 不存在与被替换混为一谈，因此原有主连接身份仍有效时错误返回失败。
 
 新增真实本机 sshd 回归：建立主连接及转发，移除自己的 socket，确认进程和转发仍存活，再调用实际 shutdown；旧实现失败于 `baseline/ssh-socket-red.log`。缺失 socket 时继续依赖已捕获的原生进程身份执行有界回收；出现不同 socket 仍拒绝，PID 身份校验没有放松。真实替换连接不误杀、暂停进程有界退出、新回归，以及 CLI 七项关闭测试通过，见 `ssh-socket-driver-green.log`、`ssh-socket-cli-green.log`。
+
+
+<a id="app-qa-compaction-status-01"></a>
+
+### APP-QA-COMPACTION-STATUS-01：自动压缩未接入却显示可开启
+
+来源：APP-QA-BENCH-01 原生桌面设置实测与 G4/C7 分诊。当前 pi 回合明确关闭自动压缩，但设置仍允许编辑并呈现为开启，误导用户以为偏好正在生效。
+
+新增三语真实浏览器回归先失败，见 `baseline/compaction-status-red.log`。设置明确说明此版本不可用、保存偏好不生效及 /compact 手动入口；原偏好只读保留，使用原生 disabled fieldset 禁止无效编辑，不启动尚未验证的自动策略。原偏好展示、默认值、覆盖与草稿比较断言全部保留，增加不可用状态断言；三语浏览器、组件及完整 i18n 回归 8 项通过，见 `compaction-status-green.log`。此修复只纠正界面真实性，G4/G5/C7 仍按实际能力保留失败。

@@ -1,7 +1,7 @@
 /**
- * 职责：渲染上下文自动压缩设置分区（全局开关、默认预留比例/Token、保留尾部及按模型覆盖）。
+ * 职责：只读展示已保存的压缩偏好，并说明当前版本自动压缩不可用。
  * 边界与依赖：归属 `features/settings`；仅依赖 `@/core/bindings`、`@/core/i18n` 与 `@/ui/primitives`。
- * 核心不变量：预留百分比严格钳制于 `[0, 90]`，固定 Token 预留钳制于 `>= 1`。
+ * 核心不变量：未接入的自动能力不能呈现为可用；保留偏好但阻止无效编辑。
  */
 import { Plus, X } from "lucide-react";
 import type { CompactionReserve, CompactionSettings, GlobalConfig, ModelSpec } from "@/core/bindings";
@@ -57,11 +57,11 @@ export function CompactionSection({ draft, models, onChange }: {
   const unused = models.filter((m) => !settings.modelOverrides.some((e) => e.modelId === m.id));
 
   return (
-    <section className="rounded-xl bg-elevated/50 border border-hairline p-3.5 space-y-3" data-testid="compaction-section">
+    <fieldset disabled className="min-w-0 rounded-xl bg-elevated/50 border border-hairline p-3.5 space-y-3" data-testid="compaction-section">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-[12.5px] font-medium text-ink-primary">{t("settings.compactionTitle")}</h3>
-          <p className="text-[11px] text-ink-muted">{t("settings.compactionDesc")}</p>
+          <p role="status" className="text-[11px] text-ink-muted">{t("settings.compactionUnavailable")}</p>
         </div>
         <Switch checked={settings.enabled} onCheckedChange={(enabled) => update({ enabled })} label={t("settings.compactionEnabled")} />
       </div>
@@ -106,6 +106,6 @@ export function CompactionSection({ draft, models, onChange }: {
           </div>
         ) : models.length === 0 && <p className="text-[11px] text-ink-muted">{t("settings.compactionNoModels")}</p>}
       </div>
-    </section>
+    </fieldset>
   );
 }

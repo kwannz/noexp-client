@@ -28,7 +28,7 @@ const cases = [
   ["B-mentions", "文件/目录/diff/git 键盘补全与实际 IME", mentionsInput],
   ["B-terminal", "十轮真实 PTY 键盘、缩放、审批后台与 Stop/Kill", terminalInteraction],
   ["B-lan", "真实非回环 LAN 输入禁用和 ACC-040", lanTerminal],
-  ["B-coding", "真实动态规则、多 hunk 评审、历史与终端审批", nodeSuite("coding-interactions", ["tests/p9-workspace-mentions-real.test.mjs", "tests/p9-history-composer-real.test.mjs", "tests/review-plain-folder-real.test.mjs", "tests/pi-extension.test.mjs", "tests/terminal-approval-ready-real.test.mjs"])],
+  ["B-coding", "真实动态规则、多 hunk 评审、历史与终端审批", nodeSuite("coding-interactions", ["tests/p9-workspace-mentions-real.test.mjs", "tests/p9-history-composer-real.test.mjs", "tests/review-plain-folder-real.test.mjs", "tests/pi-extension.test.mjs", "tests/terminal-approval-ready-real.test.mjs", "tests/compaction-availability-real.test.mjs"])],
   ["B-wal", "SQLite/Git/pi WAL 崩溃恢复及历史所有权", rustSuite("wal-history", "app", ["p9_undo", "p9_undo_live_pi", "p9_history_ownership", "p9_terminal_history", "p9_review_commands"])],
   ["C-controls", "插话、队列、草稿、审批快照、委派并发", nodeSuite("run-controls", ["tests/side-queue-real.test.mjs", "tests/side-draft-reload-real.test.mjs", "tests/workflow-snapshots-real.test.mjs", "tests/p9-chrome-real.test.mjs", "tests/delegate-working-tree-real.test.mjs", "tests/delegation-benchmark-real.test.mjs"])],
   ["C-cli", "实际 CLI/RPC 成功、错误、取消、空、Steer/FollowUp/Ask/EOF", rustSuite("cli-rpc", "server", ["cli_rpc", "cli_hardening", "cli_shutdown_ssh"])],
