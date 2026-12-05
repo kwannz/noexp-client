@@ -4,6 +4,7 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- P9-HISTORY-PERMISSION：Git 提交的工作区锁复查保留专属权限错误，Plan 模式仍返回 PRM-012。
 - P9-FIRST-RUN-MODE：首次建库显式保存内核 YOLO 默认模式；已有用户的权限模式选择保持不变。
 
 - **P9-HISTORY-UI, 2026-12-05.** The composer now executes `/undo` and `/redo` locally, refreshes the conversation and workspace, and preserves a failed command or newly edited draft. Control commands cannot enter the message queue.

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use core::guard::hooks::{run_pre_commit_hooks, HookExecutionContext};
-use core::guard::mode_policy::{require_mode_capability, ModeCapability};
+use core::guard::mode_policy::ModeCapability;
 use core::guard::AskOutcome;
 use kernel::{
     AppError, AppResult, ErrorClass, EventSink, GitCheckpoint, MessageNode, MessageRole,
@@ -93,8 +93,9 @@ impl AppContext {
         checkpoint_id: &str,
         truncate_conversation: bool,
     ) -> AppResult<String> {
-        let (_conv, active_cwd, _write_lock) =
-            self.lock_bound_folder_for_write(conversation_id).await?;
+        let (_conv, active_cwd, _write_lock) = self
+            .lock_bound_folder_for_mutation(conversation_id, ModeCapability::FileWrite)
+            .await?;
         self.refuse_while_run_active(conversation_id)?;
         let cp = self.find_checkpoint(conversation_id, checkpoint_id)?;
         let summary = if let Some(host) = &self.workspace_host {
@@ -130,8 +131,9 @@ impl AppContext {
         checkpoint_id: &str,
         file_path: &str,
     ) -> AppResult<String> {
-        let (_conv, active_cwd, _write_lock) =
-            self.lock_bound_folder_for_write(conversation_id).await?;
+        let (_conv, active_cwd, _write_lock) = self
+            .lock_bound_folder_for_mutation(conversation_id, ModeCapability::FileWrite)
+            .await?;
         self.refuse_while_run_active(conversation_id)?;
         let cp = self.find_checkpoint(conversation_id, checkpoint_id)?;
         let host = self.require_workspace_host()?;
@@ -222,7 +224,9 @@ impl AppContext {
         hunk: &kernel::DiffHunk,
         decision: kernel::HunkDecision,
     ) -> AppResult<String> {
-        let (_conv, cwd, _lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        let (_conv, cwd, _lock) = self
+            .lock_bound_folder_for_mutation(conversation_id, ModeCapability::FileWrite)
+            .await?;
         self.refuse_while_run_active(conversation_id)?;
         let diff = self
             .get_structured_diff(conversation_id, Some(scope), checkpoint_id)
@@ -268,9 +272,9 @@ impl AppContext {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<String> {
         let _history_edit = self.pi.begin_history_edit(conversation_id)?;
-        let (conv, active_cwd, _write_lock) =
-            self.lock_bound_folder_for_write(conversation_id).await?;
-        require_mode_capability(conv.permission_mode, ModeCapability::GitCommit)?;
+        let (conv, active_cwd, _write_lock) = self
+            .lock_bound_folder_for_mutation(conversation_id, ModeCapability::GitCommit)
+            .await?;
         self.refuse_while_run_active(conversation_id)?;
         let clean_subject = subject.trim();
         if clean_subject.is_empty() {

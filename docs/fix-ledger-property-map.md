@@ -1,27 +1,27 @@
 # 修复台账全量处置与属性测试映射表（Phase 8A + 后续整合）
 
-> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`341 / 341`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
+> 本文档对 `docs/fix-ledger.md` 中的**全部唯一问题与工作项编号（`342 / 342`，覆盖率 `100%`，缺失 `0`，虚构 `0`）**给出诚实四分类处置映射，且每一条引用的文件路径与测试/门禁标识符均已在磁盘源码中程序化核验存在。
 
 ## 1. 提取口径与双向对账说明
 
 - **基线演进对账（`269 -> 325`）：** 阶段 0 规划基线（`main @ 39cab433`）统计为 `269` 个编号（历史主表 `86` 条 + 历史集成块未拆分行 `20` 条 + 详细 H3 条目 `163` 条）。经阶段 2–7 落地新增 `45` 条台账（`STO-SQUASH-01` 至 `GIT-DIFF-01`），并将集成块复合单元格（`UI-Audit-1 / UI-Audit-7`、`B-Files-1/2`）、尾随集成项（`SEC-F4b-1`、`DESK-URL`）及具备独立锚点/四级标题的子编号（`CREAO-UI-01a..d`、`INFRA-01c`、`XC-07b`、`XC-07c`）全部逐一展开后，当前 `docs/fix-ledger.md` 唯一台账编号总数为 **`325` 条**（历史主表 `86` + 历史集成块 `22` + 详细 H3/H4/子条目 `217` = `325`）。文首 `GW-01..GATE-01` 共 `16` 个顶层需求分组索引号属于需求目录而非台账条目；同一编号的多轮修复小节（如 `#alias-del-01-desktop-model`、`#*-fix`、`#plat-update-01-regression`）均合并归入对应主编号并在说明列显式标注锚点。
 - **四桶诚实处置定义（`bucket`）：**
   - `property`（**`80` 条**）：由 `proptest`（Rust，`PROPTEST_CASES=512`）或 `fast-check`（TS，`numRuns >= 200`）全称属性测试（`∀` 随机输入、状态机交错或崩溃点）直接守护的留存运行时不变量。
-  - `contract`（**`191` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
+  - `contract`（**`192` 条**）：由内核无关黑盒契约测试（`crates/app/tests/kernel_contract.rs`、`crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/pi_redteam_e2e.rs`）或真实双壳/驱动/UI 端到端回归测试守护的跨进程与交互边界。
   - `static`（**`35` 条**）：由 `node scripts/check.mjs --strict`（22 项阻断级静态门禁）、`scripts/metrics.mjs`、`rustfmt` 或编译期特性门禁在构建/提交前静态阻断的架构与治理约束。
   - `retired`（**`35` 条**）：随阶段 2 Schema 压平（`STO-SQUASH-01`）、阶段 3B-2 旧自研 Rust 运行引擎退役（`PI-RETIRE-01`）、阶段 4 瘦身或历史迁移清理而彻底删除的代码路径；**表中统一指向当前磁盘上真实存在、继续承接其用户态保证的黑盒契约或静态门禁**，零幽灵路径。
 
-Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`，当前合计 341 条。
+Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC`、`P8-STRUCTURE` 三条；Phase 9 新增 `P9-MENTIONS`、`P9-CHROME`、`P9-CLI`、`P9-CLI-PATH`、`P9-UNDO`、`P9-PTY`、`P9-MENTIONS-HARDEN`、`P9-MENTIONS-MATCH`、`P9-REVIEW-WIRING`、`P9-HISTORY-UI`、`P9-HISTORY-OWNERSHIP`、`P9-TERMINAL-HISTORY`、`P9-FIRST-RUN-MODE`、`P9-HISTORY-PERMISSION`，当前合计 342 条。
 
 ## 2. 分类汇总统计
 
 | 统计维度 | 桶 / 类别名称 | 条目数 |
 |---|---|---:|
 | 处置桶 `property` | 留存运行时全称属性测试（`proptest` / `fast-check`） | 80 |
-| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 191 |
+| 处置桶 `contract` | 黑盒 `pi` 契约与真实端到端回归测试 | 192 |
 | 处置桶 `static` | `pnpm check` 22 项阻断规则与代码预算门禁 | 35 |
 | 处置桶 `retired` | 随旧内核/旧迁移删除退役（由现存契约或门禁承接） | 35 |
-| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **341** |
+| **全量合计** | **`docs/fix-ledger.md` 唯一编号 100% 覆盖** | **342** |
 
 | 类别编号 | 十大 Bug 类别 | 条目数 | Phase 8 核心属性测试套件 |
 |---|---|---:|---|
@@ -30,13 +30,13 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 3 | 类别 3：上下文计量、压缩与附件 | 28 | `crates/app/tests/p8_projection_contract.rs`、`crates/app/tests/kernel_contract.rs` |
 | 4 | 类别 4：运行生命周期、取消与资源清理 | 25 | `crates/app/tests/kernel_contract.rs`、`tests/props/run-contract.test.mjs` |
 | 5 | 类别 5：并发、顺序与前端竞态 | 15 | `tests/props/run-store.prop.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
-| 6 | 类别 6：安全、沙箱隔离、SSRF 与脱敏 | 35 | `crates/kernel/tests/ledger_redact_props.rs`、`crates/core/tests/ledger_security_props.rs` |
+| 6 | 类别 6：安全、沙箱隔离、SSRF 与脱敏 | 36 | `crates/kernel/tests/ledger_redact_props.rs`、`crates/core/tests/ledger_security_props.rs` |
 | 7 | 类别 7：密钥、系统钥匙串与 OAuth 生命周期 | 14 | `crates/store/tests/ledger_secrets_props.rs` |
 | 8 | 类别 8：SSH、浏览器（Ego）、cua-driver、终端与 Git 驱动 | 38 | `crates/drivers/tests/ledger_drivers_props.rs`、`crates/net/tests/ledger_net_props.rs` |
 | 9 | 类别 9：UI 状态、GTM 恢复、斜杠命令、草稿、LAN 与三语 i18n | 94 | `tests/props/ledger-ui-props.test.mjs`、`tests/props/gtm-and-streaming.prop.test.mjs` |
 | 10 | 类别 10：架构边界与治理规则 | 57 | `scripts/check.mjs`（22/22 阻断门禁）、`scripts/metrics.mjs` |
 
-## 3. 全量 341 条台账逐项处置映射表
+## 3. 全量 342 条台账逐项处置映射表
 
 | 台账编号 | 类别 | 处置桶 | 验证载体（磁盘实存文件 `::` 测试或门禁标识） | 处置与不变量说明 |
 |---|---:|---|---|---|
@@ -381,3 +381,4 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | `P9-HISTORY-OWNERSHIP` | 8 | `contract` | `crates/app/tests/p9_history_ownership.rs::unmapped_legacy_branch_cannot_borrow_a_later_branches_checkpoint`、`crates/app/tests/p9_history_ownership.rs::unmapped_legacy_retry_cannot_borrow_a_later_attempts_checkpoint`、`crates/app/tests/p9_history_ownership.rs::read_only_turn_ignores_unrelated_checkpoint_and_preserves_workspace_on_undo_redo`、`crates/app/tests/p9_history_ownership.rs::mapped_branches_and_retries_restore_the_original_turn_checkpoint` | 回合检查点只按明确映射选择；无归属写回合拒绝且不改 Git、JSONL、SQLite；只读和正常映射的撤销重做保留文件与历史一致 |
 | `P9-TERMINAL-HISTORY` | 4 | `contract` | `crates/app/tests/p9_terminal_history.rs::pending_terminal_approval_blocks_undo_in_another_conversation_and_releases_on_cancel`、`crates/app/tests/p9_terminal_history.rs::queued_file_write_rechecks_pending_history_after_acquiring_workspace_lock`、`crates/app/src/pi/history.rs::concurrent_history_and_terminal_registration_have_only_one_winner`、`crates/app/src/pi/history.rs::conversation_deletion_waits_for_terminal_registration_to_finish` | 真实终端全生命周期与重叠目录历史操作互斥，会话身份改动及排队文件写不能绕过未完成恢复；删除等待进程与登记收尾 |
 | `P9-FIRST-RUN-MODE` | 1 | `contract` | `crates/store/tests/integration_cases/account_bootstrap.rs::fresh_profile_uses_yolo_and_reopening_preserves_the_saved_mode` | 真实新库与新对话持久化内核 YOLO 默认值，保存后重开保留已有权限选择 |
+| `P9-HISTORY-PERMISSION` | 6 | `contract` | `crates/app/tests/kernel_contract.rs::contract_d_secret_isolation_and_plan_mode_proptest` | 共享写锁在等待前后检查操作专属能力，Plan 文件修改与 Git 提交分别保留 PRM-010/PRM-012 契约 |

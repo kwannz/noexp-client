@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use core::guard::mode_policy::ModeCapability;
+
 use kernel::{AppError, AppResult, GitCheckpoint, MessageRole, UndoIntent, UndoStage};
 use store::UndoRecord;
 use uuid::Uuid;
@@ -21,7 +23,9 @@ impl AppContext {
 
     async fn change_history(&self, conversation_id: &str, redo: bool) -> AppResult<String> {
         let _history_edit = self.pi.begin_history_edit(conversation_id)?;
-        let (_conv, cwd, _lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        let (_conv, cwd, _lock) = self
+            .lock_bound_folder_for_mutation(conversation_id, ModeCapability::FileWrite)
+            .await?;
         if self
             .store
             .pending_undo_intents()?

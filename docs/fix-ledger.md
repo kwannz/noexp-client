@@ -2721,3 +2721,10 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 原生 macOS 桌面验收发现全新隔离配置显示协作模式。`GlobalConfig::default()` 已设为 YOLO，但首次 SQLite INSERT 未写 `default_permission_mode`，因而落入历史 Schema 的 supervised 默认值。初始化现在显式写入内核默认模式；既有配置不更新，Schema 指纹和迁移保持不变。
 
 `crates/store/tests/integration_cases/account_bootstrap.rs::fresh_profile_uses_yolo_and_reopening_preserves_the_saved_mode` 在真实临时数据库复现 Collaborate ≠ Yolo，修复后验证初次配置与新对话均使用 YOLO；用户保存协作模式后重开仍保留该模式，新对话继承已保存的选择。失败与通过日志位于 `bench/results/overhaul/p9-first-run-red.log`、`p9-first-run-green.log`。
+
+
+### P9-HISTORY-PERMISSION — Git 提交写锁保留专属权限契约
+
+终端/历史互斥集成新增 Git 提交写锁后，通用文件写检查抢先拒绝 Plan 模式，错误码从 GitCommit 的 PRM-012 变成 FileWrite 的 PRM-010。不可变 `kernel_contract.rs::contract_d_secret_isolation_and_plan_mode_proptest` 在真实应用分发中直接发现该回归（5/6 通过）。共享工作区变更锁现在接收调用方能力，获锁前后均检查同一种能力；提交传 GitCommit，其余文件变更传 FileWrite，不增加平行校验实现。
+
+失败证据 `bench/results/overhaul/p9-first-run-contracts.log`；通过证据 `p9-history-permission-green.log`。三个不可变契约文件均保持零差异。

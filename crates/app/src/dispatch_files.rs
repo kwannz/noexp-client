@@ -72,18 +72,21 @@ impl AppContext {
             require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
             self.ensure_workspace(conversation, None, sink).await?;
         }
-        let (conversation, _, lock) = self.lock_bound_folder_for_write(id).await?;
+        let (conversation, _, lock) = self
+            .lock_bound_folder_for_mutation(id, ModeCapability::FileWrite)
+            .await?;
         let (root, directory) = Self::editor_folder(&conversation)?;
         Ok((root, directory, lock))
     }
 
-    pub(crate) async fn lock_bound_folder_for_write(
+    pub(crate) async fn lock_bound_folder_for_mutation(
         &self,
         id: &str,
+        capability: ModeCapability,
     ) -> AppResult<(Conversation, String, OwnedMutexGuard<()>)> {
         self.store.require_history_ready(id)?;
         let conversation = self.store.get_conversation(id)?;
-        require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
+        require_mode_capability(conversation.permission_mode, capability)?;
         let key = Self::active_workspace_dir(&conversation)?;
         let lock = self
             .workspace_write_locks
@@ -91,7 +94,7 @@ impl AppContext {
             .await;
         self.store.require_history_ready(id)?;
         let conversation = self.store.get_conversation(id)?;
-        require_mode_capability(conversation.permission_mode, ModeCapability::FileWrite)?;
+        require_mode_capability(conversation.permission_mode, capability)?;
         if Self::active_workspace_dir(&conversation)? != key {
             return Err(AppError::coded(
                 "WKS-033",
