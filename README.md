@@ -1,5 +1,7 @@
 # noexp
 
+安装后的 Linux 与 AppImage 从资源目录定位 pi 及扩展。[FINAL-LINUX-RESOURCES-01](docs/fix-ledger.md#final-linux-resources-01)
+
 Windows 测试编译只排除 Unix 可执行脚本夹具。[FINAL-WINDOWS-TEST-01](docs/fix-ledger.md#final-windows-test-01)
 
 五个发布目标固定并校验 pi 二进制 SHA-256。[FINAL-PI-PIN-01](docs/fix-ledger.md#final-pi-pin-01)

@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **FINAL-LINUX-RESOURCES-01, 2026-12-05.** 安装后的 Linux 与 AppImage 从资源目录定位 pi 及扩展。[台账](fix-ledger.md#final-linux-resources-01)
+
 - **FINAL-WINDOWS-TEST-01, 2026-12-05.** Windows 测试编译只排除 Unix 可执行脚本夹具。[台账](fix-ledger.md#final-windows-test-01)
 
 - **FINAL-PI-PIN-01, 2026-12-05.** 五个发布目标固定并校验 pi 二进制 SHA-256。[台账](fix-ledger.md#final-pi-pin-01)

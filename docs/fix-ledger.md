@@ -3153,3 +3153,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### FINAL-WINDOWS-TEST-01：Windows 测试编译只排除 Unix 可执行脚本夹具
 
 来源：FINAL-INTEGRATION-01。Windows GNU 交叉编译先因 std::os::unix 与 set_mode 失败，加入 cfg(unix) 后在 -D warnings 下通过。平台无关解析测试仍编译。Job Object 只做进程清理，未实现 Windows pi 文件系统沙箱，仍拒绝启动。证据 windows-guard-red.log / windows-guard-green.log。
+
+
+<a id="final-linux-resources-01"></a>
+
+### FINAL-LINUX-RESOURCES-01：安装后的 Linux 与 AppImage 从资源目录定位 pi 及扩展
+
+来源：FINAL-INTEGRATION-01。共享资源搜索保留可执行文件目录、macOS Resources 和源码回退，补充 executable/resources、APPDIR/usr/lib/noexp、/usr/lib/noexp。真实临时目录在旧搜索中先失败，修复后五种布局、缺失与优先级通过。证据 linux-resources-red.log / linux-resources-green.log。

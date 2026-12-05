@@ -83,33 +83,83 @@ fn compile_time_repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-pub fn resolve_bundled_extension_path() -> AppResult<PathBuf> {
-    let rel = Path::new("sidecar").join("pi-extension").join("noexp.ts");
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            candidates.push(exe_dir.join(&rel));
-            if let Some(contents) = exe_dir.parent() {
-                candidates.push(contents.join("Resources").join(&rel));
-            }
+fn resource_roots(
+    executable: Option<&Path>,
+    app_dir: Option<&Path>,
+    installed: &Path,
+    source: &Path,
+    cwd: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(exe_dir) = executable.and_then(Path::parent) {
+        roots.push(exe_dir.to_path_buf());
+        roots.push(exe_dir.join("resources"));
+        if let Some(contents) = exe_dir.parent() {
+            roots.push(contents.join("Resources"));
         }
     }
-    candidates.push(compile_time_repo_root().join(&rel));
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(&rel));
+    if let Some(app_dir) = app_dir {
+        roots.push(app_dir.join("usr/lib/noexp"));
     }
-    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
-        AppError::coded(
-            "PI-020",
-            ErrorClass::Bug,
-            "Bundled first-party pi extension (sidecar/pi-extension/noexp.ts) not found",
-        )
-    })
+    roots.push(installed.to_path_buf());
+    roots.push(source.to_path_buf());
+    if let Some(cwd) = cwd {
+        roots.push(cwd.to_path_buf());
+    }
+    roots
+}
+
+fn runtime_resource_roots() -> Vec<PathBuf> {
+    resource_roots(
+        std::env::current_exe().ok().as_deref(),
+        std::env::var_os("APPDIR").map(PathBuf::from).as_deref(),
+        Path::new("/usr/lib/noexp"),
+        &compile_time_repo_root(),
+        std::env::current_dir().ok().as_deref(),
+    )
+}
+
+fn extension_in(roots: &[PathBuf]) -> AppResult<PathBuf> {
+    roots
+        .iter()
+        .map(|root| root.join("sidecar/pi-extension/noexp.ts"))
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            AppError::coded(
+                "PI-020",
+                ErrorClass::Bug,
+                "Bundled first-party pi extension (sidecar/pi-extension/noexp.ts) not found",
+            )
+        })
+}
+
+pub fn resolve_bundled_extension_path() -> AppResult<PathBuf> {
+    extension_in(&runtime_resource_roots())
+}
+
+fn packaged_pi_in(roots: &[PathBuf], platform: &str, binary: &str) -> Option<PathBuf> {
+    let sidecar = if platform.starts_with("windows-") {
+        "noexp-pi.exe"
+    } else {
+        "noexp-pi"
+    };
+    roots
+        .iter()
+        .flat_map(|root| {
+            [
+                root.join(sidecar),
+                root.join("pi/package").join(binary),
+                root.join("third_party/pi/dist")
+                    .join(platform)
+                    .join("package")
+                    .join(binary),
+            ]
+        })
+        .find(|p| p.is_file())
 }
 
 pub fn resolve_packaged_pi_override() -> AppResult<(Option<PathBuf>, Vec<PathBuf>)> {
-    let repo_root = compile_time_repo_root();
-    let search_roots = vec![repo_root.clone()];
+    let search_roots = runtime_resource_roots();
     if kernel::env::PI_BIN.get().is_some() {
         return Ok((None, search_roots));
     }
@@ -119,39 +169,15 @@ pub fn resolve_packaged_pi_override() -> AppResult<(Option<PathBuf>, Vec<PathBuf
     let Some(asset) = embedded_pi_manifest().assets.get(platform_key) else {
         return Ok((None, search_roots));
     };
-    let sidecar_exe = if cfg!(windows) {
-        "noexp-pi.exe"
-    } else {
-        "noexp-pi"
-    };
-    let dist_rel = Path::new("third_party")
-        .join("pi")
-        .join("dist")
-        .join(platform_key)
-        .join("package")
-        .join(&asset.binary);
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            candidates.push(exe_dir.join(sidecar_exe));
-            candidates.push(exe_dir.join("pi").join("package").join(&asset.binary));
-            if let Some(contents) = exe_dir.parent() {
-                candidates.push(
-                    contents
-                        .join("Resources")
-                        .join("pi")
-                        .join("package")
-                        .join(&asset.binary),
-                );
-            }
-        }
-    }
-    candidates.push(repo_root.join(&dist_rel));
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(&dist_rel));
-    }
-    Ok((candidates.into_iter().find(|p| p.is_file()), search_roots))
+    Ok((
+        packaged_pi_in(&search_roots, platform_key, &asset.binary),
+        search_roots,
+    ))
 }
+
+#[cfg(test)]
+#[path = "resource_layout_tests.rs"]
+mod resource_layout_tests;
 
 pub fn verify_pi_sidecar_ready() -> AppResult<(VerifiedPiBinary, PathBuf, SandboxAvailability)> {
     let ext = resolve_bundled_extension_path()?;
