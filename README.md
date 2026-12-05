@@ -1,6 +1,14 @@
 # noexp
 
 合入 WS 零进展断流恢复及脱敏关闭诊断。[WS-LIVE-FIX-01](docs/fix-ledger.md#ws-live-fix-01)
+并发事件按同一顺序入环和广播。[CODE-AUDIT-01-EVENT](docs/fix-ledger.md#code-audit-01-event)
+
+回滚入口复用工作区历史互斥。[CODE-AUDIT-01-HISTORY](docs/fix-ledger.md#code-audit-01-history)
+
+取消请求失败不会把正在执行的回合显示为已取消。停止按钮保留，后续回复继续接收。[CODE-AUDIT-01-CANCEL](docs/fix-ledger.md#code-audit-01-cancel)
+
+pi 启动前始终校验当前二进制内容，恢复文件时间不能复用旧校验结果。[CODE-AUDIT-01-SHA](docs/fix-ledger.md#code-audit-01-sha)
+
 
 侧聊回传回归等待前一条队列与浏览器主聊状态收尾。[FINAL-SIDE-IDLE-01](docs/fix-ledger.md#final-side-idle-01)
 

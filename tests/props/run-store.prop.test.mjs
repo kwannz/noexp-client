@@ -331,3 +331,36 @@ test("[CE-07][prop] head and mid sequence gaps always report exact expectedSeq a
     { numRuns: 200 },
   );
 });
+
+
+test("[CODE-AUDIT-01-CANCEL][prop] an unconfirmed stop preserves every subsequent backend event and terminal outcome", async () => {
+  const { useRunStore } = await loadRunStore();
+  fc.assert(fc.property(
+    fc.array(fc.string({ minLength: 1, maxLength: 30 }), { minLength: 1, maxLength: 24 }),
+    fc.nat(),
+    fc.constantFrom("completed", "cancelled", "failed", "interrupted"),
+    (chunks, stopAt, terminalPhase) => {
+      useRunStore.getState().resetAll();
+      const ids = { runId: "unconfirmed", conversationId: "conv-unconfirmed", messageId: "reply" };
+      useRunStore.getState().onPhaseEvent({ ...ids, seq: 1, phase: "streaming", detail: null, terminal: false });
+      for (let index = 0; index < chunks.length; index++) {
+        if (index === stopAt % chunks.length) {
+          useRunStore.getState().markUnconfirmedStop(ids.runId);
+          assert.equal(useRunStore.getState().activeRunForConversation(ids.conversationId)?.runId, ids.runId,
+            "a failed cancellation must leave Stop available");
+          assert.equal(useRunStore.getState().runs[ids.runId].terminal, false);
+        }
+        assert.deepEqual(useRunStore.getState().onStreamEvent({ ...ids, seq: index + 2, delta: chunks[index] }),
+          { applied: true, gap: null });
+      }
+      assert.deepEqual(useRunStore.getState().onPhaseEvent({ ...ids, seq: chunks.length + 2,
+        phase: terminalPhase, detail: null, terminal: true }), { applied: true, gap: null });
+      useRunStore.getState().markUnconfirmedStop(ids.runId);
+      const final = useRunStore.getState().runs[ids.runId];
+      assert.equal(final.phase, terminalPhase);
+      assert.equal(final.terminal, true);
+      assert.equal(final.unconfirmedStop, false);
+      assert.equal(final.lastSeq, chunks.length + 2);
+    },
+  ), { numRuns: 512 });
+});

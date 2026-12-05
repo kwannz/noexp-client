@@ -109,12 +109,12 @@ impl EventReplayLog {
             guard.ring.pop_front();
         }
         guard.ring.push_back(Arc::clone(&shared));
-        drop(guard);
-
+        // Allocation, replay insertion and both broadcasts share one delivery order.
         let _shared_sent = self.shared_tx.send(Arc::clone(&shared));
         if self.tx.receiver_count() > 0 {
             let _val_sent = self.tx.send((*shared).clone());
         }
+        drop(guard);
         shared
     }
 
