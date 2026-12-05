@@ -2953,3 +2953,13 @@ RED/GREEN 原始日志与最终提交后验收报告保存于 `bench/results/no-
 真实协议 25/25（包含于驱动 37/37，不重复相加）、core SSH 10/10、原 app integration 88/88、strict 22/22、fmt 与驱动零警告检查通过；独立只读复审无剩余阻断。新增 11 项真实回归还覆盖完成记录目录/软链冲突、0/7/255 输出、Clear 失败重试、完成标记后的存活进程组，以及首次 connect/execute 拒绝后信任重试。原应用断言及预算未改；旧协议仅增加新文件的回收断言。
 
 证据见 `bench/results/no-keychain/ssh-settle-evidence/report.md` 与原 `sixth-run/`。两个夹具观察/编译错误单独保留，不计产品 RED；任意迟到远端 helper 的未验证交错及 Linux/Windows 原生环境仍不扩张保证。根工作树完整门禁在整合后执行。
+
+<a id="test-s1-suite-budget-01"></a>
+
+### TEST-S1-SUITE-BUDGET-01：完整测试增长后保留 S1 验收范围并调整看门狗
+
+来源：第七轮所有命令退出为 0，但基准真实必过结果仍为 50 PASS / 1 FAIL / 4 SKIP，唯一失败 S1 不得被命令退出码掩盖。外层完整测试实际 394.172 秒、Node 557/557、Rust 1,048 PASS / 0 FAIL / 4 ignored；S1 再跑相同完整套件时被原 300 秒看门狗以 SIGTERM 终止，testExitCode 为 null。此前文件为真实普通 0600 文件，测试后仍为 0600，系统条目数量 1→1；门禁观察 2,896 个子进程，结束及后续扫描均无余留。
+
+S1 的挂起保护改为 600 秒，并将实际测试耗时、预算、退出信号及底层错误码写入原始结果。测试命令、官方/灰度范围、属性例数、S1 通过条件与全部性能评分阈值均不变。S1 仍须完整测试退出 0、前后实际 0600 文件及系统条目数不变；最终报告另核对 S1 与外层的 Node/Rust 完整测试数量一致。不存在固定时长、常量镜像或跳过测试来替代验证。
+
+真实 RED 见 `bench/results/no-keychain/seventh-run/benchmark.json`、`s1-timeout.log` 和 `failure.json`。修复后通过与否以随后提交后的完整门禁和 S1 新运行记录为准，不从外层成功推定 S1 已成功。

@@ -195,6 +195,8 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm tauri:dev` | Launch the Tauri desktop app in development mode |
 | `pnpm tauri:build` | Build native desktop installers (`.dmg`/`.app`, `.deb`/`.AppImage`, `.msi`/`.exe`) |
 
+The S1 benchmark independently runs the complete test suite with a ten-minute watchdog, then checks the real local credential file and unchanged system keychain entry count. Elapsed test time and termination details are retained as evidence; S1 does not score test duration.
+
 Browser integration tests finish owned request-interception callbacks before disabling Chromium Fetch, and report callback or cleanup errors. Real HTTP/CDP regressions cover this lifecycle ([TEST-CDP-FETCH-LIFETIME-01](docs/fix-ledger.md#test-cdp-fetch-lifetime-01)).
 
 UI text lives in `src/core/i18n/catalog/<namespace>.ts`, one file per key namespace (the part of the key before the first dot), with each key's `en`, `zhCN` and `zhTW` text side by side. Add a key to its namespace's file in all three languages; `tsc` and `pnpm check` rule 16 reject a missing language.

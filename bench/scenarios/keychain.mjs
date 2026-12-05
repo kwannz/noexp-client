@@ -8,7 +8,9 @@ import { connect } from "../lib/client.mjs";
 import { credentialFileState } from "../lib/credential-file.mjs";
 import { startServer } from "../lib/server.mjs";
 
-const TEST_SUITE_TIMEOUT_MS = 300_000;
+// Bounds the full Node/Rust suite, including official and gray Rust targets.
+// S1 checks completion and credential isolation; elapsed time is not a score threshold.
+const TEST_SUITE_TIMEOUT_MS = 600_000;
 
 async function observeLocalCredentials(ctx) {
   const dataDir = path.join(ctx.tmpRoot, "data-S1");
@@ -54,6 +56,7 @@ export async function runKeychain(ctx) {
   } catch (error) {
     credentialBefore = { error: String(error?.message ?? error) };
   }
+  const testStarted = performance.now();
   const result = spawnSync("pnpm", ["test"], {
     cwd: repo,
     env: {
@@ -66,6 +69,7 @@ export async function runKeychain(ctx) {
     maxBuffer: 64 * 1024 * 1024,
     timeout: TEST_SUITE_TIMEOUT_MS,
   });
+  const testDurationMs = performance.now() - testStarted;
   const after = keychainEntryCount();
   let credentialAfter;
   try {
@@ -78,7 +82,17 @@ export async function runKeychain(ctx) {
   const logPath = path.join(logDir, `${Date.now()}.log`);
   fs.writeFileSync(logPath, result.stdout + result.stderr);
   const credentialFile = { before: credentialBefore, after: credentialAfter };
-  raw.S = { before, after, credentialFile, testExitCode: result.status, testSignal: result.signal, log: path.relative(repo, logPath) };
+  raw.S = {
+    before,
+    after,
+    credentialFile,
+    testExitCode: result.status,
+    testSignal: result.signal,
+    testErrorCode: result.error?.code ?? null,
+    testDurationMs,
+    testTimeoutMs: TEST_SUITE_TIMEOUT_MS,
+    log: path.relative(repo, logPath),
+  };
   const filePassed = credentialBefore.regularFile && credentialBefore.mode === "0600" &&
     credentialBefore.reportedFile && credentialBefore.noDegradation &&
     credentialAfter.regularFile && credentialAfter.mode === "0600";
