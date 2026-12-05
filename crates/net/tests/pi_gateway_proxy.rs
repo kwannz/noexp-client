@@ -585,7 +585,7 @@ mod e2e_gateway {
                         events.remove(0),
                         PiProxyEvent::Notice { code, detail }
                             if code == "NET-015"
-                                && detail == "WebSocket upgrade unavailable. Switching to Responses over HTTP."
+                                && detail == "WebSocket unavailable. Switching to Responses over HTTP."
                     ));
                 }
                 assert_eq!(events.len(), 1, "{events:?}");
