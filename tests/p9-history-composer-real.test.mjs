@@ -62,11 +62,11 @@ test("[P9-HISTORY-UI] real composer restores Git and history; real review accept
   assert.equal(await readFile(file, "utf8"), before);
   await until(() => js('document.querySelector(".workspace-composer textarea").value === ""'), "successful undo clears command");
   await command("/redo");
-  await until(async () => (await readFile(file, "utf8")) === after, "redo restores workspace content");
+  await until(() => js('document.querySelector(".workspace-composer textarea").value === ""'), "successful redo clears command after history refresh");
+  assert.equal(await readFile(file, "utf8"), after, "redo restores workspace content");
   const restored = await client.command("get_conversation_tree", { conversationId: chat.id });
   assert.ok(restored.activePath.some((item) => item.content.includes("Both changes are ready")));
   assert.ok(restored.activePath.every((item) => !["/undo", "/redo"].includes(item.content)), "control commands never enter model history");
-  await until(() => js('document.querySelector(".workspace-composer textarea").value === ""'), "successful redo clears command");
 
   await clickElement(page, 'header button[aria-label="Toggle right workspace"]');
   await until(() => js('!!document.querySelector(".workspace-tool-tabs")'), "workspace opens");

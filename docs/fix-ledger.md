@@ -2771,3 +2771,10 @@ Real binary acceptance found `-p` containing only whitespace returned runtime ex
 ### P9-HISTORY-ERROR: preserve active-workspace refusal codes
 
 The shared history lease correctly refused Git commits during a live turn, but its earlier generic APP-400 rejection replaced the established WKS-060 contract. The existing real app integration failed 86/87 with both error codes recorded in `bench/results/overhaul/p9-history-error-red.log`. The atomic history guard now reports WKS-060 for an active conversation sharing the workspace. Both refusal paths use one shared error constructor; rule 13 caught an intermediate duplicate definition, recorded in p9-history-error-duplicate-red.log. Lock order, refusal and cleanup behavior remain intact, including cross-conversation overlap. No assertion changed. App integration, backend regressions and terminal/history tests pass 96/96 in `p9-history-error-green.log`.
+
+
+<a id="p9-history-ui-wait"></a>
+
+### P9-HISTORY-UI-WAIT: observe the complete redo acknowledgement
+
+The combined real browser suite read conversation history as soon as redo restored the file. WAL intentionally restores Git before committing the history leaf, so that observation could occur mid-operation. The test now waits for the real Composer success acknowledgement, which follows history refresh, then asserts both exact file content and restored assistant history. It still verifies no control command enters model history. Full-suite RED: `bench/results/overhaul/final-test-async-red.log`; real browser GREEN: `p9-async-ui-check.log`. That targeted run also repeats the unchanged isolated Chromium shutdown tests, including the five-second watchdog and crash cases; 7/7 pass. The prior full-suite forced Chromium shutdown remains recorded, not relabeled as success.
