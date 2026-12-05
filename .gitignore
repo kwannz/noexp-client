@@ -1,7 +1,8 @@
 node_modules/
 dist/
-dist-release/
-third_party/pi/.cache/
+dist-release
+third_party/pi/.cache
+third_party/pi/dist/
 target/
 crates/desktop/gen/schemas/
 .test-cache/

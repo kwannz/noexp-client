@@ -228,6 +228,7 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm build` | Run TypeScript typecheck (`tsc --noEmit`) and production Vite bundle (`dist/`) |
 | `pnpm preview` | Serve the built `dist/` bundle locally on port `1420` |
 | `pnpm typecheck` | Run TypeScript type checking without emitting files |
+| `pnpm bench:100` | Run S001–S100 in isolated application data and browser contexts; filter with `--group G1` or `--only S001,S015`. JSON, Markdown and bug records are written to `bench/results/bench-100/`. Local contracts and missing environments are explicitly distinguished from full passes; competitor names identify capability dimensions only. |
 | `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test --test-concurrency=4 "tests/*.test.mjs"`; at most four test files run concurrently; Node expands the pattern itself, so it behaves the same under cmd.exe, PowerShell and POSIX shells) |
 | `pnpm test:rust` | Run all Rust workspace tests (`node scripts/test-rust.mjs` → `cargo test --workspace --locked --features net/test-gateway`, then the gray net/store suite, with `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`, no shell variable syntax) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
