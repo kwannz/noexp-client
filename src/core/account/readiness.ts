@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComputerStatus, DiagnoseReport, HealthCheckItem, WorkspaceStatus } from "@/core/bindings";
 import { parseAppError } from "@/core/errors";
 import { logWarn } from "@/core/log";
-import { ipc } from "@/core/transport";
+import { ipc, isTauriRuntime } from "@/core/transport";
 
 export type CapabilityId = "ego" | "computer" | "ssh" | "git";
 export type CapabilityState = "ready" | "missing" | "permission_required";
@@ -79,7 +79,7 @@ export function useCapabilityReadiness(enabled: boolean, workspace: WorkspaceSta
   const recheck = useCallback(async () => {
     const gen = ++genRef.current;
     setProbe((p) => ({ ...p, loading: true }));
-    const [diag, comp] = await Promise.allSettled([ipc.runDiagnose(), ipc.getComputerStatus()]);
+    const [diag, comp] = await Promise.allSettled([ipc.runDiagnose(), isTauriRuntime() ? ipc.getComputerStatus() : Promise.resolve(null)]);
     if (gen !== genRef.current) return;
     if (diag.status === "rejected") logWarn("readiness", "diagnose_probe_failed", diag.reason);
     if (comp.status === "rejected") logWarn("readiness", "computer_probe_failed", comp.reason);

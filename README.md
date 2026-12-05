@@ -468,3 +468,5 @@ Settings keeps unsaved non-credential preferences in the current browser tab acr
 Delegation benchmarks validate worker ordering separately from verifier requests and check actual accepted/rejected worktree changes. [APP-QA-DELEGATE-PROTOCOL-01](docs/fix-ledger.md#app-qa-delegate-protocol-01)
 
 HTTP event subscriptions pause when a document leaves and resume on return, freeing connections for the next page. [APP-QA-NAV-STREAM-01](docs/fix-ledger.md#app-qa-nav-stream-01)
+
+Web readiness uses supported probes and retains desktop setup guidance for native computer control. [APP-QA-WEB-READINESS-01](docs/fix-ledger.md#app-qa-web-readiness-01)

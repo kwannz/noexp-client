@@ -2989,3 +2989,11 @@ S1 的挂起保护改为 600 秒，并将实际测试耗时、预算、退出信
 来源：APP-QA-BENCH-01 三语双尺寸巡检。旧页面 SSE 在文档导航后继续占用连接，后续字体和命令挂起，集成页停在加载中。真实隔离 Chromium 的 10 次导航回归先在第六次附近超时；RED 为 `bench/results/app-eval/baseline/navigation-stream-red.log`。
 
 HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和已有游标。流退出始终 abort；订阅仍有效且页面恢复时重开，最后一个订阅移除时解除页面监听。未改变服务端协议、超时或字体断言。`tests/navigation-stream-real.test.mjs` 与真实重连/服务重启回归两项通过，见 `bench/results/app-eval/navigation-stream-green.log`。
+
+<a id="app-qa-web-readiness-01"></a>
+
+### APP-QA-WEB-READINESS-01：Web 就绪条请求桌面专有命令
+
+来源：应用层巡检真实服务日志。浏览器每次加载都请求 `get_computer_status`，被现有 desktop_only 边界拒绝为 STO-404。新增真实浏览器网络回归在修改前失败，见 `bench/results/app-eval/baseline/web-readiness-red.log`。
+
+就绪条仅在 Tauri 中请求桌面状态；Web 保持未就绪并使用原三语桌面客户端引导，仍执行真实共享诊断。不开放任何新 Web 电脑控制接口，不伪造可用性。真实回归及既有属性套件共七项通过，见 `bench/results/app-eval/web-readiness-green.log`。
