@@ -328,7 +328,18 @@ fn redact_token_spans(input: &str) -> Cow<'_, str> {
             b'A' => classify_aws_key_span(bytes, i),
             _ => None,
         };
-        if let Some((keep_to, end)) = span {
+        if let Some((keep_to, mut end)) = span {
+            // A prefixed token can consume the beginning of a PEM header. Include
+            // the overlapping private-key block before advancing past that token.
+            let lookahead = end
+                .saturating_add(PRIVATE_KEY_BEGIN.len() - 1)
+                .min(bytes.len());
+            if let Some(offset) = find_subslice(&bytes[i..lookahead], PRIVATE_KEY_BEGIN.as_bytes())
+            {
+                if let Ok(pem_end) = classify_private_key_block_end(bytes, i + offset) {
+                    end = end.max(pem_end);
+                }
+            }
             if copied == 0 {
                 out.reserve(input.len());
             }

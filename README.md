@@ -1,5 +1,7 @@
 # noexp
 
+令牌前缀与 PEM 私钥重叠时完整遮蔽私钥正文。[PE10-PEM-UNION-01](docs/fix-ledger.md#pe10-pem-union-01)
+
 测试模块归入 tests 目录以准确区分产品与测试边界。[PE10-TEST-BOUNDARY-01](docs/fix-ledger.md#pe10-test-boundary-01)
 
 命令入口与运行失败补齐结构化排障上下文。[PE10-LOG-01](docs/fix-ledger.md#pe10-log-01)

@@ -40,3 +40,23 @@ fn redact_hotpath_timings() {
         );
     }
 }
+
+#[test]
+fn prefixed_pem_blocks_are_redacted_as_a_whole() {
+    for prefix in ["Bearer ", "bearer:", "sk-abcdefgh", "ghp_abcdefgh"] {
+        let input = format!("{prefix}-----BEGIN PRIVATE KEY-----\nfixture-private-body\n-----END PRIVATE KEY-----尾");
+        let redacted = kernel::redact(&input);
+        assert!(!redacted.contains("fixture-private-body"), "{redacted}");
+        assert!(!redacted.contains("PRIVATE KEY"), "{redacted}");
+        assert!(redacted.ends_with('尾'), "{redacted}");
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config { cases: 512, failure_persistence: None, ..Default::default() })]
+    #[test]
+    fn pem_union_with_token_prefix_preserves_only_surroundings(body in "[A-Za-z0-9]{1,200}", padding in "[a-z]{8,24}") {
+        let input = format!("前 sk-{padding}-----BEGIN RSA PRIVATE KEY-----\n{body}\n-----END RSA PRIVATE KEY-----尾");
+        proptest::prop_assert_eq!(kernel::redact(&input), "前 [REDACTED]尾");
+    }
+}
