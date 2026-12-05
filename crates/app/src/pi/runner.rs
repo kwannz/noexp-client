@@ -148,7 +148,6 @@ impl PiRuntime {
             self.computer_driver(),
             Arc::clone(&self.inner.computer_control),
             Arc::clone(&self.inner.approvals),
-            Arc::clone(&self.inner.ssh),
             None,
             Arc::clone(&self.inner.memory),
             self.workspace_host(),

@@ -2735,3 +2735,16 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 真实 ego lite 操作发现 PTY 回显和命令输出重复。父 `TerminalPane` 已持续订阅唯一终端记录，子 `InteractiveTerminal` 又添加同一订阅，导致每个真实输出块追加两次；命令完成后的完整结果会覆盖重复缓冲，所以仅检查结束状态无法发现。移除子组件的重复订阅，由父面板持有完整生命周期。
 
 `tests/p9-terminal-stream-real.test.mjs::[P9-PTY-STREAM]` 运行真实 Chromium、HTTP、SQLite 和 PTY，审批命令后在仍运行时检查输出只出现一次，再关闭面板并验证会话回收。RED 为实际出现两次，GREEN 为一项完整流程通过；日志为 `bench/results/overhaul/p9-pty-stream-red.log`、`p9-pty-stream-green.log`。
+真机：macOS arm64 上的真实 server + ego lite 已走过空状态、键盘输入、`stty size`（38 × 83）、exit 0、exit 7、后台保留审批、离开再选择及 Kill。通过局域网 IP 访问时，输入框禁用且实际 HTTP 调用返回 `ACC-040`。审批标题与原因已在真实中文界面和三语 SSR 中核验。截图与原始日志保存在当前隔离工作树的 `bench/results/p9-pty/`。Linux/Windows 原生 PTY、打包后的桌面窗口以及真实远程 SSH 未在此分支验收；桌面编译与清理接线受 workspace 编译门禁检查。CLI 两条退出路径由 Phase 9 集成调用 `AppContext::shutdown_terminals()`；接线见 P9-CLI-HARDEN。
+
+<a id="p9-cli-harden"></a>
+
+### P9-CLI-HARDEN：SSH 后续回合权限与阻塞输出下的取消收尾
+
+来源：Phase 9 CLI/RPC 同内核权限、交互审批与退出资源归属验收。真实复现三处边界问题：首次 SSH Yolo 在绑定远端前误入本地 worktree 守卫；已完成或运行中排入的 FollowUp 丢失统一 SSH 回调，直接执行绕过只读档案审批；stdout 不被读取时，写入阻塞使 Cancel、EOF 与 Ctrl-C 无法推进。
+
+实现：先绑定远端，再按显式参数或已保存的有效模式执行权限守卫；本地 Yolo 始终强制独立 Git worktree，省略 --mode 也不绕过。队列继续、注入、压缩结束及计划任务复用 AppContext 的 SSH 回调，无回调时明确拒绝执行。所属回合的取消信号传入统一 SSH 审批与执行流程，等待真实收尾；OpenSSH 的 exit 255 指纹拒绝进入现有 TrustHost 审批，取消不写 known_hosts。CLI 事件和输出分别使用最多 1,024 帧、合计 4 MiB、每帧 1 MiB 的缓冲；写 future 保留部分帧进度，同时处理输入和取消，满缓冲明确停止，清理后两秒仍无法排空则以错误退出并在 stderr 说明未交付输出。流开始后的 I/O 错误不往部分 JSON 帧追加另一个错误帧。两条 CLI 退出路径先关闭附着及保留终端，再等待 pi 清理。
+
+验证：`crates/server/tests/cli_hardening.rs` 使用真实 pi、临时 SQLite/Git、真实本机 sshd、32 字节双工管道与真实二进制 SIGINT。回归覆盖 SSH Yolo、运行中及空闲队列的审批、拒绝/取消/EOF、未知指纹取消、输出溢出、持续读取 2,000 个增量的正常突发、迟读完整 JSONL 和阻塞 stdout 清理；旧实现的权限绕过及阻塞取消均先实际失败。最初 32 帧上限在快消费者突发回归中同样先失败，现以帧数和字节双上限容纳正常调度波动。省略 --mode 的真实二进制也先复现 Yolo 未建 worktree，再验证 -p 与 --rpc 均执行守卫。原始日志与报告位于 `bench/results/p9-cli-hardening/`。自动化 SSH 仅连隔离本机 sshd；真实远端 SSH 与完整组合验收由整合报告如实记录。
+
+集成补验：测试夹具提取后遗留的两个未使用 import 被最终 workspace `-D warnings` 检查捕获；已删除，保留首次失败日志 `bench/results/overhaul/final-warnings-first.log`，最终完整门禁重新执行。

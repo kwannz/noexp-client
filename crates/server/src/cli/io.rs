@@ -7,21 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::AppContext;
-use kernel::{AppError, AppResult, AskDecision, EventSink, RunEvent};
+use kernel::{AppError, AppResult, AskDecision, RunEvent};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc;
 
+use super::output::{write_queue, ChannelSink, OutputQueue};
 use super::protocol::{PromptOptions, RpcInboundFrame, RpcOutboundFrame, RpcOutcome};
 use super::session::Session;
-
-pub(super) struct ChannelSink(pub mpsc::UnboundedSender<RunEvent>);
-impl EventSink for ChannelSink {
-    fn emit(&self, event: RunEvent) {
-        if self.0.send(event).is_err() {
-            tracing::debug!(module = "CLI", "CLI event reader has closed");
-        }
-    }
-}
 
 pub(super) async fn write_json<W: AsyncWrite + Unpin>(
     writer: &mut W,
@@ -53,14 +44,18 @@ pub async fn serve_rpc<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
 pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
     ctx: AppContext,
     input: R,
-    mut output: W,
+    output_writer: W,
     defaults: PromptOptions,
     prompt: Option<String>,
     interactive: bool,
 ) -> AppResult<u8> {
     let rpc = prompt.is_none();
-    let (tx, mut events) = mpsc::unbounded_channel();
-    let mut session = Session::new(ctx, Arc::new(ChannelSink(tx)), defaults);
+    let (sink, mut events, mut event_overflow) = ChannelSink::channel();
+    let mut session = Session::new(ctx, Arc::new(sink), defaults);
+    let (output, output_rx) = OutputQueue::channel();
+    let writer = write_queue(output_writer, output_rx);
+    tokio::pin!(writer);
+    let mut writer_ended = false;
     let result = async {
         if let Some(prompt) = prompt {
             session.accept(RpcInboundFrame::Prompt {
@@ -75,6 +70,9 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
         let mut ask_id = None;
         let mut tick = tokio::time::interval(Duration::from_millis(25));
         loop {
+            if let Some(reason) = event_overflow.borrow().clone() {
+                return Err(AppError::Internal(reason));
+            }
             if (eof || !rpc) && session.idle()? && events.is_empty() {
                 break;
             }
@@ -86,7 +84,7 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
                             if !session.pending_asks().is_empty() {
                                 let err = AppError::InvalidInput("Input closed with a pending approval; the reply was cancelled".into());
                                 if rpc {
-                                    write_json(&mut output, &error_frame(&err)).await?;
+                                    output.json(&error_frame(&err))?;
                                 } else {
                                     writeln!(std::io::stderr(), "{err}")?;
                                 }
@@ -127,7 +125,7 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
                             if let Err(err) = accepted {
                                 exit_code = 1;
                                 if rpc {
-                                    write_json(&mut output, &error_frame(&err)).await?;
+                                    output.json(&error_frame(&err))?;
                                 } else {
                                     writeln!(std::io::stderr(), "{}", kernel::redact(&err.to_string()))?;
                                 }
@@ -136,14 +134,14 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
                     }
                 }
                 Some(event) = events.recv() => {
+                    let event = event.value;
                     let outcome = session.observe(&event);
                     if rpc {
-                        write_json(&mut output, &RpcOutboundFrame::Event { event: event.clone() }).await?;
+                        output.json(&RpcOutboundFrame::Event { event: event.clone() })?;
                     } else {
                         match &event {
                             RunEvent::Delta(delta) => {
-                                output.write_all(delta.delta.as_bytes()).await?;
-                                output.flush().await?;
+                                output.bytes(delta.delta.as_bytes().to_vec())?;
                             }
                             RunEvent::Error(err) => writeln!(std::io::stderr(), "{}", kernel::redact(&err.message))?,
                             RunEvent::AskRequired(ask) => {
@@ -162,7 +160,7 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
                         }
                     }
                     if rpc && eof && matches!(event, RunEvent::AskRequired(_)) {
-                        write_json(&mut output, &error_frame(&AppError::InvalidInput("Approval requires an open RPC input; reply cancelled".into()))).await?;
+                        output.json(&error_frame(&AppError::InvalidInput("Approval requires an open RPC input; reply cancelled".into())))?;
                         session.cancel()?;
                         exit_code = 1;
                     }
@@ -177,12 +175,20 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
                             RpcOutcome::Cancelled => exit_code,
                         };
                         if rpc {
-                            write_json(&mut output, &RpcOutboundFrame::Done { outcome }).await?;
+                            output.json(&RpcOutboundFrame::Done { outcome })?;
                         } else {
-                            output.write_all(b"\n").await?;
-                            output.flush().await?;
+                            output.bytes(b"\n".to_vec())?;
                         }
                     }
+                }
+                result = &mut writer => {
+                    writer_ended = true;
+                    result?;
+                    return Err(AppError::Internal("CLI output writer ended before the session".into()));
+                }
+                changed = event_overflow.changed() => {
+                    changed.map_err(|_| AppError::Internal("CLI event buffer closed".into()))?;
+                    if let Some(reason) = event_overflow.borrow().clone() { return Err(AppError::Internal(reason)); }
                 }
                 signal = tokio::signal::ctrl_c(), if !interrupted => {
                     signal?;
@@ -197,7 +203,27 @@ pub(super) async fn run<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(
         Ok(exit_code)
     }
     .await;
+    drop(output);
     let cleanup = session.shutdown().await;
+    let flushed = if writer_ended {
+        Ok(())
+    } else {
+        match tokio::time::timeout(Duration::from_secs(2), &mut writer).await {
+            Ok(result) => result,
+            Err(_) => Err(AppError::Internal(
+                "Output remained blocked after the reply stopped; undelivered output was discarded"
+                    .into(),
+            )),
+        }
+    };
+    let result = match (result, flushed) {
+        (Ok(code), Ok(())) => Ok(code),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(flush_error)) => {
+            tracing::error!(error = %flush_error, "CLI output could not be drained after an error");
+            Err(error)
+        }
+    };
     match (result, cleanup) {
         (Err(err), Err(cleanup_err)) => {
             tracing::error!(error = %cleanup_err, "CLI cleanup failed after an I/O error");

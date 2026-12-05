@@ -169,6 +169,10 @@ impl AppContext {
         conversation_id: &str,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<MessageQueueSnapshot> {
-        self.pi.resume_message_queue(conversation_id, sink)
+        self.pi.resume_message_queue(
+            conversation_id,
+            Some(self.build_ssh_bridge_callback()),
+            sink,
+        )
     }
 }

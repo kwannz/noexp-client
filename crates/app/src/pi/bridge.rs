@@ -20,7 +20,7 @@ use core::tools::{
     COMPUTER_SCREENSHOT_TOOL_NAME, DELEGATE_TOOL_NAME, EGO_BROWSER_RUN_TOOL_NAME,
     REMEMBER_TOOL_NAME, SSH_EXEC_TOOL_NAME,
 };
-use core::{assess_browser_actions, AskGate, AskOutcome, SshManager};
+use core::{assess_browser_actions, AskGate, AskOutcome};
 use drivers::pi::{PiBridgeHandler, PiBridgeRequest};
 use kernel::pi::{
     BeforeToolCallDecision, BeforeToolCallKind, BeforeToolCallRequest, PiBridgeOp, PiBuiltinTool,
@@ -75,6 +75,7 @@ pub(crate) type SshExecCallback = Arc<
     dyn Fn(
             SshExecRequest,
             Arc<dyn EventSink>,
+            watch::Receiver<bool>,
         ) -> Pin<Box<dyn Future<Output = AppResult<Value>> + Send>>
         + Send
         + Sync,
@@ -156,7 +157,6 @@ pub(crate) struct PiTurnBridgeContext {
     pub(crate) computer: Option<Arc<dyn ComputerDriver>>,
     pub(crate) computer_control: Arc<ComputerControl>,
     pub(crate) approvals: Arc<AskGate>,
-    pub(crate) ssh: Arc<SshManager>,
     pub(crate) ssh_exec_cb: Option<SshExecCallback>,
     pub(crate) memory: Arc<RoutedMemoryStore>,
     pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
@@ -189,7 +189,6 @@ impl PiTurnBridgeContext {
         computer: Option<Arc<dyn ComputerDriver>>,
         computer_control: Arc<ComputerControl>,
         approvals: Arc<AskGate>,
-        ssh: Arc<SshManager>,
         ssh_exec_cb: Option<SshExecCallback>,
         memory: Arc<RoutedMemoryStore>,
         workspace_host: Option<Arc<dyn WorkspaceHost>>,
@@ -212,7 +211,6 @@ impl PiTurnBridgeContext {
             computer,
             computer_control,
             approvals,
-            ssh,
             ssh_exec_cb,
             memory,
             workspace_host,

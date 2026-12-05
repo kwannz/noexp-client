@@ -71,15 +71,13 @@ impl Session {
                         "No active reply to steer; send a prompt or follow_up".into(),
                     )
                 })?;
-                self.ctx
-                    .pi
-                    .inject_run_message(
-                        &conversation_id,
-                        Some(&run_id),
-                        text,
-                        None,
-                        Arc::clone(&self.sink),
-                    )
+                let _: serde_json::Value = self
+                    .command(Command::InjectRunMessage {
+                        conversation_id,
+                        run_id: Some(run_id),
+                        content: text,
+                        queued_message_id: None,
+                    })
                     .await?;
                 Ok(())
             }
@@ -192,30 +190,25 @@ impl Session {
             self.conversation = Some(conversation.id);
         }
         let id = self.conversation()?.to_owned();
-        if let Some(mode) = options.mode {
-            if mode == PermissionMode::Yolo
-                && options.ssh.is_none()
-                && self
-                    .ctx
-                    .store
-                    .get_conversation(&id)?
-                    .worktree_path
-                    .is_none()
-            {
-                self.ctx
-                    .create_git_worktree(&id, &format!("noexp-cli-{id}"))
-                    .await?;
-            }
-            self.ctx.set_conversation_permission(&id, mode).await?;
-        }
-        let bound = self.ctx.store.get_conversation(&id)?;
-        tracing::info!(module = "CLI", conversation_id = %id,
-            workspace = ?bound.worktree_path.as_ref().or(bound.workspace_root.as_ref()),
-            mode = bound.permission_mode.as_str(), "CLI conversation prepared");
         if let Some(alias) = options.ssh.as_deref() {
             self.bind_ssh(&id, alias, options.cwd.as_deref(), options.mode)
                 .await?;
         }
+        let bound = self.ctx.store.get_conversation(&id)?;
+        let mode = options.mode.unwrap_or(bound.permission_mode);
+        if mode == PermissionMode::Yolo
+            && bound.ssh_profile_id.is_none()
+            && bound.worktree_path.is_none()
+        {
+            self.ctx
+                .create_git_worktree(&id, &format!("noexp-cli-{id}"))
+                .await?;
+        }
+        self.ctx.set_conversation_permission(&id, mode).await?;
+        let bound = self.ctx.store.get_conversation(&id)?;
+        tracing::info!(module = "CLI", conversation_id = %id,
+            workspace = ?bound.worktree_path.as_ref().or(bound.workspace_root.as_ref()),
+            mode = bound.permission_mode.as_str(), "CLI conversation prepared");
         let started = self.ctx.send_message(
             SendMessageRequest {
                 conversation_id: id,
@@ -333,6 +326,7 @@ impl Session {
     }
 
     pub async fn shutdown(&self) -> AppResult<()> {
+        self.ctx.shutdown_terminals();
         let result = async {
             self.cancel()?;
             if let Some(id) = self.conversation.as_deref() {

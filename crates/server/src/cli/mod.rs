@@ -4,6 +4,7 @@
 
 mod args;
 mod io;
+mod output;
 pub mod protocol;
 mod session;
 
@@ -16,10 +17,10 @@ use app::{AppContext, Command, InstanceLock, SecretBackendMode};
 use kernel::{AppError, AppResult, EventSink, HealthCheckStatus, RunEvent, SignInPhase};
 use serde_json::json;
 use tokio::io::BufReader;
-use tokio::sync::mpsc;
 
 use args::{Action, Args};
-use io::{write_json, ChannelSink};
+use io::write_json;
+use output::ChannelSink;
 
 pub async fn main_entry(args: impl IntoIterator<Item = String>) -> u8 {
     let args = match Args::parse(args) {
@@ -30,14 +31,20 @@ pub async fn main_entry(args: impl IntoIterator<Item = String>) -> u8 {
         }
     };
     let rpc = matches!(args.action, Action::Rpc);
-    match execute(args).await {
+    let mut rpc_started = false;
+    match execute(args, &mut rpc_started).await {
         Ok(code) => code,
         Err(err) => {
-            if rpc {
-                if let Err(write_error) =
-                    write_json(&mut tokio::io::stdout(), &io::error_frame(&err)).await
-                {
-                    tracing::error!(error = %write_error, "Could not write the RPC startup error");
+            if rpc && !rpc_started {
+                let written = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    write_json(&mut tokio::io::stdout(), &io::error_frame(&err)),
+                )
+                .await;
+                if !matches!(written, Ok(Ok(()))) {
+                    tracing::error!(
+                        "Could not write the RPC startup error within the output deadline"
+                    );
                 }
             }
             let _written = writeln!(
@@ -51,7 +58,7 @@ pub async fn main_entry(args: impl IntoIterator<Item = String>) -> u8 {
     }
 }
 
-async fn execute(args: Args) -> AppResult<u8> {
+async fn execute(args: Args, rpc_started: &mut bool) -> AppResult<u8> {
     if let Action::Help(text) = args.action {
         write!(std::io::stdout(), "{text}")?;
         return Ok(0);
@@ -67,6 +74,7 @@ async fn execute(args: Args) -> AppResult<u8> {
     let result = async {
         match args.action {
             Action::Rpc => {
+                *rpc_started = true;
                 serve_rpc(
                     ctx.clone(),
                     BufReader::new(tokio::io::stdin()),
@@ -120,13 +128,14 @@ async fn execute(args: Args) -> AppResult<u8> {
         }
     }
     .await;
+    ctx.shutdown_terminals();
     ctx.pi.shutdown().await;
     result
 }
 
 async fn login(ctx: &AppContext, device_name: String, open: bool) -> AppResult<u8> {
-    let (tx, mut events) = mpsc::unbounded_channel();
-    let sink: Arc<dyn EventSink> = Arc::new(ChannelSink(tx));
+    let (sender, mut events, mut event_overflow) = ChannelSink::channel();
+    let sink: Arc<dyn EventSink> = Arc::new(sender);
     let command = Command::NoexpSignInStart {
         device_name,
         callback_copy: app::account::CallbackCopy {
@@ -151,7 +160,8 @@ async fn login(ctx: &AppContext, device_name: String, open: bool) -> AppResult<u
         .to_owned();
     loop {
         tokio::select! {
-            Some(RunEvent::AccountSignIn(event)) = events.recv() => {
+            Some(buffered) = events.recv() => {
+                let RunEvent::AccountSignIn(event) = buffered.value else { continue; };
                 write_json(&mut tokio::io::stdout(), &event).await?;
                 match event.phase {
                     SignInPhase::Done => return Ok(0),
@@ -159,6 +169,10 @@ async fn login(ctx: &AppContext, device_name: String, open: bool) -> AppResult<u
                     SignInPhase::Failed | SignInPhase::TimedOut => return Ok(1),
                     _ => {}
                 }
+            }
+            changed = event_overflow.changed() => {
+                changed.map_err(|_| AppError::Internal("Sign-in event buffer closed".into()))?;
+                if let Some(reason) = event_overflow.borrow().clone() { return Err(AppError::Internal(reason)); }
             }
             signal = tokio::signal::ctrl_c() => {
                 signal?;

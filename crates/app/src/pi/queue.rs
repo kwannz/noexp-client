@@ -12,6 +12,7 @@ use kernel::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::bridge::SshExecCallback;
 use super::runtime::{lock_std, PiRuntime, RootTerminalKind, SteerInjection};
 
 impl PiRuntime {
@@ -31,13 +32,15 @@ impl PiRuntime {
     pub fn resume_message_queue(
         &self,
         conversation_id: &str,
+        ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<MessageQueueSnapshot> {
         let snap = self
             .store()
             .set_message_queue_paused(conversation_id, false, None)?;
         sink.emit(RunEvent::QueueUpdated(snap));
-        let _started = self.dispatch_next_queued_if_ready(conversation_id, Arc::clone(&sink))?;
+        let _started =
+            self.dispatch_next_queued_if_ready(conversation_id, ssh_cb, Arc::clone(&sink))?;
         let latest = self.store().list_message_queue(conversation_id)?;
         sink.emit(RunEvent::QueueUpdated(latest.clone()));
         Ok(latest)
@@ -49,6 +52,7 @@ impl PiRuntime {
         run_id: Option<&str>,
         content: String,
         queued_message_id: Option<&str>,
+        ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<Value> {
         let clean_conv = conversation_id.trim();
@@ -170,7 +174,7 @@ impl PiRuntime {
                 preload_skills: Vec::new(),
             },
             None,
-            None,
+            ssh_cb,
             Arc::clone(&sink),
         )?;
         gate.release();
@@ -186,6 +190,7 @@ impl PiRuntime {
         run_id: &str,
         conversation_id: &str,
         kind: RootTerminalKind,
+        ssh_cb: Option<SshExecCallback>,
         sink: &Arc<dyn EventSink>,
     ) {
         let completed_queued = self
@@ -208,7 +213,7 @@ impl PiRuntime {
         }
 
         if kind == RootTerminalKind::Completed {
-            match self.dispatch_next_queued_if_ready(conversation_id, Arc::clone(sink)) {
+            match self.dispatch_next_queued_if_ready(conversation_id, ssh_cb, Arc::clone(sink)) {
                 Ok(Some(_)) => {}
                 Ok(None) if completed_queued || recovered_orphans => {
                     self.emit_queue_snapshot(conversation_id, sink.as_ref());
@@ -246,6 +251,7 @@ impl PiRuntime {
     pub(crate) fn dispatch_next_queued_if_ready(
         &self,
         conversation_id: &str,
+        ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<Option<RunStartedResponse>> {
         if self.is_conversation_active(conversation_id) || self.is_compacting(conversation_id) {
@@ -292,7 +298,8 @@ impl PiRuntime {
             preload_skills: Vec::new(),
         };
 
-        match self.spawn_send_message_gated(req, Some(candidate_run_id), None, Arc::clone(&sink)) {
+        match self.spawn_send_message_gated(req, Some(candidate_run_id), ssh_cb, Arc::clone(&sink))
+        {
             Ok((started, gate)) => {
                 self.emit_queue_snapshot(conversation_id, sink.as_ref());
                 gate.release();

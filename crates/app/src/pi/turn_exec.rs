@@ -299,7 +299,7 @@ impl PiRuntime {
             }
         };
         drop(run_guard);
-        self.on_root_turn_finished(&run_id, &conv_id, terminal_kind, &sink);
+        self.on_root_turn_finished(&run_id, &conv_id, terminal_kind, turn.ssh_cb, &sink);
     }
 
     async fn drive_root_turn_inner(

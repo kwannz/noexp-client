@@ -282,19 +282,11 @@ impl PiTurnBridgeContext {
         };
         if let Some(ref cb) = self.ssh_exec_cb {
             let sink: Arc<dyn EventSink> = Arc::new(SequencerSinkAdapter(self.sequencer.clone()));
-            return tool_ok_json(cb(req, sink).await?);
+            return tool_ok_json(cb(req, sink, self.cancel_rx.clone()).await?);
         }
-        let res = self
-            .ssh
-            .execute_command_for_conversation(
-                Some(&self.conversation_id),
-                &req.profile_id,
-                &req.command,
-                kernel::DEFAULT_STORED_OUTPUT_INLINE_CHARS,
-                Some(self.cancel_rx.clone()),
-            )
-            .await?;
-        tool_ok_json(res)
+        Err(AppError::Internal(
+            "SSH execution is unavailable without the application approval handler".into(),
+        ))
     }
 
     fn require_computer(&self) -> AppResult<&dyn ComputerDriver> {
