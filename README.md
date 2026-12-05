@@ -1,5 +1,7 @@
 # noexp
 
+侧聊回传回归等待前一条队列与浏览器主聊状态收尾。[FINAL-SIDE-IDLE-01](docs/fix-ledger.md#final-side-idle-01)
+
 模型元数据变更同步真实渲染输入与三语翻译快照。[FINAL-SYNC-FIXTURES-01](docs/fix-ledger.md#final-sync-fixtures-01)
 
 三路合入、下游文件树同步与最终五目标验收。[FINAL-INTEGRATION-01](docs/fix-ledger.md#final-integration-01)

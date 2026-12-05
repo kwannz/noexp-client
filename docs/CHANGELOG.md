@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **FINAL-SIDE-IDLE-01, 2026-12-05.** 侧聊回传回归等待前一条队列与浏览器主聊状态收尾。[台账](fix-ledger.md#final-side-idle-01)
+
 - **FINAL-SYNC-FIXTURES-01, 2026-12-05.** 模型元数据变更同步真实渲染输入与三语翻译快照。[台账](fix-ledger.md#final-sync-fixtures-01)
 
 - **FINAL-INTEGRATION-01, 2026-12-05.** 三路合入、下游文件树同步与最终五目标验收。[台账](fix-ledger.md#final-integration-01)

@@ -282,8 +282,17 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         if (command.cmd === "send_message" && command.args.req.conversationId === parent.id) sends.push(command.args.req);
       });
       try {
+        await until(async () => (await client.command("list_queued_messages", { conversationId: parent.id })).items.length === 0,
+          "The earlier explicit return must finish draining before testing the idle-parent path");
         await until(async () => !(await client.command("list_background_tasks")).some((task) => task.conversationId === parent.id &&
           ["queued", "running", "awaiting_approval"].includes(task.status)), "The explicitly returned text should take the normal idle-parent send path");
+        // Backend completion precedes delivery of its terminal event to this browser.
+        // This case asserts the idle-parent path, so observe the actual parent controls too.
+        await until(() => page.evaluate(`(() => {
+          const buttons = [...document.querySelectorAll(${JSON.stringify(wide + " button")})];
+          return !buttons.some(b => b.getAttribute('aria-label') === 'Stop response') &&
+            buttons.some(b => b.getAttribute('aria-label') === 'Send message');
+        })()`), "The browser must show the idle parent before explicitly returning text");
         const row = side + ' article[data-message-id="' + cancelled.payload.messageId + '"]';
         await click(row, "Send to main chat");
         const returned = await until(() => sends.find((request) => request.content === quotedPartial), "The selected cancelled prefix should reach the parent as one real send");
