@@ -22,11 +22,7 @@ use crate::wiring::AppContext;
 impl AppContext {
     pub(crate) fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
         if self.pi.is_conversation_active(conversation_id) {
-            return Err(AppError::coded(
-                "WKS-060",
-                ErrorClass::UserFixable,
-                "This conversation is still running. Wait for it to finish or stop it, then roll back, revert or commit.",
-            ));
+            return Err(crate::pi::PiRuntime::history_busy_error());
         }
         Ok(())
     }

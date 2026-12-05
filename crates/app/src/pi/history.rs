@@ -76,6 +76,14 @@ impl Drop for TerminalWorkspaceGuard {
 }
 
 impl PiRuntime {
+    pub(crate) fn history_busy_error() -> AppError {
+        AppError::coded(
+            "WKS-060",
+            kernel::ErrorClass::UserFixable,
+            "Stop active conversations using this workspace before changing its history",
+        )
+    }
+
     pub(crate) fn begin_terminal_workspace(
         &self,
         root: &Path,
@@ -128,10 +136,7 @@ impl PiRuntime {
                 || self.is_conversation_active(&conv.id)
                 || self.is_compacting(&conv.id);
             if busy && workspace.overlaps(&HistoryWorkspace::from_conversation(&conv)?) {
-                return Err(AppError::InvalidInput(
-                    "Stop active conversations using this workspace before changing its history"
-                        .into(),
-                ));
+                return Err(Self::history_busy_error());
             }
         }
         let mut editing = lock_std(&self.inner.history_editing);

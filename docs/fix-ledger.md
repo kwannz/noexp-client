@@ -2764,3 +2764,10 @@ Evidence: `bench/results/overhaul/final-test-pre-fixture-migration.log` records 
 ### P9-CLI-INPUT: reject blank prompt arguments before opening storage
 
 Real binary acceptance found `-p` containing only whitespace returned runtime exit 1 and opened the database. Argument parsing now rejects it before initialization with the documented invalid-argument exit 2. Runtime RPC prompt validation remains at its own protocol boundary. The existing binary argument test was extended first and failed with 1 instead of 2; all 12 CLI/RPC tests then passed, including real gateway answers. Logs: `bench/results/overhaul/p9-cli-input-red.log` and `p9-cli-input-green.log`. Imports used only by the server/test-gateway binary test live inside that gated function, so both feature configurations compile without warnings.
+
+
+<a id="p9-history-error"></a>
+
+### P9-HISTORY-ERROR: preserve active-workspace refusal codes
+
+The shared history lease correctly refused Git commits during a live turn, but its earlier generic APP-400 rejection replaced the established WKS-060 contract. The existing real app integration failed 86/87 with both error codes recorded in `bench/results/overhaul/p9-history-error-red.log`. The atomic history guard now reports WKS-060 for an active conversation sharing the workspace. Both refusal paths use one shared error constructor; rule 13 caught an intermediate duplicate definition, recorded in p9-history-error-duplicate-red.log. Lock order, refusal and cleanup behavior remain intact, including cross-conversation overlap. No assertion changed. App integration, backend regressions and terminal/history tests pass 96/96 in `p9-history-error-green.log`.
