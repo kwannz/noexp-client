@@ -3112,3 +3112,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 第四轮十次 PTY 启停。真实键入 size 后 shell 输出 ECHO:isze，见 `fourth-final-run/terminal-failure.json`，并非 stty 测量误差。xterm 的逐字符回调并发发出 HTTP 命令，后端按请求实际到达顺序写入，不能保证键盘顺序。
 
 新增真实浏览器回归，仅通过 CDP 延迟首个 HTTP 写入；旧实现仍发送后续四次写入并失败，见 `baseline/pty-order-red.log`。每个 execId 使用确认链串行发送输入，成功完成即释放链；失败链保留拒绝状态，显示错误并阻止后续命令后缀，不重试可能已经投递的字节。Stop 保持独立，可中断等待中的输入。实际 shell 文件逐字节匹配、Stop 后失败不发送后续字节、十轮 PTY 及审批就绪共四项回归通过，见 `pty-order-green.log`。
+
+
+<a id="app-qa-side-lock-01"></a>
+
+### APP-QA-SIDE-LOCK-01：侧聊故障注入抢占真实 SQLite 写锁
+
+来源：APP-QA-BENCH-01 第五轮完整测试，侧聊测试在实际 ALTER TABLE 故障注入前遇到 database is locked，见 `fifth-final-run/gate-test.log`。独立测试连接默认不等待服务后台写事务，导致失败发生在被测恢复流程之前。
+
+沿用现有真实工具面板故障注入的 SQLite busy_timeout=5000，让注入连接等待写锁；不更改产品数据库或任何恢复断言，不重试测试用例。完整侧聊流程 23 项原断言通过，见 `side-lock-green.log`。

@@ -1,3 +1,6 @@
+// 职责：在真实双聊天页面验证独立草稿、回合、故障恢复与侧聊回传。
+// 边界与依赖：实际服务、SQLite、pi、生产前端和隔离 Chromium。
+// 核心不变量：故障注入等待真实数据库写锁，不修改产品行为或跳过界面断言。
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -126,6 +129,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     assert.equal(await page.evaluate("!!document.querySelector('main textarea')"), false, "Typing must wait until the draft has a conversation owner");
     assert.match(await page.evaluate('document.querySelector("main [role=status]").textContent'), /Loading/);
     const database = new DatabaseSync(server.dbPath);
+    database.exec("PRAGMA busy_timeout = 5000");
     try {
       database.exec("ALTER TABLE message_nodes RENAME TO interrupted_side_test_nodes");
       await page.call("Fetch.continueRequest", { requestId: initialTreeRequest });

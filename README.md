@@ -1,5 +1,7 @@
 # noexp
 
+The side-chat storage failure test waits for the live SQLite writer before injecting its schema fault. [APP-QA-SIDE-LOCK-01](docs/fix-ledger.md#app-qa-side-lock-01)
+
 Interactive terminal input is acknowledged in order per session; a failed write stops queued bytes instead of sending an incomplete command. [APP-QA-PTY-ORDER-01](docs/fix-ledger.md#app-qa-pty-order-01)
 
 Automatic compaction is unavailable in this version. Settings show its saved preferences read-only; `/compact` remains the manual entry point. [APP-QA-COMPACTION-STATUS-01](docs/fix-ledger.md#app-qa-compaction-status-01)
