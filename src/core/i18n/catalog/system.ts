@@ -224,6 +224,8 @@ export const systemCatalog = {
   "error.modelUnsynced.summary": { en: "The NOEXP model list has not been synced yet, so this model cannot be checked. Nothing was saved.", zhCN: "尚未同步 NOEXP 模型列表，无法检查这个模型。未保存任何内容。", zhTW: "尚未同步 NOEXP 模型清單，無法檢查這個模型。未儲存任何內容。" },
   "error.net.next": { en: "Verify your Gateway URL, API key, and network connection in Settings.", zhCN: "请在设置中检查网关地址、密钥与网络连接后重试。", zhTW: "請在設定中檢查閘道網址、金鑰與網路連線後重試。" },
   "error.net.summary": { en: "The model gateway could not complete this request.", zhCN: "模型网关未能完成本次请求。", zhTW: "模型閘道未能完成本次請求。" },
+  "error.gatewayFallback.summary": { en: "The connection switched to HTTP streaming. Your response will continue.", zhCN: "连接已切换为 HTTP 流式传输，回答将继续生成。", zhTW: "連線已切換為 HTTP 串流傳輸，回答將繼續產生。" },
+  "error.gatewayFallback.next": { en: "You do not need to resend this request.", zhCN: "无需重新发送当前请求。", zhTW: "無需重新傳送目前的請求。" },
   "error.nothingToCompact.next": { en: "Compaction always keeps the latest message. Continue the conversation and compact later.", zhCN: "压缩总会保留最新一条消息。继续对话后再压缩。", zhTW: "壓縮總會保留最新一則訊息。繼續對話後再壓縮。" },
   "error.nothingToCompact.summary": { en: "There is nothing to compact yet.", zhCN: "暂时没有可压缩的内容。", zhTW: "暫時沒有可壓縮的內容。" },
   "error.replyWhileCompacting.next": { en: "Wait for the compaction to finish, or stop it, then send again.", zhCN: "等压缩结束或先停止压缩，再发送一次。", zhTW: "等壓縮結束或先停止壓縮，再傳送一次。" },

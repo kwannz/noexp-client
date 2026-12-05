@@ -337,6 +337,10 @@ pub struct GatewayCredentials {
 /// Sideband lifecycle events emitted by `net::pi_gateway_proxy` directly to `app::pi::runtime`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PiProxyEvent {
+    Notice {
+        code: String,
+        detail: String,
+    },
     TransientError {
         code: String,
         retry_after: Option<Duration>,

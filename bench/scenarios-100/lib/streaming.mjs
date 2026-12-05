@@ -13,12 +13,19 @@ export async function wsFallback(ctx) {
   return withApp(ctx.id, async app => {
     const config = await app.client.command("get_config");
     await app.client.command("save_config", { config: { ...config, gatewayTransport: "websocket" } });
-    app.gateway.on(ctx.id, { chunks: ["SSE_FALLBACK_COMPLETED"] });
-    const run = await runTracked(app, { tag: ctx.id });
+    const chat = await app.client.command("create_conversation", { title: "Visible fallback" });
+    await navigate(app); await selectHistoryItem(app.page, chat.title);
+    app.gateway.on(ctx.id, { chunks: ["SSE_FALLBACK_", "COMPLETED"], chunkDelayMs: 250 });
+    const run = await runTracked(app, { tag: ctx.id, conversationId: chat.id });
+    await record(ctx, { run, events: app.client.runEvents(run.runId), requests: app.gateway.requests });
     assert.deepEqual(run.summary?.terminalPhases, ["completed"]);
     assert.equal(run.storedContent, "SSE_FALLBACK_COMPLETED");
     const events = app.client.runEvents(run.runId);
     assert.ok(JSON.stringify(events).includes("NET-015"), "fallback must be visible, never silent");
+    const notices = events.filter(e => e.event === "run:error" && e.payload.errorCode === "NET-015");
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].payload.terminal, false);
+    await until(() => app.page.evaluate("document.body.innerText.includes('NET-015')"), "fallback notice is visible in the production chat");
     return record(ctx, { events, stored: run.storedContent }, { requests: app.gateway.requests.length });
   });
 }
@@ -86,7 +93,7 @@ export async function flushReload(ctx) {
     const tree = await app.client.command("get_conversation_tree", { conversationId: chat.id });
     const last = tree.activePath.at(-1);
     assert.equal(last.content, chunks.join(""));
-    assert.ok(last.tokenUsage && last.tokenUsage.outputTokens > 0, "usage must be committed before terminal");
+    assert.ok(last.tokenUsage && last.tokenUsage.completionTokens > 0, "usage must be committed before terminal");
     return record(ctx, { content: last.content, usage: last.tokenUsage }, { characters: last.content.length });
   });
 }

@@ -6,6 +6,21 @@ import { bundleAndImport } from "./helpers/ssr.mjs";
 
 const outDir = path.resolve(".test-cache-goal-p1-errors");
 
+test("BENCH-100-WS-01 successful transport fallback has localized continuation guidance", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "fallback-errors.mjs");
+  const { createTranslator } = await loadTsModule("src/core/i18n/index.ts", "fallback-i18n.mjs");
+  for (const [locale, expected] of [
+    ["en", "The connection switched to HTTP streaming. Your response will continue."],
+    ["zh-CN", "连接已切换为 HTTP 流式传输，回答将继续生成。"],
+    ["zh-TW", "連線已切換為 HTTP 串流傳輸，回答將繼續產生。"],
+  ]) {
+    const view = describeAppError({ code: "NET-015", class: "user_fixable", message: "fallback detail", detail: "fallback detail", causes: [] }, createTranslator(locale));
+    assert.equal(view.summary, expected);
+    assert.equal(view.action, undefined);
+    assert.ok(view.diagnosticText.includes("fallback detail"));
+  }
+});
+
 async function loadTsModule(entryRelPath, outFileName) {
   return bundleAndImport(outDir, entryRelPath, outFileName);
 }

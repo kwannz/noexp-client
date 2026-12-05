@@ -840,6 +840,15 @@ async fn execute_turn_with_retries(
             Ok(())
         };
         let on_delta = |r: &str, t: &str| lock_mutex(&responder).on_delta(r, t);
+        let on_notice = |code: &'static str, detail: &'static str| {
+            emit_sideband(
+                &slot,
+                PiProxyEvent::Notice {
+                    code: code.to_owned(),
+                    detail: scrub_secrets(detail, &secret_refs),
+                },
+            );
+        };
         // Preserve `slot.run_cancel_rx` channel identity for CE-11 WS reuse across turns; race `req_cancel_rx` for HTTP disconnect.
         let mut slot_cancel_rx = slot.run_cancel_rx.clone();
         let model_req = ModelStreamRequest {
@@ -851,7 +860,7 @@ async fn execute_turn_with_retries(
             tools: &parsed.tools,
             reasoning_effort: parsed.reasoning_effort,
             on_accepted: Some(&on_accepted),
-            on_notice: None,
+            on_notice: Some(&on_notice),
             prompt_cache_key: parsed.prompt_cache_key.as_deref(),
         };
         let turn_outcome = tokio::select! {

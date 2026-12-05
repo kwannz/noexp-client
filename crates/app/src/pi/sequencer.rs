@@ -432,6 +432,10 @@ impl PiRunSequencer {
 
     pub fn handle_proxy_event(&self, event: PiProxyEvent) {
         match event {
+            PiProxyEvent::Notice { code, detail } => {
+                self.record_trace("gateway_notice", Some(&code), &detail);
+                self.emit_non_terminal_error(&code, detail);
+            }
             PiProxyEvent::TransientError { code, retry_after } => {
                 let msg = match retry_after {
                     Some(wait) => format!(

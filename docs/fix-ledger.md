@@ -3241,3 +3241,7 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### BENCH-100-MODELS-01：目录错误地提供 TTS 和嵌入模型
 
 来源：Track 3 S011 实际 HTTP 目录加入 TTS / embedding 后，七个文本模型断言失败。在唯一目录过滤器排除已知非聊天模型家族；真实 HTTP 回归覆盖 24 组版本化模型与聊天别名，及全非聊天目录的 NET-011 拒绝。
+
+### BENCH-100-WS-01：pi 代理丢失 WS 回退用户提示
+
+来源：Track 3 S014，WS 握手 405 后 SSE 正常完成，但前端没有收到 NET-015。代理沿既有 Rust sideband 发送 Notice，顺序器记录 trace 并发出非终态错误提示。独立真实 pi / HTTP / Chromium 回归同时核验正文完成、仅一次非终态提示及聊天 DOM 显示。三语提示明确正常继续且无需重发，保留原始诊断；新增真实解析器/翻译器回归。`crates/net/src/responses/**` 未改动。

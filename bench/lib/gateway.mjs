@@ -133,6 +133,15 @@ export async function createGateway({ models = [BENCH_MODEL] } = {}) {
   });
 
   async function respond(req, res, rec) {
+    if (req.method === "GET" && rec.pathname === "/v1/responses") {
+      rec.kind = "unsupported_upgrade";
+      rec.status = 405;
+      res.writeHead(405, { "content-type": "application/json", allow: "POST" });
+      res.end(JSON.stringify({ error: { message: "This HTTP-only gateway requires POST" } }));
+      rec.completed = true;
+      rec.tEnd = now();
+      return;
+    }
     if (req.method === "GET" && rec.pathname === "/v1/models") {
       const h = handlers.get("__models__");
       const script = h ? await h(rec) : null;

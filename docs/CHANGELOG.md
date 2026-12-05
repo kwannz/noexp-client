@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- `BENCH-100-WS-01`：pi 环回代理保留 WS → SSE 降级通知，运行不中断且聊天显示三语 NET-015 继续提示。
+
 - `BENCH-100-MODELS-01`：聊天目录排除 TTS 与嵌入模型，真实 HTTP 家族变体回归保留聊天别名。
 
 - `BENCH-100-GIT-01`：Git 提及上下文保留真实基准提交标识和来源说明，补真实仓库回归。
