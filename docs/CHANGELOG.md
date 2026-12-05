@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-COUNTERS-01, 2026-12-06.** 续传用量以宽整数参考值验证饱和累加与超窗聚合。[台账](fix-ledger.md#pe10-counters-01)
+
 - **PE10-REDACT-01, 2026-12-06.** 单趟扫描令牌并合并已知秘密的重叠区间。[台账](fix-ledger.md#pe10-redact-01)
 
 - **PE10-SEARCH-01, 2026-12-06.** 搜索命中集留在 SQLite，消除动态参数上限和 Rust 重复拷贝。[台账](fix-ledger.md#pe10-search-01)

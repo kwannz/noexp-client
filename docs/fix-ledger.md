@@ -3314,3 +3314,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-REDACT-01：单趟扫描令牌并合并已知秘密的重叠区间
 
 来源：PE10-INTEGRATION-01。先复现重叠秘密残留字节和替换标记被再次处理。复用 regex 已锁定的 aho-corasick 自动机，按终点保序合并区间，不缓存凭据或自动机，不增加传递依赖。kernel 三类令牌共用一趟扫描，未命中分支不复制正文，赋值规则独立保留以防语义退化。512 例重叠 Unicode 属性测试、kernel 全套和 52 项 Responses 回归通过；同机基准原始数据保留。
+
+
+<a id="pe10-counters-01"></a>
+
+### PE10-COUNTERS-01：续传用量以宽整数参考值验证饱和累加与超窗聚合
+
+来源：PE10-INTEGRATION-01。真实 HTTP/SSE 协议对端运行生产 stream_turn，固定四轮极值与 512 组随机用量覆盖 u32 饱和、逐请求用量保留、早期 context_overflow 不被末轮覆盖；原实现通过，没有为测试修改计算逻辑。

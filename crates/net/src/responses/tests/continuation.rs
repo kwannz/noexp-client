@@ -521,3 +521,6 @@ async fn continuation_accumulates_silent_context_overflow_across_all_attempts() 
     }
     shutdown.send(()).expect("stop");
 }
+
+#[path = "pe10_continuation.rs"]
+mod pe10;
