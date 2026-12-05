@@ -9,6 +9,8 @@ pub(crate) mod compaction;
 pub(crate) mod config;
 pub mod credentials;
 mod delegate;
+#[cfg(test)]
+mod delegate_tests;
 pub(crate) mod fanout;
 mod group;
 mod history;

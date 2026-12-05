@@ -337,19 +337,16 @@ async fn allocate_subrun_worktree(
     sub_run_id: &str,
     read_only: bool,
     workspace_root: Option<&PathBuf>,
-) -> Option<SubRunWorktreeGuard> {
+) -> AppResult<Option<SubRunWorktreeGuard>> {
     if read_only {
-        return None;
+        return Ok(None);
     }
-    let (host, ws_root) = (runtime.workspace_host()?, workspace_root?);
+    let (Some(host), Some(ws_root)) = (runtime.workspace_host(), workspace_root) else {
+        return Ok(None);
+    };
     let repo_root = ws_root.to_string_lossy().into_owned();
-    if !host
-        .inspect_workspace(&repo_root, None)
-        .await
-        .ok()?
-        .is_git_repo
-    {
-        return None;
+    if !host.inspect_workspace(&repo_root, None).await?.is_git_repo {
+        return Ok(None);
     }
     let wt_parent = runtime
         .paths()
@@ -360,8 +357,7 @@ async fn allocate_subrun_worktree(
     let _guard = runtime.lock_repo(&repo_root).await;
     let base_cp = host
         .create_checkpoint(conversation_id, &repo_root, &format!("subrun-{sub_run_id}"))
-        .await
-        .ok()?;
+        .await?;
     let (wt_path, branch_name) = host
         .create_worktree_in(
             &repo_root,
@@ -369,16 +365,15 @@ async fn allocate_subrun_worktree(
             Some(&wt_parent),
             Some(&base_cp.snapshot_ref),
         )
-        .await
-        .ok()?;
-    Some(SubRunWorktreeGuard {
+        .await?;
+    Ok(Some(SubRunWorktreeGuard {
         runtime: runtime.clone(),
         repo_root,
         wt_path,
         branch_name,
         base_sha: base_cp.snapshot_ref,
         armed: true,
-    })
+    }))
 }
 
 async fn finalize_subrun_worktree(
@@ -456,6 +451,7 @@ pub(crate) async fn execute_delegated_sub_run(
 ) -> AppResult<Value> {
     let sub_run_id = format!("sub-{}", Uuid::new_v4());
     let read_only = is_read_only_role(&spec.role);
+    let isolation_started = std::time::Instant::now();
     let allocated_wt = allocate_subrun_worktree(
         runtime,
         &spec.conversation_id,
@@ -463,7 +459,12 @@ pub(crate) async fn execute_delegated_sub_run(
         read_only,
         spec.workspace_root.as_ref(),
     )
-    .await;
+    .await.inspect_err(|err| {
+        tracing::warn!(code = err.code(), run_id = %sub_run_id,
+            conversation_id = %spec.conversation_id, transport = "git",
+            elapsed_ms = isolation_started.elapsed().as_millis() as u64,
+            reason = %kernel::redact(&err.to_string()), "Delegated workspace isolation failed; refusing sub-run");
+    })?;
     if let Some(ref g) = allocated_wt {
         let p = PathBuf::from(&g.wt_path);
         (spec.workspace_cwd, spec.workspace_root) = (p.clone(), Some(p));

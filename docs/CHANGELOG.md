@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **CODE-AUDIT-01-DELEGATE, 2026-12-06.** 委派工作区隔离失败立即拒绝子回合。[台账](fix-ledger.md#code-audit-01-delegate)
+
 - **CODE-AUDIT-01-PALACE, 2026-12-06.** 宫殿密钥与集合名拒绝有歧义的 ID。[台账](fix-ledger.md#code-audit-01-palace)
 
 - **WS-LIVE-FIX-01, 2026-12-06.** 合入 WS 零进展断流恢复及脱敏关闭诊断。[台账](fix-ledger.md#ws-live-fix-01)

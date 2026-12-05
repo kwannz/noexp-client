@@ -3286,3 +3286,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### CODE-AUDIT-01-PALACE：宫殿密钥与集合名拒绝有歧义的 ID
 
 来源：PE10-INTEGRATION-01。候选固定回归及 512 例属性测试均在修前失败。文件名和 Qdrant 集合共用 kernel 的原值校验，拒绝大小写、空白和路径分隔符碰撞，删除重复清洗器；不改写现有密钥文件。证据：bench/results/pe10-integration/palace-{red,store-red,green}.log。
+
+
+<a id="code-audit-01-delegate"></a>
+
+### CODE-AUDIT-01-DELEGATE：委派工作区隔离失败立即拒绝子回合
+
+来源：PE10-INTEGRATION-01。真实临时 Git 的工作树父目录被普通文件阻挡时，旧实现吞掉 GIT-005 并进入原目录回合，最终暴露为 PI-006。现传播原错误并记录 run_id、conversation_id、code、transport、elapsed_ms 与脱敏原因。固定回归及 64 例随机目录回归先红后绿；未修改审计来源工作树。
