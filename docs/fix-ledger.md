@@ -3034,3 +3034,16 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 新增独立驱动回归先失败：以相同内容替换真实文件 inode，再读取实际审阅 diff 并比较索引原始字节，见 `bench/results/app-eval/baseline/review-index-red.log`。Git 的 `--no-optional-locks` 单独不足以阻止 diff 自动刷新，已用四组真实命令比对确认。统一 Git 调用禁用 `diff.autoRefreshIndex`，只读 review_patch 同时保留无可选锁；不影响显式 Accept Hunk 的正常暂存、权限检查或历史 WAL。该配置仅控制 diff 的自动缓存更新，参见 [Git 官方说明](https://git-scm.com/docs/diff-config.html)。
 
 驱动完整文件回归与真实浏览器多文件流程通过，见 `review-index-green.log` 和 `multifile-review-green.log`。浏览器分别验证 Accept/Reject 结果、另一文件不被误改、实际索引内容，以及审阅后 undo/redo 两次操作的索引字节不变。
+
+
+<a id="app-qa-bench-01"></a>
+
+### APP-QA-BENCH-01：应用层交互与可复跑能力对照
+
+来源：用户 2026-12-05 的六维应用层验收计划。在已完成的本地 0600 凭据存储之上新增 `pnpm bench:app`，默认构建真实前端/服务并执行完整非 quick 基准，落盘 JSON、中文评分卡和截图。Codex/Cursor 仅作为能力维度参照，没有竞品同机测量就不生成相对性能分数。
+
+实际覆盖生产浏览器流式渲染计数与 CDP 主线程轨迹、200 条约 100k token 历史、220 条对话搜索、双尺寸三语、键盘提及和 IME、十轮 PTY、非回环 LAN、多文件逐块审阅、历史 WAL、二十轮对话、OAuth/CLI 登录和配方文件往返。现有不可变红队、受控本机 SSH、队列/审批乱序及进程回收用例复用真实执行路径。窗口适配器补齐原生 EventTarget；CLI 复用 Cargo 锁内二进制快照，避免被另一轮测试构建替换。
+
+新增验收先暴露并独立修复 APP-QA-SETTINGS-DRAFT-01、APP-QA-NAV-STREAM-01、APP-QA-WEB-READINESS-01、APP-QA-SKILLS-ROUTE-01、APP-QA-PTY-INPUT-01、APP-QA-RESIZE-01、APP-QA-REVIEW-INDEX-01；委派基准协议问题另见 APP-QA-DELEGATE-PROTOCOL-01。旧评分项保持原断言，未承接策略与真实缺口保留失败并逐项说明。
+
+入口：`bench/app-eval/run.mjs`；文件往返：`tests/recipe-roundtrip-real.test.mjs`；CLI：`tests/cli-login-real.test.mjs`。最终结果以 `bench/results/app-eval/final-report.md` 和 `scorecard.json` 中的 SHA/范围/时间为准，外部账号、远端主机及原生证明工具缺失明确列为 UNTESTED。

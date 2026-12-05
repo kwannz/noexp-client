@@ -14,6 +14,7 @@
     "check": "node scripts/check.mjs",
     "verify:formal": "node scripts/verify-formal.mjs",
     "metrics": "node scripts/metrics.mjs",
+    "bench:app": "node bench/app-eval/run.mjs",
     "gen:bindings": "node scripts/gen-bindings.mjs",
     "tauri": "node clients/desktop.mjs",
     "tauri:dev": "node clients/desktop.mjs dev",

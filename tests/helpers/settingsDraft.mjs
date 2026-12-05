@@ -25,15 +25,37 @@ export async function settingsDraftReload() {
     await screenshot(page, "settings-draft-after-reload");
     assert.equal(restored, beforeReload, "APP-QA-SETTINGS-DRAFT-01: reload must keep the uncommitted rules draft");
     assert.equal((await client.command("get_config")).globalUserRules, before.globalUserRules, "keeping a draft must not save config");
+    await navigate(app, "en", "/apps");
+    const history = await page.call("Page.getNavigationHistory");
+    assert.ok(history.currentIndex > 0, "two application routes create real browser history");
+    for (const entry of history.entries.slice(history.currentIndex - 1, history.currentIndex + 1)) assert.ok(entry.url.startsWith(app.server.baseUrl), "history must remain inside the application");
+    for (const index of [history.currentIndex - 1, history.currentIndex]) {
+      let navigated = false;
+      const stop = page.on("Page.frameNavigated", ({ frame }) => { if (!frame.parentId) navigated = true; });
+      try {
+        await page.call("Page.navigateToHistoryEntry", { entryId: history.entries[index].id });
+        await until(() => navigated, "browser back/forward navigation committed");
+        await until(() => page.evaluate("!!document.querySelector('[data-tool-entry=settings]')"), "settings entry after history navigation");
+        if (!await page.evaluate("!!document.querySelector('[data-testid=settings-modal]')")) await clickElement(page, '[data-tool-entry=settings]');
+        await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "settings after browser history navigation");
+        assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`), beforeReload, "back/forward keeps unsaved preferences");
+      } finally { stop(); }
+    }
     const keyInput = '[data-testid=settings-modal] input[type=password]';
+    await until(() => page.evaluate(`!document.querySelector(${JSON.stringify(keyInput)})?.disabled`), "account refresh releases credential input");
+    await clickElement(page, keyInput);
     await typeText(page, keyInput, "app_eval_credential_only_in_memory");
     assert.equal(await page.evaluate("JSON.stringify({ ...sessionStorage, ...localStorage }).includes('app_eval_credential_only_in_memory')"), false, "credentials must never enter browser storage");
-    const dialog = Promise.withResolvers();
-    const off = page.on("Page.javascriptDialogOpening", dialog.resolve);
-    const reload = page.call("Page.reload");
-    assert.equal((await dialog.promise).type, "beforeunload", "volatile credential changes require a browser reload confirmation");
-    await page.call("Page.handleJavaScriptDialog", { accept: false });
-    await reload; off();
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(keyInput)}).value`), "app_eval_credential_only_in_memory", "actual credential input was accepted");
+    let dialog;
+    const off = page.on("Page.javascriptDialogOpening", (event) => { dialog = event; });
+    const reload = page.call("Page.reload").then(() => null, (error) => error);
+    try {
+      assert.equal((await until(() => dialog, "volatile credential reload confirmation", 3000)).type, "beforeunload");
+      await page.call("Page.handleJavaScriptDialog", { accept: false });
+      const reloadError = await reload;
+      if (reloadError) throw reloadError;
+    } finally { off(); }
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`), beforeReload, "cancelling reload keeps the draft");
     await page.evaluate(`document.querySelector(${JSON.stringify(keyInput)}).select()`);
     await pressKey(page, "Backspace", "Backspace");
@@ -46,6 +68,6 @@ export async function settingsDraftReload() {
     await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "settings after discard");
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`), before.globalUserRules, "discarded draft must not return on reload");
     assert.ok(await page.evaluate(`!!document.querySelector(${JSON.stringify(composer)})`));
-    return { restored: true, configUnchanged: true };
+    return { restored: true, backAndForwardRestored: true, configUnchanged: true };
   });
 }

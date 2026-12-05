@@ -41,7 +41,7 @@ async function withWorkflow(run) {
   try {
     group = await startGroup({ tmpRoot: dir, distDir, binary: serverBinary().path }, "snapshots");
     const { client, server } = group;
-    globalThis.window = { location: { href: `${server.baseUrl}/` }, history: { replaceState() {} } };
+    globalThis.window = Object.assign(new EventTarget(), { location: { href: `${server.baseUrl}/` }, history: { replaceState() {} } });
     globalThis.fetch = async (input, init = {}) => {
       const body = typeof init.body === "string" ? JSON.parse(init.body) : null;
       const owner = body?.args?.conversationId ?? body?.args?.state?.conversationId;

@@ -1,4 +1,6 @@
-// The one rule for building and locating the `server` binary used by tests, bench and scripts.
+// 职责：统一构建并定位测试和基准使用的 server / noexp 可执行文件。
+// 边界与依赖：调用 Cargo，使用其产物路径和独占锁内快照，不依赖固定 target 路径。
+// 核心不变量：构建和快照不可交错，后续构建不能替换已经交给测试的二进制。
 //
 // Building always passes --locked and reads the executable path from cargo's own JSON output,
 // so CARGO_TARGET_DIR, profiles and the Windows .exe suffix are cargo's business, not ours.
@@ -24,9 +26,10 @@ const GRAY_OVERRIDE_ENV = "NOEXP_GRAY_SERVER_BIN";
 const GRAY_FEATURE = "gray";
 const GRAY_TARGET_SUBDIR = "gray";
 
-function cargoBuildArgs({ profile, features, offline, targetDir }) {
+function cargoBuildArgs({ profile, features, offline, targetDir, binary }) {
+  if (!["server", "noexp"].includes(binary)) throw new Error(`unsupported application binary: ${binary}`);
   if (profile !== "debug" && profile !== "release") throw new Error(`server profile must be debug or release, got ${profile}`);
-  const args = ["build", "--locked", "-p", "server", "--bin", "server"];
+  const args = ["build", "--locked", "-p", "server", "--bin", binary];
   if (targetDir) args.push("--target-dir", targetDir);
   if (features.length > 0) args.push("--features", features.join(","));
   if (profile === "release") args.push("--release");
@@ -135,13 +138,13 @@ function targetDirectory(offline) {
 /**
  * Returns `{ path, command }`: the server executable and the cargo command that produced or
  * located it (null when NOEXP_SERVER_BIN / NOEXP_GRAY_SERVER_BIN supplied it). Throws with cargo output on failure.
- * @param {{build?: boolean, profile?: "debug"|"release", features?: string[], offline?: boolean, ignoreOverride?: boolean}} [opts]
+ * @param {{build?: boolean, profile?: "debug"|"release", features?: string[], offline?: boolean, ignoreOverride?: boolean, binary?: "server"|"noexp"}} [opts]
  *   build=false locates the existing binary for that profile without compiling anything.
  */
-export function serverBinary({ build = true, profile = "debug", features = ["test-gateway"], offline = false, ignoreOverride = false } = {}) {
+export function serverBinary({ build = true, profile = "debug", features = ["test-gateway"], offline = false, ignoreOverride = false, binary = "server" } = {}) {
   const gray = features.includes(GRAY_FEATURE);
   const overrideEnv = gray ? GRAY_OVERRIDE_ENV : OVERRIDE_ENV;
-  const override = ignoreOverride ? "" : process.env[overrideEnv]?.trim();
+  const override = ignoreOverride || binary !== "server" ? "" : process.env[overrideEnv]?.trim();
   if (override) {
     const file = path.resolve(override);
     if (!fs.existsSync(file)) throw new Error(`${overrideEnv} points at ${file}, which does not exist`);
@@ -149,9 +152,9 @@ export function serverBinary({ build = true, profile = "debug", features = ["tes
   }
   const { targetDir: cargoTargetDir, metaCommand } = targetDirectory(offline);
   const targetDir = gray ? path.join(cargoTargetDir, GRAY_TARGET_SUBDIR) : cargoTargetDir;
-  const buildArgs = cargoBuildArgs({ profile, features, offline, targetDir: gray ? targetDir : undefined });
+  const buildArgs = cargoBuildArgs({ profile, features, offline, binary, targetDir: gray ? targetDir : undefined });
   if (!build) {
-    const file = path.join(targetDir, profile, process.platform === "win32" ? "server.exe" : "server");
+    const file = path.join(targetDir, profile, process.platform === "win32" ? `${binary}.exe` : binary);
     return withSnapshotLock(targetDir, () => {
       if (!fs.existsSync(file)) {
         throw new Error(`Missing server binary at ${file}. Build it with \`cargo ${buildArgs.join(" ")}\` or set ${OVERRIDE_ENV}.`);
@@ -162,7 +165,7 @@ export function serverBinary({ build = true, profile = "debug", features = ["tes
   const jsonArgs = [...buildArgs, "--message-format=json"];
   return withSnapshotLock(targetDir, () => {
     const executable = cargo(jsonArgs).trim().split("\n").map((line) => JSON.parse(line)).find((item) =>
-      item.reason === "compiler-artifact" && item.target?.name === "server" && item.executable,
+      item.reason === "compiler-artifact" && item.target?.name === binary && item.executable,
     )?.executable;
     if (!executable) throw new Error(`cargo ${jsonArgs.join(" ")} did not report a server executable`);
     return { path: snapshot(targetDir, profile, executable), command: `cargo ${jsonArgs.join(" ")}` };

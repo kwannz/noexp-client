@@ -1,5 +1,7 @@
 # noexp
 
+Run `pnpm bench:app` for application interactions and the complete non-quick benchmark. Results, screenshots and the capability comparison are written to `bench/results/app-eval/`. Individual groups can be rerun with `--only=A-streaming`. Codex/Cursor references describe capabilities; this suite does not invent competitor performance results. [APP-QA-BENCH-01](docs/app-qa-execution.md)
+
 Read-only review refreshes preserve Git index bytes, including after undo/redo replaces files. Explicit hunk acceptance still stages only that hunk. [APP-QA-REVIEW-INDEX-01](docs/fix-ledger.md#app-qa-review-index-01)
 
 Workflow and background task refreshes retain live changes when older responses arrive late. Plan mutations return the current stored plan, and failed refreshes preserve known state with a visible error. Approvals use the same snapshot reader. [P9-WORKFLOW-SNAPSHOT](docs/fix-ledger.md#p9-workflow-snapshot)
