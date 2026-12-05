@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **APP-QA-SETTINGS-COPY-01, 2026-12-05.** Settings use plain browser/desktop names in all three languages. Real browser and visual checks reject the previously exposed internal transport terms. [Ledger](fix-ledger.md#app-qa-settings-copy-01)
+
 - **APP-QA-PTY-STOP-01, 2026-12-05.** The terminal Stop control survives session activation between mouse down and up; unavailable background/Kill controls remain disabled. [Ledger](fix-ledger.md#app-qa-pty-stop-01)
 - **APP-QA-SIDE-LOCK-01, 2026-12-05.** Side-chat fault injection waits for real SQLite write ownership while retaining every recovery assertion. [Ledger](fix-ledger.md#app-qa-side-lock-01)
 - **APP-QA-PTY-ORDER-01, 2026-12-05.** PTY keyboard writes wait for the previous acknowledgement, preserving byte order across HTTP; failed writes block queued suffixes while Stop remains independent. [Ledger](fix-ledger.md#app-qa-pty-order-01)

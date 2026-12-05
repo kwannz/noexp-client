@@ -1,5 +1,7 @@
 # noexp
 
+Settings identify the browser or desktop app in all three languages without exposing internal transport names. [APP-QA-SETTINGS-COPY-01](docs/fix-ledger.md#app-qa-settings-copy-01)
+
 Terminal Stop stays in place while a session becomes ready, preserving a click already in progress. [APP-QA-PTY-STOP-01](docs/fix-ledger.md#app-qa-pty-stop-01)
 
 The side-chat storage failure test waits for the live SQLite writer before injecting its schema fault. [APP-QA-SIDE-LOCK-01](docs/fix-ledger.md#app-qa-side-lock-01)

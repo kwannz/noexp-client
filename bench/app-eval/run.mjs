@@ -37,6 +37,7 @@ const cases = [
     "tests/terminal-input-order-real.test.mjs",
     "tests/terminal-stop-ready-real.test.mjs",
     "tests/compaction-availability-real.test.mjs",
+    "tests/settings-runtime-copy-real.test.mjs",
   ])],
   ["B-wal", "SQLite/Git/pi WAL 崩溃恢复及历史所有权", rustSuite("wal-history", "app", ["p9_undo", "p9_undo_live_pi", "p9_history_ownership", "p9_terminal_history", "p9_review_commands"])],
   ["C-controls", "插话、队列、草稿、审批快照、委派并发", nodeSuite("run-controls", ["tests/side-queue-real.test.mjs", "tests/side-draft-reload-real.test.mjs", "tests/workflow-snapshots-real.test.mjs", "tests/p9-chrome-real.test.mjs", "tests/delegate-working-tree-real.test.mjs", "tests/delegation-benchmark-real.test.mjs"])],

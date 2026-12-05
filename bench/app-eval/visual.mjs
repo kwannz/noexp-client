@@ -14,7 +14,7 @@ async function layout(page) {
       width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
       centerError: rect ? { x: Math.abs(rect.x + rect.width / 2 - innerWidth / 2), y: Math.abs(rect.y + rect.height / 2 - innerHeight / 2) } : null,
       nakedKeys: text.match(/\\b(?:settings|common|sidebar|notifications|composer)\\.[a-zA-Z][a-zA-Z.]+/g) ?? [],
-      internalTerms: text.match(/\\b(?:AskGate|AppContext|SlotRecord|stop_epoch|RpcInboundFrame|pi-agent)\\b/g) ?? [],
+      internalTerms: text.match(/\\b(?:AskGate|AppContext|SlotRecord|stop_epoch|RpcInboundFrame|pi-agent|Local HTTP Shell|Tauri Native)\\b|Tauri 原生|Web 实时代理|Web 即時代理/g) ?? [],
       railWidth: document.querySelector('[data-testid=sidebar-rail]')?.getBoundingClientRect().width ?? null,
       balanceVisible: !!document.querySelector('[data-testid=topnav-balance-pill]')?.checkVisibility(),
     };

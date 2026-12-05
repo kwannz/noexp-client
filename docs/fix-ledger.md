@@ -3130,3 +3130,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 第五轮新终端回归，点击 Stop 后真实 PTY 未回收，见 `fifth-final-run/gate-test.log`。原界面在启动期间把 Stop 放在命令表单里，实际 session 轮询完成后销毁它并在头部新建按钮；鼠标按下与松开之间发生该更新时点击丢失。
 
 新增真实浏览器回归暂停会话轮询请求，在 Stop 上按下鼠标，再释放轮询并松开鼠标。旧实现的控件身份断言失败，见 `baseline/pty-stop-red.log`。运行期间始终保留同一组头部控制，未就绪的后台保留和 Kill 禁用，Stop 根据实际状态取消待启动请求或停止现有进程；没有延迟或重试用户点击。控件保留、实际鼠标释放回收进程及其他终端回归共五项通过，见 `pty-stop-green.log`。
+
+
+<a id="app-qa-settings-copy-01"></a>
+
+### APP-QA-SETTINGS-COPY-01：设置运行端标签暴露内部通信和框架术语
+
+来源：APP-QA-BENCH-01 第六轮截图人工复核。设置页英文显示 Local HTTP Shell，桌面显示 Tauri Native；中文也暴露实现术语。三语真实浏览器回归先在实际设置文本失败，见 `baseline/settings-copy-red.log` 与 `baseline/settings-runtime-before.png`。
+
+保持真实运行端检测，将三语标签统一改为用户可理解的浏览器/桌面应用名称；不改变连接、权限或密钥存储行为。真实三语浏览器回归和完整 i18n 回归通过，见 `settings-copy-green.log`；双尺寸视觉矩阵增加这些已发现术语的阻断，并将新回归纳入默认应用套件。
