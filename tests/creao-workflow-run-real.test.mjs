@@ -113,8 +113,9 @@ async function runWorkflowUi(t, deferApproval = false) {
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
   const dir = await mkdtemp(path.join(tmpdir(), "noexp-workflow-run-"));
   const gateway = await createGateway();
-  let server, client, browser, heldApproval, heldRefresh, interceptionError;
+  let server, client, browser, heldApproval, heldRefresh, heldSave, interceptionError;
   t.after(() => cleanupResources([
+    () => heldSave ? page.call("Fetch.continueResponse", { requestId: heldSave.requestId }) : undefined,
     () => heldRefresh ? page.call("Fetch.continueResponse", { requestId: heldRefresh.requestId }) : undefined,
     () => heldApproval ? page.call("Fetch.continueResponse", { requestId: heldApproval.requestId }) : undefined,
     () => browser?.stop(),
@@ -326,6 +327,34 @@ async function runWorkflowUi(t, deferApproval = false) {
     throw error;
   }
   assert.equal(runRequests().length, 2, "no extra run was started");
+  const savedSummary = await js('document.querySelector(\'[data-testid="workflow-summary-input"]\').value');
+  const stopSaveInterception = page.on("Fetch.requestPaused", (event) => {
+    const command = event.request.postData ? JSON.parse(event.request.postData) : null;
+    if (command?.cmd === "save_workflow_plan" && !heldSave) heldSave = event;
+    else page.call("Fetch.continueResponse", { requestId: event.requestId }).catch((error) => { interceptionError = error; });
+  });
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+  await typeIn('[data-testid="workflow-summary-input"]', " pending save");
+  await clickElement(page, '[data-testid="workflow-save-button"]');
+  await until(() => heldSave, "the actual save response is held");
+  assert.equal(heldSave.responseStatusCode, 200);
+  await js('document.querySelector(\'[data-testid="workflow-summary-input"]\').select()');
+  await page.call("Input.insertText", { text: savedSummary });
+  const saveCommandCount = commands.filter((command) => command.cmd === "get_workflow_state").length;
+  await page.call("Fetch.continueResponse", { requestId: heldSave.requestId });
+  heldSave = null;
+  await page.call("Fetch.disable");
+  stopSaveInterception();
+  await until(() => {
+    const refresh = commands.filter((command) => command.cmd === "get_workflow_state")[saveCommandCount];
+    return refresh && commands.some((command) => command.requestId === refresh.requestId && command.event === "finished");
+  }, "saving reads back the committed plan");
+  await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert.equal((await client.command("get_workflow_state", { conversationId: conv.id })).summary, `${savedSummary} pending save`);
+  assert.equal(await js('document.querySelector(\'[data-testid="workflow-summary-input"]\').value'), savedSummary,
+    "an edit back to the old value during save must survive the save readback");
+  assert.equal(await disabled("workflow-save-button"), false, "the reverted draft still needs saving against the committed plan");
+  assert.equal(interceptionError, undefined);
   assert.deepEqual(errors, []);
 }
 

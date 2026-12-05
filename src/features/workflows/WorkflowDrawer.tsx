@@ -106,8 +106,8 @@ export function WorkflowDrawer({
   const activeWorkflow = conversationId ? (workflowByConversation[conversationId] ?? null) : null;
   const [summaryDraft, setSummaryDraft] = useState("");
   const [stepsDraft, setStepsDraft] = useState<WorkflowPlanStep[]>([]);
-  const draftBase = useRef<{ conversationId: string | null; workflow: WorkflowState | null }>({
-    conversationId: null, workflow: null,
+  const draftBase = useRef<{ conversationId: string | null; workflow: WorkflowState | null; edited: boolean }>({
+    conversationId: null, workflow: null, edited: false,
   });
   const [newStepTitle, setNewStepTitle] = useState("");
   const [newStepVerify, setNewStepVerify] = useState("");
@@ -125,9 +125,11 @@ export function WorkflowDrawer({
   useEffect(() => {
     const previous = draftBase.current;
     if (previous.conversationId === conversationId && previous.workflow === activeWorkflow) return;
-    const keepDraft = previous.conversationId === conversationId
-      && isWorkflowDraftDirty(previous.workflow, summaryDraft, stepsDraft);
-    draftBase.current = { conversationId, workflow: activeWorkflow };
+    const keepDraft = previous.conversationId === conversationId && previous.edited;
+    draftBase.current = {
+      conversationId, workflow: activeWorkflow,
+      edited: keepDraft && isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft),
+    };
     if (!keepDraft) {
       setSummaryDraft(activeWorkflow?.summary ?? "");
       setStepsDraft(activeWorkflow?.steps ?? []);
@@ -150,6 +152,7 @@ export function WorkflowDrawer({
   const handleAddStep = () => {
     const created = createWorkflowStep(newStepTitle, newStepVerify);
     if (!created) return;
+    draftBase.current.edited = true;
     setStepsDraft((prev) => [...prev, created]);
     setNewStepTitle("");
     setNewStepVerify("");
@@ -282,13 +285,13 @@ export function WorkflowDrawer({
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="workflow-summary-input" className="block text-[11.5px] font-medium text-ink-secondary">{t("wf.summaryLabel")}</label>
                   {currentStage === "plan" && mainDraft.trim() && !summaryDraft.trim() && (
-                    <Button type="button" variant="outline" size="xs" data-testid="workflow-use-draft" onClick={() => setSummaryDraft(mainDraft.trim())}>
+                    <Button type="button" variant="outline" size="xs" data-testid="workflow-use-draft" onClick={() => { draftBase.current.edited = true; setSummaryDraft(mainDraft.trim()); }}>
                       {t("wf.useMainDraft")}
                     </Button>
                   )}
                 </div>
                 <textarea id="workflow-summary-input" rows={3} data-testid="workflow-summary-input" value={summaryDraft}
-                  onChange={(e) => setSummaryDraft(e.target.value)} placeholder={t("wf.summaryPlaceholder")}
+                  onChange={(e) => { draftBase.current.edited = true; setSummaryDraft(e.target.value); }} placeholder={t("wf.summaryPlaceholder")}
                   className="w-full resize-y rounded-lg border border-hairline bg-elevated px-2.5 py-1.5 text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none" />
               </div>
 
@@ -301,7 +304,7 @@ export function WorkflowDrawer({
                     {stepsDraft.map((step) => (
                       <div key={step.id} className="flex items-start justify-between gap-2 rounded-lg border border-hairline bg-elevated/50 px-2.5 py-2 text-[12px]">
                         <button type="button"
-                          onClick={() => setStepsDraft((prev) => prev.map((item) => (item.id === step.id ? { ...item, done: !item.done } : item)))}
+                          onClick={() => { draftBase.current.edited = true; setStepsDraft((prev) => prev.map((item) => (item.id === step.id ? { ...item, done: !item.done } : item))); }}
                           className="flex items-start gap-2 text-left min-w-0 flex-1">
                           <CheckCircle2 className={cn("h-3.5 w-3.5 mt-0.5 shrink-0", step.done ? "text-accent-emerald" : "text-ink-muted/60")} />
                           <div className="min-w-0 space-y-0.5">
@@ -310,7 +313,7 @@ export function WorkflowDrawer({
                           </div>
                         </button>
                         <button type="button" aria-label="Remove step"
-                          onClick={() => setStepsDraft((prev) => prev.filter((item) => item.id !== step.id))}
+                          onClick={() => { draftBase.current.edited = true; setStepsDraft((prev) => prev.filter((item) => item.id !== step.id)); }}
                           className="p-0.5 text-ink-muted hover:text-accent-rose">
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
