@@ -10,6 +10,7 @@ pub(crate) mod config;
 pub mod credentials;
 mod delegate;
 #[cfg(test)]
+#[path = "tests/delegate.rs"]
 mod delegate_tests;
 pub(crate) mod fanout;
 mod group;

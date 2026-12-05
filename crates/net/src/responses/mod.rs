@@ -481,4 +481,5 @@ async fn wait<F: std::future::Future>(
 }
 
 #[cfg(test)]
+#[path = "tests/scrub.rs"]
 mod scrub_tests;

@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-TEST-BOUNDARY-01, 2026-12-06.** 测试模块归入 tests 目录以准确区分产品与测试边界。[台账](fix-ledger.md#pe10-test-boundary-01)
+
 - **PE10-LOG-01, 2026-12-06.** 命令入口与运行失败补齐结构化排障上下文。[台账](fix-ledger.md#pe10-log-01)
 
 - **PE10-INPUT-01, 2026-12-06.** CLI 拒绝缺失参数与登录时被忽略的运行选项。[台账](fix-ledger.md#pe10-input-01)

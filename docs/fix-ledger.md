@@ -3370,3 +3370,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-LOG-01：命令入口与运行失败补齐结构化排障上下文
 
 来源：PE10-INTEGRATION-01。真实 AppContext、SQLite 与 JSON 日志的先失败后通过测试证明：HTTP/本机命令失败共用日志入口，记录 code、command、transport、可用会话/运行 ID、elapsed_ms 与脱敏原因；不序列化请求参数。运行失败补齐 PI 传输和定位字段，HTTP 参数错误给出形状及修复动作。
+
+
+<a id="pe10-test-boundary-01"></a>
+
+### PE10-TEST-BOUNDARY-01：测试模块归入 tests 目录以准确区分产品与测试边界
+
+来源：PE10-INTEGRATION-01。新增独立单元测试原位于 src 下且含真实 Git 进程或基准输出，静态门禁按产品扫描后失败。移动至 tests 子目录并更新模块路径及台账引用；没有修改门禁、执行代码或任何断言。
