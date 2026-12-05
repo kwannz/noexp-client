@@ -58,8 +58,8 @@ impl AppContext {
         Self::emit_ssh_summary(self.ssh.save_profile(profile).await, sink)
     }
 
-    pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
-        self.ssh.delete_profile(profile_id)
+    pub async fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
+        self.ssh.delete_profile(profile_id).await
     }
 
     pub async fn bind_conversation_ssh(

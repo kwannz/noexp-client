@@ -313,7 +313,7 @@ define_commands! {
     direct "list_ssh_config_aliases", ListSshConfigAliases => |ctx| ctx.ssh.list_config_aliases()?;
     direct "list_ssh_profiles", ListSshProfiles => |ctx| ctx.ssh.list_profiles().await?;
     #[serde(rename_all = "camelCase")] direct "save_ssh_profile", SaveSshProfile { profile: SshHostConfig } => |ctx, sink| ctx.save_ssh_profile(&profile, sink.as_ref()).await?;
-    #[serde(rename_all = "camelCase")] direct "delete_ssh_profile", DeleteSshProfile { profile_id: String } => |ctx| ctx.delete_ssh_profile(&profile_id)?;
+    #[serde(rename_all = "camelCase")] direct "delete_ssh_profile", DeleteSshProfile { profile_id: String } => |ctx| ctx.delete_ssh_profile(&profile_id).await?;
     #[serde(rename_all = "camelCase")] direct "connect_ssh_profile", ConnectSshProfile { profile_id: String, read_only_mode: Option<bool> } => |ctx, sink| ctx.connect_ssh_profile(&profile_id, read_only_mode.unwrap_or(true), sink.as_ref()).await?;
     #[serde(rename_all = "camelCase")] direct "disconnect_ssh_profile", DisconnectSshProfile { profile_id: String } => |ctx, sink| ctx.disconnect_ssh_profile(&profile_id, sink.as_ref()).await?;
     #[serde(rename_all = "camelCase")] direct "add_ssh_port_forward", AddSshPortForward { profile_id: String, local_port: u16, remote_port: u16 } => |ctx, sink| AppContext::emit_ssh_summary(ctx.ssh.add_port_forward(&profile_id, local_port, remote_port).await, sink.as_ref())?;

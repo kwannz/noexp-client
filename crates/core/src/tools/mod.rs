@@ -10,6 +10,7 @@ pub mod delegate;
 pub mod registry;
 pub mod routed_task_id;
 pub(crate) mod spec;
+mod ssh_commands;
 pub mod ssh_manager;
 pub mod ssh_reconnect;
 pub mod ssh_trust;

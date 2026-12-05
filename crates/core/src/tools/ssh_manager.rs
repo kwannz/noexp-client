@@ -155,6 +155,26 @@ impl SshManager {
                 if cancelled || *cancel_rx.borrow() {
                     return;
                 }
+                let _lifecycle = mgr.runtime.lock_profile(&host.id).await;
+                if *cancel_rx.borrow() {
+                    return;
+                }
+                let host = match mgr.store.get_ssh_profile(&host.id) {
+                    Ok(host) => host,
+                    Err(AppError::NotFound(_)) => return,
+                    Err(error) => {
+                        tracing::warn!(
+                            module = "SSH",
+                            code = "SSH-027",
+                            profile_id = %host.id,
+                            error = %error,
+                            "Cannot reload SSH profile before reconnect"
+                        );
+                        mgr.runtime.mark_failed(&host.id, error.to_string());
+                        mgr.emit_summary(&mgr.summary_from_runtime(&host, None, None));
+                        return;
+                    }
+                };
                 match mgr.executor.connect(&host).await {
                     Ok(live_state) => {
                         let prior = mgr.runtime.mark_connected(&host.id);
@@ -316,6 +336,7 @@ impl SshManager {
                 "Invalid OpenSSH host alias '{alias}'"
             )));
         }
+        let _lifecycle = self.runtime.lock_profile(&profile.id).await;
         let mut profile = profile.clone();
         profile.remote_dir = self
             .store
@@ -328,7 +349,14 @@ impl SshManager {
             .await)
     }
 
-    pub fn delete_profile(&self, profile_id: &str) -> AppResult<bool> {
+    pub async fn delete_profile(&self, profile_id: &str) -> AppResult<bool> {
+        let _lifecycle = self.runtime.lock_profile(profile_id).await;
+        let cfg = match self.store.get_ssh_profile(profile_id) {
+            Ok(cfg) => cfg,
+            Err(AppError::NotFound(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        self.disconnect_host(&cfg).await?;
         self.runtime.remove_host(profile_id);
         self.store.delete_ssh_profile(profile_id)
     }
@@ -338,6 +366,7 @@ impl SshManager {
         profile_id: &str,
         read_only_mode: bool,
     ) -> AppResult<SshHostSummary> {
+        let _lifecycle = self.runtime.lock_profile(profile_id).await;
         let mut cfg = self.store.get_ssh_profile(profile_id)?;
         if cfg.read_only_mode != read_only_mode {
             cfg.read_only_mode = read_only_mode;
@@ -366,10 +395,29 @@ impl SshManager {
     }
 
     pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
-        let cfg = self.store.get_ssh_profile(profile_id)?;
+        let _lifecycle = self.runtime.lock_profile(profile_id).await;
+        self.disconnect_host(&self.store.get_ssh_profile(profile_id)?)
+            .await
+    }
+
+    async fn disconnect_host(&self, cfg: &SshHostConfig) -> AppResult<SshHostSummary> {
         let forwards = self.runtime.snapshot(&cfg.id).forwards;
         self.runtime.mark_stopped(&cfg.id);
-        let result = self.executor.disconnect(&cfg).await;
+        let commands = self.runtime.commands(&cfg.id);
+        commands.stop_and_drain().await;
+        let mut result = self.executor.disconnect(cfg).await;
+        let local_closed = result
+            .as_ref()
+            .err()
+            .is_none_or(|error| error.code() == kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED);
+        let unconfirmed = local_closed && commands.take_unconfirmed();
+        if result.is_ok() && unconfirmed {
+            result = Err(AppError::coded(
+                kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
+                ErrorClass::Transient,
+                format!("{SSH_CANCELLED_REMOTE_NOTICE} [host: {}]", cfg.alias),
+            ));
+        }
         if let Err(error) = &result {
             // SSH-033 means the local master is gone but remote work could not be confirmed.
             if error.code() != kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED {
@@ -379,7 +427,7 @@ impl SshManager {
         }
         self.probe_records().remove(&cfg.id);
         let summary =
-            self.summary_from_runtime(&cfg, None, result.as_ref().err().map(ToString::to_string));
+            self.summary_from_runtime(cfg, None, result.as_ref().err().map(ToString::to_string));
         self.emit_summary(&summary);
         result.map(|()| summary)
     }
@@ -390,6 +438,7 @@ impl SshManager {
         local_port: u16,
         remote_port: u16,
     ) -> AppResult<SshHostSummary> {
+        let _lifecycle = self.runtime.lock_profile(profile_id).await;
         let host = self.store.get_ssh_profile(profile_id)?;
         let snap = self.runtime.snapshot(&host.id);
         if snap.state.is_reconnecting() {
@@ -423,6 +472,7 @@ impl SshManager {
         local_port: u16,
         remote_port: u16,
     ) -> AppResult<SshHostSummary> {
+        let _lifecycle = self.runtime.lock_profile(profile_id).await;
         let host = self.store.get_ssh_profile(profile_id)?;
         let _cancelled = self
             .executor
@@ -448,6 +498,7 @@ impl SshManager {
         if clean_cmd.is_empty() {
             return Err(AppError::InvalidInput("SSH command cannot be empty".into()));
         }
+        let lifecycle = self.runtime.lock_profile(profile_id).await;
         let host = self.store.get_ssh_profile(profile_id)?;
         let snap = self.runtime.snapshot(&host.id);
         if let SshConnectionState::Reconnecting { attempt, since } = snap.state {
@@ -484,16 +535,21 @@ impl SshManager {
             )));
         }
 
-        let raw = match self
+        let mut command_lease = self.runtime.commands(&host.id).admit().await;
+        let cancel_rx = command_lease.cancellation(cancel_rx);
+        drop(lifecycle);
+        let outcome = self
             .executor
             .run_command(
                 &host,
                 &remote::in_remote_dir(&host, clean_cmd),
                 self.command_timeout,
-                cancel_rx,
+                Some(cancel_rx),
             )
-            .await
-        {
+            .await;
+        command_lease.finish(&outcome);
+        drop(command_lease);
+        let raw = match outcome {
             Ok(out) => out,
             Err(AppError::Cancelled(msg)) => {
                 let already_tagged = msg.contains("远端命令可能仍在运行")
@@ -506,7 +562,7 @@ impl SshManager {
                 }));
             }
             Err(err) => {
-                if snap.state == SshConnectionState::Connected
+                if self.runtime.snapshot(&host.id).state == SshConnectionState::Connected
                     && matches!(
                         self.executor.check_state(&host).await,
                         Ok(SshHostState::Disconnected)

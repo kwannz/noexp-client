@@ -123,7 +123,7 @@ async fn ssh_probe_cache_skips_when_empty_and_reprobes_when_alias_or_connection_
     assert_eq!((listed.len(), after.len()), (1, 1));
 
     // Deleting the host empties the next listing with 0 probes.
-    assert!(mgr.delete_profile("host-1").expect("delete host"));
+    assert!(mgr.delete_profile("host-1").await.expect("delete host"));
     assert!(mgr
         .probe_profiles_cached()
         .await

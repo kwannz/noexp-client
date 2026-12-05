@@ -47,7 +47,7 @@ export const sshHostConfigOf = (summary: SshHostSummary, change: Partial<SshHost
 
 export const useSshStore = create<SshStore>((set, get) => {
   const apply = (summary: SshHostSummary) => { get().upsert(summary); return summary; };
-  const isLive = (host: SshHostSummary | undefined) => Boolean(host && (host.state === "connected" || host.state === "reconnecting"));
+  const needsDisconnect = (host: SshHostSummary | undefined) => Boolean(host && (host.state === "connected" || host.state === "reconnecting" || host.state === "failed"));
   const applyBinding = async (conversationId: string, profileId: string | null) => {
     const previous = get().bindings[conversationId] ?? null;
     const bindings = { ...get().bindings };
@@ -55,7 +55,7 @@ export const useSshStore = create<SshStore>((set, get) => {
     else delete bindings[conversationId];
     set({ bindings });
     if (!previous || previous === profileId || Object.values(bindings).includes(previous)) return null;
-    return isLive(get().profiles.find((p) => p.id === previous)) ? get().disconnect(previous) : null;
+    return needsDisconnect(get().profiles.find((p) => p.id === previous)) ? get().disconnect(previous) : null;
   };
 
   return {
@@ -87,7 +87,6 @@ export const useSshStore = create<SshStore>((set, get) => {
     },
     save: async (profile) => apply(await ipc.saveSshProfile(profile)),
     async remove(profileId) {
-      if (isLive(get().profiles.find((p) => p.id === profileId))) await get().disconnect(profileId);
       await ipc.deleteSshProfile(profileId);
       set((state) => ({
         profiles: state.profiles.filter((p) => p.id !== profileId),

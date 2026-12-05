@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use core::combine_cancel_receivers;
 use drivers::pi::{PiPoolLease, PiSessionTarget};
 use kernel::pi::{PiProxyEvent, PiSessionEvent};
 use kernel::{
@@ -64,26 +65,6 @@ pub(crate) struct GroupMemberTurnSpec {
     pub(crate) mode_override: Option<PermissionMode>,
     pub(crate) exclude_tools: Vec<String>,
     pub(crate) cancel_rx: watch::Receiver<bool>,
-}
-
-pub(crate) fn combine_cancel_receivers(
-    mut parent_rx: watch::Receiver<bool>,
-    mut own_rx: watch::Receiver<bool>,
-) -> watch::Receiver<bool> {
-    let initial = *parent_rx.borrow() || *own_rx.borrow();
-    let (tx, rx) = watch::channel(initial);
-    if !initial {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                tokio::select! {
-                    res = parent_rx.wait_for(|c| *c) => if res.is_ok() { tx.send_replace(true); },
-                    res = own_rx.wait_for(|c| *c) => if res.is_ok() { tx.send_replace(true); },
-                    () = tx.closed() => {}
-                }
-            });
-        }
-    }
-    rx
 }
 
 enum SubTurnMode<'a> {
