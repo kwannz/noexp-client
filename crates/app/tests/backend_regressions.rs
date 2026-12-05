@@ -182,6 +182,10 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
             .expect_err("unbound terminal with arbitrary cwd must be rejected");
         assert_eq!(rejected_cwd.code(), "GRD-034");
 
+        let mut config = ctx.store.get_config().expect("read unbound terminal mode");
+        config.default_permission_mode = PermissionMode::Collaborate;
+        ctx.store.save_config(&config).expect("select Collaborate");
+
         let unbound_asks = Arc::new(AtomicUsize::new(0));
         let unbound_asks_c = Arc::clone(&unbound_asks);
         let ctx_u = Arc::clone(&ctx);

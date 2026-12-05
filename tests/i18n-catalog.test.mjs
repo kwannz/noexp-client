@@ -99,6 +99,8 @@ test.after(async () => {
 // defaultDeviceName,heroSignedOutHint,lowBalanceShort,manualKeyDisclosure,manualKeyPlaceholder,
 // minimumTopUpHint,signInHero} plus home.{readinessTitle,readinessRecheck,cap*,capState*,capGuide*,
 // filesCard*,workflowCard*,slashStudioHint,recipe*}.
+// P9 adds 42 keys for entity pages, notifications, mentions, history, hunks and PTY controls.
+// All previous keys and translations remain byte-for-byte unchanged.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

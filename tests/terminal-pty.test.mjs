@@ -44,6 +44,7 @@ test("[P9-PTY] server exit ends attached and detached process groups plus pendin
     server = await startServer({ binary: serverBinary().path, dataDir: path.join(dir, "data"), distDir });
     client = await connect(server);
     const chat = await client.command("create_conversation", { title: "PTY exit", activeModel: null, skillId: null });
+    await client.command("set_conversation_permission", { conversationId: chat.id, mode: "collaborate" });
     await client.command("bind_workspace", { conversationId: chat.id, workspaceRoot: cwd });
     const launch = (execId, command) => {
       const running = client.commandRaw("execute_interactive_terminal", {

@@ -39,6 +39,7 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
     client = await connect(server, gateway.baseUrl);
     const unbound = await client.command("create_conversation", { title: "Unbound task", activeModel: BENCH_MODEL });
     const bound = await client.command("create_conversation", { title: "Bound task", activeModel: BENCH_MODEL });
+    await client.command("set_conversation_permission", { conversationId: bound.id, mode: "collaborate" });
     const repo = makeWorkspace(dir, "repo", { "notes.txt": "fanout fixture\n" });
     await client.command("bind_workspace", { conversationId: bound.id, workspaceRoot: repo });
     // A second bound task with its own comparison, so two tasks can each have a late merge or discard.
@@ -107,13 +108,11 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await until(() => visible(TOOLS), "The workspace should open");
       await click(TOOLS, "Close right workspace");
       await until(() => focusedOn("Toggle right workspace"), "Focus must return to the workspace toggle", 2000);
-      // CREAO-UI-01: Skills is a row of the left sidebar, generated from the tool registry. At
-      // 1024px the sidebar starts hidden; the top bar's toggle shows it.
-      if (await js(`!!document.querySelector('aside[aria-hidden="true"]')`)) await click("header", "Toggle sidebar");
-      await click("aside", "Skills Library");
-      await until(() => js(`document.querySelector('div[role="dialog"]')?.contains(document.activeElement)`), "Keyboard focus enters the Skills drawer", 2000);
-      await key("Escape", "Escape");
-      await until(() => focusedOn("sidebar-tool-skills"), "Closing the Skills drawer returns focus to its sidebar row", 2000);
+      // P9-CHROME: Skills is now a full page, including from the compact icon rail.
+      await clickElement(page, '[data-tool-entry="skills"]');
+      await until(() => js(`document.querySelector('[data-testid="entity-view"]')?.contains(document.activeElement)`), "Keyboard focus enters the Skills page", 2000);
+      await clickElement(page, '[data-testid="entity-back"]');
+      await until(() => js(`document.activeElement?.dataset.toolEntry === "skills" && document.activeElement.checkVisibility()`), "Returning from Skills restores focus to its rail opener", 2000);
     });
 
     await page.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -260,15 +259,14 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       // At 390px the sidebar is a drawer: open it from the top bar, then pick the Skills row.
       await click("header", "Toggle sidebar");
       await click("aside", "Skills Library");
-      const drawer = 'div[role="dialog"]';
-      await until(() => js(`(() => { const d = document.querySelector(${JSON.stringify(drawer)}); if (!d?.checkVisibility()) return false;
+      const skills = '[data-testid="entity-view"]';
+      await until(() => js(`(() => { const d = document.querySelector(${JSON.stringify(skills)}); if (!d?.checkVisibility()) return false;
         const r = d.getBoundingClientRect(); return r.left >= -0.5 && r.right <= innerWidth + 0.5 && document.documentElement.scrollWidth <= innerWidth; })()`),
-      "The Skills drawer fits 390px");
-      await until(() => js(`document.querySelector(${JSON.stringify(drawer)}).contains(document.activeElement)`), "Keyboard focus enters the Skills drawer", 2000);
-      await key("Escape", "Escape");
-      // The narrow layout hands focus to the visible main composer when an overlay closes.
+      "The Skills page fits 390px");
+      await until(() => js(`document.querySelector(${JSON.stringify(skills)}).contains(document.activeElement)`), "Keyboard focus enters the Skills page", 2000);
+      await clickElement(page, '[data-testid="entity-back"]');
       await until(async () => (await focusedOn("topnav-sidebar-toggle")) || js('document.activeElement === document.querySelector("main textarea")'),
-        "Closing the Skills drawer returns focus to the sidebar toggle or the visible composer", 2000);
+        "Returning from Skills restores focus to the sidebar toggle or composer", 2000);
     });
     await page.call("Emulation.clearDeviceMetricsOverride");
 

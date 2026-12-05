@@ -48,6 +48,7 @@ test("[FE-STATE-03] a failed read of the waiting approvals is logged, shown with
     // A real request waiting for the user: a terminal command in Collaborate mode asks first.
     const cwd = makeWorkspace(dir, "workspace", { "note.txt": "pending asks\n" });
     const conversation = await client.command("create_conversation", { title: "Pending asks", skillId: null });
+    await client.command("set_conversation_permission", { conversationId: conversation.id, mode: "collaborate" });
     await client.command("bind_workspace", { conversationId: conversation.id, workspaceRoot: cwd });
     execution = client.command("execute_terminal_command", {
       req: { execId: "pending-asks", conversationId: conversation.id, command: "printf pending-asks", timeoutSecs: 10 },

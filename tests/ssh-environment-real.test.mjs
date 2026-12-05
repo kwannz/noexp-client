@@ -503,7 +503,12 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     assert.deepEqual({ ...stored }, { server: null, root: await realpath(local) });
     assert.equal(db.prepare("SELECT count(*) AS n FROM abandoned_workspace_receipts").get().n, 1);
     db.exec("DROP TRIGGER interrupt_release");
+    const releasedHost = (await backend.command("list_ssh_profiles")).find((host) => host.alias === LOOPBACK_ALIAS);
+    assert.equal(releasedHost?.state, "stopped", "the real SSH manager released the host before reload");
+    const previousDocument = await page.evaluate("performance.timeOrigin");
     await page.call("Page.reload");
+    await until(() => page.evaluate(`performance.timeOrigin !== ${previousDocument}`),
+      "the reload must replace the old document before checking its controls");
     await until(async () => (await trigger()).includes("local project") && !(await trigger()).includes(LOOPBACK_ALIAS),
       "after a reload the trigger still shows the local folder");
     await click("[data-testid=environment-switcher]");

@@ -38,6 +38,7 @@ test("[Terminal] separate chats run simultaneous commands and stop their own pro
     const { defaultModel } = await client.command("get_config");
     const newChat = (title) => client.command("create_conversation", { title, activeModel: defaultModel, skillId: null });
     const [a, b] = await Promise.all([newChat("Terminal A"), newChat("Terminal B")]);
+    await Promise.all([a, b].map(({ id }) => client.command("set_conversation_permission", { conversationId: id, mode: "collaborate" })));
     await Promise.all([a, b].map(({ id }) => client.command("bind_workspace", { conversationId: id, workspaceRoot: cwd })));
     const store = useTerminalStore.getState();
     unsubscribe = await store.subscribeStream();

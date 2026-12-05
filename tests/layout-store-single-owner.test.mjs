@@ -31,8 +31,8 @@ test("[2.4] useLayoutStore enforces mutually-exclusive activeDrawer & modelPalet
   useLayoutStore.getState().openDrawer("tasks");
   assert.equal(useLayoutStore.getState().activeDrawer, "tasks");
 
-  // Toggling the active drawer closes it
-  useLayoutStore.getState().toggleDrawer("tasks");
+  // Closing the active overlay uses the shared close operation.
+  useLayoutStore.getState().closeDrawer();
   assert.equal(useLayoutStore.getState().activeDrawer, null);
 
   // Opening model palette closes any active drawer and vice versa

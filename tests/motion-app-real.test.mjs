@@ -120,6 +120,7 @@ const cardButton = (label) =>
 test("[MOTION-01] in the real app an answered approval exits inert while the answer is in flight, cannot be answered twice, and comes back if the answer fails", { timeout: 240_000 }, async (t) => {
   await withApp(t, async ({ page, client, dir, pointOf, clickAt }) => {
     const conversation = await client.command("create_conversation", { title: "Motion approvals", activeModel: BENCH_MODEL, skillId: null });
+    await client.command("set_conversation_permission", { conversationId: conversation.id, mode: "collaborate" });
     const cwd = makeWorkspace(dir, "workspace", { "note.txt": "motion\n" });
     await client.command("bind_workspace", { conversationId: conversation.id, workspaceRoot: cwd });
     const runCommand = (execId, command) => {

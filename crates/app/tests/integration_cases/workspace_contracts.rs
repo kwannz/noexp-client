@@ -67,7 +67,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 .expect("get config"),
         )
         .expect("parse config");
-        assert_eq!(cfg.default_permission_mode, PermissionMode::Collaborate);
+        assert_eq!(cfg.default_permission_mode, PermissionMode::Yolo);
         cfg.default_permission_mode = PermissionMode::Plan;
         cfg.command_allow_prefixes = vec!["pnpm test:*".to_string()];
         cfg.command_deny_prefixes = vec!["git push --force:*".to_string()];

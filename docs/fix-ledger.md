@@ -2748,3 +2748,12 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 验证：`crates/server/tests/cli_hardening.rs` 使用真实 pi、临时 SQLite/Git、真实本机 sshd、32 字节双工管道与真实二进制 SIGINT。回归覆盖 SSH Yolo、运行中及空闲队列的审批、拒绝/取消/EOF、未知指纹取消、输出溢出、持续读取 2,000 个增量的正常突发、迟读完整 JSONL 和阻塞 stdout 清理；旧实现的权限绕过及阻塞取消均先实际失败。最初 32 帧上限在快消费者突发回归中同样先失败，现以帧数和字节双上限容纳正常调度波动。省略 --mode 的真实二进制也先复现 Yolo 未建 worktree，再验证 -p 与 --rpc 均执行守卫。原始日志与报告位于 `bench/results/p9-cli-hardening/`。自动化 SSH 仅连隔离本机 sshd；真实远端 SSH 与完整组合验收由整合报告如实记录。
 
 集成补验：测试夹具提取后遗留的两个未使用 import 被最终 workspace `-D warnings` 检查捕获；已删除，保留首次失败日志 `bench/results/overhaul/final-warnings-first.log`，最终完整门禁重新执行。
+
+
+<a id="p9-gate-migration"></a>
+
+### P9-GATE-MIGRATION: explicit acceptance prerequisites and current page controls
+
+The final full Node run initially failed 15 cases. Approval scenarios implicitly relied on the former Collaborate default. They now explicitly select Collaborate and still assert real approval, execution, denial and cancellation. Skills checks follow the Phase 9 full page and compact rail, preserving narrow-screen bounds and keyboard focus on entering and returning. Settings checks click the actual centered modal backdrop and retain all six unsaved-draft close paths. Layout tests use the current shared close operation. The catalog snapshot adds only 42 reviewed keys per language; every previous key and value is unchanged.
+
+Evidence: `bench/results/overhaul/final-test-pre-fixture-migration.log` records the failures; `bench/results/overhaul/p9-fixture-migration.log` records 43 passing targeted tests with real Chromium, SQLite, Git, PTY and approval paths. The draft-switch failure disappeared when the preceding approval scenario completed correctly. SSH passes unchanged in isolation; its reload wait could match the old document. The updated test waits for a new timeOrigin and also asserts the real SSH manager state is stopped before checking the same UI label; 12/12 cases pass. The keyboard return assertions specifically require the rail opener at compact width and the sidebar toggle or composer at narrow width. The unbound Rust terminal approval fixture also explicitly selects Collaborate, and the default-config contract now checks Yolo. Both prior Rust failures are retained in final-rust-preflight.log and p9-rust-mode-contract-red.log. No immutable contract was changed.
