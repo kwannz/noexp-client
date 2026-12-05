@@ -2796,3 +2796,12 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 状态层另有真实失败回归：驱动已经报告关闭失败，SshManager 仍广播 `Stopped` 且丢弃转发表。现在本地关闭未确认时报告 `Failed` 并保留既有转发；本地主连接已结束、仅远端作业无法确认的 `SSH-033` 保留原 `Stopped` 与明确警告。
 
 验证：`crates/drivers/tests/ssh_disconnect_barrier.rs` 的真实暂停 master 回归先失败后通过；128 次循环始终在 disconnect 返回后立即连接原端口检查，不新增等待重试。`crates/core/src/tools/tests/ssh_manager_sshd.rs::failed_local_disconnect_preserves_forward_state_and_reports_failure` 先观察到错误的 `Stopped`，修复后通过，并在恢复 master 后真正重试关闭。既有真实 SSH 进程组、取消、重连、转发与前端环境套件同时验证。原始 RED/GREEN 日志位于隔离工作树 `bench/results/ssh-lifecycle/`；本项不冒充原全量间歇失败的确定归因。
+
+
+<a id="p9-memory-bench"></a>
+
+### P9-MEMORY-BENCH：热查询基准先预热实际被计时的连接
+
+整合测试两次复现记忆检索 SQL 加速比低于原有 20 倍门槛。采样发现正式 `store.search` 已预热，但随后新开的直接 SQL 连接没有预热，首次查询 671µs，其后为 225–390µs；20 次均值因此混入首次准备与读页成本。测试现在对这条独立连接执行一次相同查询后再计时，与原有热查询口径一致。保留原有 20 次平均值、SQL 20 倍与异步 15 倍门槛，以及全部 10,000 条数据、结果、短词、升级和并发断言，不改产品实现。
+
+证据：`bench/results/overhaul/p9-memory-store-recheck.log` 与 `p9-memory-profile.log` 为 RED，`p9-memory-warmup-check.log` 的完整 store 单元套件 69/69 通过。守护测试为 `crates/store/src/memory/tests.rs::bench_p7_embedded_palace_10k_chinese_recall_short_fallback_and_parallel_palaces`。

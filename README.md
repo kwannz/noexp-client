@@ -440,3 +440,5 @@ P9-MENTIONS-HARDEN：文件工具只有收到同调用 ID、同工具名的成�
 设置居中打开，独立于底层页面；历史导航保留未保存草稿，关闭时仍需保存或放弃。
 通知铃汇总待答复请求、最近 20 次定时任务结果和当前对话的网关实报用量；
 没有用量报告时明确显示未报告，读取失败显示原因。
+
+The memory recall benchmark warms each measured connection before timing. It retains the 20× SQL and 15× asynchronous speedup gates over the same 10,000-record baseline. See [P9-MEMORY-BENCH](docs/fix-ledger.md#p9-memory-bench).

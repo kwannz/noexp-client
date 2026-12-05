@@ -1,3 +1,6 @@
+// 职责：通过真实 SQLite 与密钥文件验证记忆宫殿的隔离、检索和并发行为。
+// 边界与依赖：仅使用临时目录及正式存储入口，不访问用户数据或系统钥匙串。
+// 核心不变量：检索结果准确，取消释放资源，性能比较采用相同的热连接前提。
 use kernel::{MemoryEntry, MemorySource, MemoryStore};
 use tempfile::tempdir;
 
@@ -694,8 +697,7 @@ async fn bench_p7_embedded_palace_10k_chinese_recall_short_fallback_and_parallel
             "PRAGMA query_only = ON; PRAGMA mmap_size = 67108864; PRAGMA cache_size = -8000;",
         )
         .unwrap();
-    let t_sql_start = Instant::now();
-    for _ in 0..rounds {
+    let sql_search = || {
         let mut stmt = ro_conn
             .prepare_cached(
                 "SELECT m.id FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
@@ -707,6 +709,12 @@ async fn bench_p7_embedded_palace_10k_chinese_recall_short_fallback_and_parallel
             .unwrap()
             .count();
         assert_eq!(cnt, 4);
+    };
+    // This independent connection has not run the earlier store warmup.
+    sql_search();
+    let t_sql_start = Instant::now();
+    for _ in 0..rounds {
+        sql_search();
     }
     let treatment_sql_ms = t_sql_start.elapsed().as_secs_f64() * 1000.0 / (rounds as f64);
 
