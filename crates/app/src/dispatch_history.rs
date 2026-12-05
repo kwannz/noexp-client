@@ -102,15 +102,7 @@ impl AppContext {
                 .store
                 .list_git_checkpoints(conversation_id)?
                 .into_iter()
-                .find(|cp| {
-                    mapped.as_ref().map_or_else(
-                        || {
-                            cp.label == format!("Turn {count}")
-                                && cp.created_at >= path[user_idx].created_at
-                        },
-                        |id| &cp.id == id,
-                    )
-                });
+                .find(|cp| mapped.as_deref() == Some(cp.id.as_str()));
             if checkpoint.is_none() {
                 let ids: Vec<&str> = path[user_idx..]
                     .iter()
@@ -138,7 +130,7 @@ impl AppContext {
                             kernel::RunItem::FunctionCallOutput { .. } => false,
                         });
                 if mutating {
-                    return Err(AppError::InvalidInput("This turn used workspace tools but has no recoverable checkpoint. Restore a saved checkpoint explicitly.".into()));
+                    return Err(AppError::InvalidInput("This turn used workspace tools but has no checkpoint linked to this turn. Restore a saved checkpoint explicitly.".into()));
                 }
             }
             let target_ref = checkpoint.map(|cp| checkpoint_anchor(&cp, count));

@@ -2694,3 +2694,12 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 `/undo`、`/redo` 复用同一命令注册表和 `undo_turn` / `redo_turn`。它们在本地执行，不进入模型消息或队列；运行中执行时由内核拒绝，草稿保留，排队/插入按钮不能把控制命令当普通消息发送。成功后同步聊天树、工作区状态及当前审阅，再清理原命令；并发编辑的草稿保留。空会话、失败和等待中的操作均给出提示，成功提示覆盖三语。
 
 回归 `tests/p9-history-composer-real.test.mjs::[P9-HISTORY-UI]` 实际运行 pi 写文件，然后通过 Chromium 输入命令检查 Git 内容和活动历史双向恢复，再真实暂存第一块、拒绝第二块，最后验证空历史错误保留输入。接线前 `/undo` 进入模型导致历史不变，真实 RED 为 `bench/results/overhaul/p9-history-ui-red.log`；最终四项真实 Composer/History 检查全部通过于 `p9-history-ui-final.log`。`tests/props/ledger-ui-props.test.mjs` 的菜单/执行谓词属性同步覆盖新增控制命令。
+### P9-HISTORY-OWNERSHIP：撤销检查点必须属于当前回合
+
+来源：Phase 9 第 4 项配对审查。旧历史没有 `pi_turn_checkpoints` 映射时，原逻辑从创建时间不早于用户消息的同名 `Turn N` 检查点中选择最新一条；同会话不同分支或重试可产生相同标签，因此会恢复另一分支或中途尝试的文件。只读回合也可能误用碰巧同名的检查点而丢失手动修改。
+
+修复：`dispatch_history.rs` 只接受明确的用户消息到检查点 ID 映射，不猜测标签和时间归属。没有对应检查点且记录包含可写工具时，沿用明确错误并引导显式恢复；只读回合只移动会话历史，文件保持不变。没有新增 UI、命令、绑定或词条；仍由原有三语错误呈现入口展示详情。
+
+回归：`crates/app/tests/p9_history_ownership.rs` 在临时真实 Git 仓库、SQLite 与 JSONL 中构造两分支、同一回合重试及只读回合。RED 为 1 通过／3 失败：两个无映射写回合错误成功并回滚到中途内容，只读回合丢失手动编辑；修复后 4/4 通过。拒绝路径同时验证文件、Git HEAD、原索引、JSONL、活动历史、检查点数量及待恢复意图均未变化；正常映射的分支和重试仍可撤销／重做。证据保存在本独立工作树的 `bench/results/history-ownership/red.log`、`green.log`，既有崩溃和真实 pi 回归结果见同目录 `undo-regression.log`；完整集成门禁和桌面／Web 真机验收由集成分支统一记录。
+
+验证：既有 `p9_undo` 7/7（`PROPTEST_CASES=512`）与真实 pi 暖会话 1/1 通过，覆盖双向六个崩溃边界、重启重做、原生压缩叶子和空状态。fmt、绑定同步、typecheck、严格 22 项及 app 全测试目标 `-D warnings` 编译检查均通过。三个不可变契约文件零差异；本次产品 Rust 减少 8 行。
