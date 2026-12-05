@@ -3215,3 +3215,9 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：Track 2 安全审计。旧缓存以路径、inode、长度和 mtime 代替内容校验。原地改变一个字节后恢复 mtime，会继续接受旧摘要。删除该缓存及仅测试使用的 `cache_hit` 字段，每次验证读取当前文件字节。此修复不宣称消除了校验完成到操作系统执行之间的并发替换窗口。
 
 回归：`crates/drivers/tests/audit_pi_integrity.rs` 的固定反例与 512 次 `proptest` 均先失败后通过。覆盖等长原地修改、恢复修改时间、重复校验与任意非零字节变化。现有 pi 驱动 3 项测试通过。红绿日志位于 `bench/results/audit-100/CODE-AUDIT-01-SHA-{red,green}.log`。
+
+### CODE-AUDIT-01-CANCEL：取消失败保留真实运行状态
+
+来源：Track 2 并发与真实性审计。`markUnconfirmedStop` 曾把失败或未确认的取消请求写成不可逆 cancelled，导致后续合法增量与完成事件被丢弃。现仅记录未确认标记，保留停止按钮和真实阶段，由服务端事件确定终态。
+
+验证：生命周期固定回归、512 次 fast-check 与真实 Chromium/HTTP/pi 回归均先红后绿。浏览器通过修改请求 Origin 让真实服务端返回拒绝，确认错误可见、停止按钮保留、后续文本完整、真实完成后停止按钮消失。日志在 `bench/results/audit-100/CODE-AUDIT-01-CANCEL-*`。

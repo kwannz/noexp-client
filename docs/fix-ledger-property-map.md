@@ -469,3 +469,4 @@ Phase 8A 基线为 325 条；后续整合新增 `P8-EVENT-META`、`P8-FORMAL-DOC
 | 台账编号 | 类别 | 处置桶 | 验证载体 | 不变量 |
 |---|---:|---|---|---|
 | `CODE-AUDIT-01-SHA` | 6 | `property` | `crates/drivers/tests/audit_pi_integrity.rs::any_changed_byte_invalidates_verification` | 任意单字节变化必须重新校验并拒绝，不信任可恢复的 mtime |
+| `CODE-AUDIT-01-CANCEL` | 5 | `property` | `tests/props/run-store.prop.test.mjs::[CODE-AUDIT-01-CANCEL]` | 未确认取消不制造终态，后续连续事件完整接收 |

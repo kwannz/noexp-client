@@ -109,11 +109,16 @@ test("[Card 1.2] runStore detects sequence gaps instead of ignoring them and sup
     receivedSeq: 4,
   });
 
-  // Cancel IPC failure -> markUnconfirmedStop immediately unlocks send button
+  // CODE-AUDIT-01-CANCEL: a failed request cannot confirm that the backend stopped.
   useRunStore.getState().markUnconfirmedStop("run-gap");
-  assert.equal(useRunStore.getState().isConversationStreaming("conv-2"), false);
+  assert.equal(useRunStore.getState().isConversationStreaming("conv-2"), true);
   assert.equal(useRunStore.getState().runs["run-gap"].unconfirmedStop, true);
-  assert.equal(useRunStore.getState().runs["run-gap"].phase, "cancelled");
+  assert.equal(useRunStore.getState().runs["run-gap"].phase, "streaming");
+  const ids = { runId: "run-gap", conversationId: "conv-2", messageId: "msg-2" };
+  assert.deepEqual(useRunStore.getState().onStreamEvent({ ...ids, seq: 2, delta: "still running" }), { applied: true, gap: null });
+  assert.equal(useRunStore.getState().runs["run-gap"].unconfirmedStop, false);
+  assert.deepEqual(useRunStore.getState().onDoneEvent({ ...ids, seq: 3, terminal: true, usage: null, budget: null, groundingWarnings: [] }), { applied: true, gap: null });
+  assert.equal(useRunStore.getState().runs["run-gap"].phase, "completed");
 });
 
 test("[CE-07] runStore preserves terminal phase against conflicting done/error events and detects head sequence gaps", async () => {

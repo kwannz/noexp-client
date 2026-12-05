@@ -201,7 +201,7 @@ export const useRunStore = create<RunStoreState>((set, get) => {
         return {
           runs: {
             ...state.runs,
-            [runId]: { ...existing, phase: "cancelled", terminal: true, unconfirmedStop: true, updatedAt: Date.now() },
+            [runId]: { ...existing, unconfirmedStop: true, updatedAt: Date.now() },
           },
         };
       });
