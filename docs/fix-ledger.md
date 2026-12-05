@@ -2680,3 +2680,10 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 工作区模糊补全接入后，把角色长描述也纳入任意子序列匹配，`@Release` 会优先选中无关角色而不是真实的 Release 技能。文件/目录继续模糊补全；已有角色、技能、MCP 候选恢复大小写无关的包含匹配。
 
 真实 Composer 回归 `tests/creao-composer-commands.test.mjs::[CREAO-03]` 已复现技能插入失败；修复后保留菜单、键盘、技能和命令行为。失败见 `p9-history-ui-green.log`，通过见 `p9-history-ui-final.log`，均在 `bench/results/overhaul/`。
+
+
+### P9-REVIEW-WIRING — 真实逐块审阅的差异目标与基线
+
+应用命令把结构化差异中的 `working-tree` 显示标签误传为 Git ref，驱动独立测试未覆盖这条接线；首次操作创建的安全快照又会替代无回合检查点时的 HEAD 基线，让第二块消失。现在明确将工作目录目标映射为驱动的无目标引用，自动范围只选择普通检查点，安全快照仍保留供显式恢复。
+
+`crates/app/tests/p9_review_commands.rs::registered_review_command_handles_working_tree_hunks` 直接运行实际注册命令、SQLite 和 Git，先后复现 bad revision 与第二块失效，修复后分别接受第一块、拒绝第二块，用户索引和工作文件都只保留第一块。原始证据为 `bench/results/overhaul/p9-review-wiring-red.log`、`p9-review-safety-red.log`、`p9-review-wiring-green.log`；真实浏览器的对应操作也通过。

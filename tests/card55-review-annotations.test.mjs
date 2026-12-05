@@ -109,7 +109,8 @@ test("R4 formatReviewAnnotationsMessage formats single-line and range annotation
         [{ id: "only-safety", label: "pre-rollback:x" }],
         null,
       ),
-      "only-safety",
+      null,
+      "safety snapshots do not replace the review base or hide unreviewed changes",
     );
     assert.equal(resolveEffectiveCheckpointId("conversation", [], null), null);
   } finally {

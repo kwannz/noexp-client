@@ -178,7 +178,6 @@ impl AppContext {
                 checkpoints
                     .iter()
                     .find(non_rb)
-                    .or_else(|| checkpoints.first())
                     .map(|c| c.snapshot_ref.clone()),
                 None,
             )
@@ -199,7 +198,6 @@ impl AppContext {
                     .iter()
                     .rev()
                     .find(non_rb)
-                    .or_else(|| checkpoints.last())
                     .map(|c| c.snapshot_ref.clone()),
                 None,
             )
@@ -250,7 +248,9 @@ impl AppContext {
             &cwd,
             file_path,
             &base,
-            diff.head_ref.as_deref(),
+            diff.head_ref
+                .as_deref()
+                .filter(|target| *target != "working-tree"),
             hunk,
             decision,
         )

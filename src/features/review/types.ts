@@ -20,10 +20,10 @@ export function resolveEffectiveCheckpointId(
     for (let i = checkpoints.length - 1; i >= 0; i -= 1) {
       if (!checkpoints[i].label.startsWith("pre-rollback:")) return checkpoints[i].id;
     }
-    return checkpoints[checkpoints.length - 1]?.id ?? null;
+    return null;
   }
   if (selectedCheckpointId) return selectedCheckpointId;
-  return checkpoints.find((c) => !c.label.startsWith("pre-rollback:"))?.id ?? checkpoints[0]?.id ?? null;
+  return checkpoints.find((c) => !c.label.startsWith("pre-rollback:"))?.id ?? null;
 }
 
 export interface ReviewAnnotation {
