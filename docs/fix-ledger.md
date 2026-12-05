@@ -3005,3 +3005,13 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 窄屏巡检。/skills 在会话尚未初始化时绑定空 owner，被既有所有权保护关闭并改回 /。新增真实回归先失败，见 `bench/results/app-eval/baseline/skills-route-red.log`。
 
 实体 URL 恢复等到真实会话 ready 后再绑定入口，保留技能只能应用到当前主/侧会话的所有权保护。直接访问、重载及原三语页面/通知回归通过，见 `bench/results/app-eval/skills-route-green.log`。不通过删除所有权断言修复导航。
+
+<a id="app-qa-pty-input-01"></a>
+
+### APP-QA-PTY-INPUT-01：PTY 已输出但首批键盘输入被丢弃
+
+来源：APP-QA-BENCH-01 Pillar B.3。真实 PTY 已输出 READY，前端却在等 500ms 会话列表轮询，把 onData 输入静默丢弃；会话状态改变重建 xterm 还会移除当前焦点。协议正确的键盘 RED 见 `bench/results/app-eval/pty-keyboard-protocol.log`；诊断观察到实际 keydown 到达，而 accepting 为 false。早期缺少虚拟键码的夹具尝试不计产品 RED。
+
+输入可用性改用实际执行记录，后台恢复会话继续使用会话列表；取消中拒绝输入，远端边界不变，真正写入仍由后端校验。xterm 生命周期只随语言/挂载变化，输入和尺寸回调读取当前会话；尺寸观察在下一帧执行，开始执行时同步真实终端尺寸。
+
+`tests/terminal-keyboard-real.test.mjs` 驱动真实键盘，校验单次回显、stty 尺寸、用户审批保留、关面板后存活及 Stop 后 PID 消失；原单次输出回归一并通过。GREEN 为 `bench/results/app-eval/pty-input-green-3.log`。十轮 Stop/Kill 与全局异常检查继续纳入主套件。

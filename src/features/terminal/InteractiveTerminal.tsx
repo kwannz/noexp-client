@@ -34,8 +34,10 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
   const remote = !isTauriRuntime() && !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const active = sessions.find((session) => session.execId === selected);
   const entry = entries.find((item) => item.execId === selected);
-  const accepting = Boolean(active && (!entry || entry.status === "running"));
+  const accepting = entry ? entry.status === "running" && entry.manualControl !== "cancelling" : Boolean(active);
   const running = accepting || Boolean(entry?.manualControl);
+  const inputState = useRef({ selected, accepting, remote });
+  inputState.current = { selected, accepting, remote };
 
   useEffect(() => {
     let disposed = false;
@@ -63,6 +65,7 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
     if (!element) return;
     let disposed = false;
     let observer: ResizeObserver | undefined;
+    let fitFrame = 0;
     let terminal: Terminal | undefined;
     let input: IDisposable | undefined;
     let resize: IDisposable | undefined;
@@ -78,20 +81,30 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
       emulator.current = current;
       rendered.current = { id: "", output: "" };
       observer = new ResizeObserver(() => {
-        if (element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
+        cancelAnimationFrame(fitFrame);
+        fitFrame = requestAnimationFrame(() => {
+          if (element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
+        });
       });
       observer.observe(element);
       input = current.onData((value) => {
-        if (selected && accepting && !remote) void ipc.writeTerminal(selected, value).catch(setError);
+        const state = inputState.current;
+        if (state.selected && state.accepting && !state.remote) void ipc.writeTerminal(state.selected, value).catch(setError);
       });
       resize = current.onResize((size) => {
-        if (selected && accepting) void ipc.resizeTerminal(selected, size).catch(setError);
+        const state = inputState.current;
+        if (state.selected && state.accepting) void ipc.resizeTerminal(state.selected, size).catch(setError);
       });
       fit.fit();
       setReady((value) => value + 1);
     })().catch((failure: unknown) => { if (!disposed) setError(failure); });
-    return () => { disposed = true; observer?.disconnect(); input?.dispose(); resize?.dispose(); terminal?.dispose(); emulator.current = null; };
-  }, [selected, remote, accepting, t]);
+    return () => { disposed = true; cancelAnimationFrame(fitFrame); observer?.disconnect(); input?.dispose(); resize?.dispose(); terminal?.dispose(); emulator.current = null; };
+  }, [t]);
+
+  useEffect(() => {
+    const terminal = emulator.current;
+    if (terminal && selected && accepting) void ipc.resizeTerminal(selected, { rows: terminal.rows, cols: terminal.cols }).catch(setError);
+  }, [selected, accepting, ready]);
 
   useEffect(() => {
     const terminal = emulator.current;
