@@ -23,6 +23,8 @@ use events::{Accumulator, OnDelta, Response};
 use request::CreateResponse;
 
 const MAX_EVENT_BYTES: usize = 4 * 1024 * 1024;
+const WS_HTTP_FALLBACK_CODE: &str = "NET-015";
+const WS_HTTP_FALLBACK_NOTICE: &str = "WebSocket unavailable. Switching to Responses over HTTP.";
 
 #[derive(Serialize)]
 struct HttpCreate<'a> {
@@ -413,18 +415,31 @@ async fn transport(
             .await?
             {
                 websocket::Outcome::Finished(output) => Ok(output),
-                websocket::Outcome::UseHttp { notify } => {
+                websocket::Outcome::UseHttp { notify, accepted } => {
                     if notify {
-                        let notice =
-                            "WebSocket upgrade unavailable. Switching to Responses over HTTP.";
-                        tracing::warn!(code = "NET-015", notice);
+                        tracing::warn!(
+                            code = WS_HTTP_FALLBACK_CODE,
+                            notice = WS_HTTP_FALLBACK_NOTICE
+                        );
                         if let Some(observer) = req.on_notice {
-                            observer("NET-015", notice);
+                            observer(WS_HTTP_FALLBACK_CODE, WS_HTTP_FALLBACK_NOTICE);
                         }
                     }
+                    let http_req = ModelStreamRequest {
+                        directory_wait: req.directory_wait,
+                        config: req.config,
+                        model: req.model,
+                        instructions: req.instructions,
+                        input: req.input.as_ref().into(),
+                        tools: req.tools,
+                        reasoning_effort: req.reasoning_effort,
+                        on_accepted: req.on_accepted.filter(|_| !accepted),
+                        on_notice: req.on_notice,
+                        prompt_cache_key: req.prompt_cache_key,
+                    };
                     stream_http(
                         client,
-                        req,
+                        &http_req,
                         origin,
                         deadline,
                         idle,
