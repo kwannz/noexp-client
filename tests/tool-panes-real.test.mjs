@@ -1,6 +1,6 @@
-// UX-01: the workbench tool panes against the real server, real SQLite, real Git and a real Chromium.
-// Covers the unbound empty state, focus after close and cancel, the 390px layout, the fanout
-// states and per-conversation tool input drafts.
+// 职责：在真实服务端、SQLite、Git 和 Chromium 中验证工作区工具面板。
+// 边界与依赖：独立临时工作区；通过真实表结构故障验证读取失败与重试界面。
+// 核心不变量：草稿按会话隔离，空状态和失败可见，故障注入连接有界等待活动数据库写入。
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -163,6 +163,8 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
     await t.test("a failed fanout read is shown with a retry, and a successful empty read shows nothing", async () => {
       const database = new DatabaseSync(server.dbPath);
       try {
+        // The live backend may hold a short write transaction when fault injection starts.
+        database.exec("PRAGMA busy_timeout = 5000");
         database.exec("ALTER TABLE fanout_sessions RENAME TO ux01_hidden_fanout_sessions");
         await select(unbound.title);
         await select(bound.title);
@@ -320,6 +322,8 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       const late = `document.querySelector('[data-testid="fanout-late-error"]')?.textContent ?? ""`;
       const database = new DatabaseSync(server.dbPath);
       try {
+        // The live backend may hold a short write transaction when fault injection starts.
+        database.exec("PRAGMA busy_timeout = 5000");
         database.exec("ALTER TABLE fanout_sessions RENAME TO ux01_hidden_fanout_sessions");
         await select(second.title);
         await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Could not read this task's parallel comparison")`),

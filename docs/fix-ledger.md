@@ -2897,3 +2897,11 @@ S1 内嵌全量测试在 390px SSH 切换场景收到 `Inspected target navigate
 RED/GREEN 原始日志与最终提交后验收报告保存于 `bench/results/no-keychain/`。原生 Kani/TLC、真实远端 SSH、其他操作系统等缺失环境按实际结果记录，不能以镜像或本机替代品冒称验收。
 
 同项入口补齐：实际 `noexp status/--rpc` 在不支持的后端配置下虽已返回错误，仍先创建锁与日志目录。CLI 现在先验证后端再取得锁，真实二进制回归对 `keychain`、`os`、`invalid` 与非测试 `memory` 的两种入口共 8 种组合检查错误码、RPC Error 帧和目录未创建。RED/GREEN：`bench/results/no-keychain/cli-startup-{red,green}.log`。首次完整门禁的 Node 测试出现一次 Chromium 关闭超时，强制清理后观察进程余留为零；失败原始日志归档到 `first-run/`，未放宽关闭断言或超时，最终重跑结果单独记录。
+
+<a id="test-sqlite-lock-01"></a>
+
+### TEST-SQLITE-LOCK-01：真实界面故障注入等待短暂 SQLite 写锁
+
+来源：本地凭据集成验收的完整 Node 测试中，`tests/tool-panes-real.test.mjs` 的 fanout 读取失败用例在 `ALTER TABLE` 注入故障之前直接报 `database is locked`。服务端始终运行，测试另开的 `DatabaseSync` 连接默认不等待其他连接写锁；该次失败未执行到预期的用户错误界面。
+
+修复只给此故障注入连接配置 SQLite 原生 `busy_timeout=5000`，不更改生产连接、浏览器等待时限或 UI 断言。用例仍真实改表、读取失败、恢复表、点击重试并确认成功空状态。原始失败见 `bench/results/no-keychain/second-run/final-test.log`，原样界面流程修复后通过见 `bench/results/no-keychain/sqlite-fixture-green.log`。这是测试注入边界的忙锁处理，不宣称应用原先无法处理正常数据库写入。
