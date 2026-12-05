@@ -31,7 +31,6 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
   const rendered = useRef({ id: "", output: "" });
   const entries = useTerminalStore((state) => state.entries);
   const runCommand = useTerminalStore((state) => state.runCommand);
-  const subscribeStream = useTerminalStore((state) => state.subscribeStream);
   const remote = !isTauriRuntime() && !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const active = sessions.find((session) => session.execId === selected);
   const entry = entries.find((item) => item.execId === selected);
@@ -40,8 +39,6 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
 
   useEffect(() => {
     let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void subscribeStream().then((unsubscribe) => { if (disposed) unsubscribe(); else unlisten = unsubscribe; });
     void ipc.webShellLanMode().then(setLan).catch(setError);
     const refresh = async () => {
       if (remote) return;
@@ -54,13 +51,12 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
     const timer = window.setInterval(() => void refresh(), 500);
     return () => {
       disposed = true;
-      unlisten?.();
       window.clearInterval(timer);
       for (const [id, detached] of ownership.current) {
         if (!detached) void ipc.cancelTerminalCommand(id).catch(setError);
       }
     };
-  }, [conversationId, remote, subscribeStream]);
+  }, [conversationId, remote]);
 
   useEffect(() => {
     const element = container.current;

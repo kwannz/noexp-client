@@ -2728,3 +2728,10 @@ CLI 帮助中的 `--cwd .` 示例在真实二进制中被应用层绝对路径�
 终端/历史互斥集成新增 Git 提交写锁后，通用文件写检查抢先拒绝 Plan 模式，错误码从 GitCommit 的 PRM-012 变成 FileWrite 的 PRM-010。不可变 `kernel_contract.rs::contract_d_secret_isolation_and_plan_mode_proptest` 在真实应用分发中直接发现该回归（5/6 通过）。共享工作区变更锁现在接收调用方能力，获锁前后均检查同一种能力；提交传 GitCommit，其余文件变更传 FileWrite，不增加平行校验实现。
 
 失败证据 `bench/results/overhaul/p9-first-run-contracts.log`；通过证据 `p9-history-permission-green.log`。三个不可变契约文件均保持零差异。
+
+
+### P9-PTY-STREAM — 交互终端只订阅一次实时事件
+
+真实 ego lite 操作发现 PTY 回显和命令输出重复。父 `TerminalPane` 已持续订阅唯一终端记录，子 `InteractiveTerminal` 又添加同一订阅，导致每个真实输出块追加两次；命令完成后的完整结果会覆盖重复缓冲，所以仅检查结束状态无法发现。移除子组件的重复订阅，由父面板持有完整生命周期。
+
+`tests/p9-terminal-stream-real.test.mjs::[P9-PTY-STREAM]` 运行真实 Chromium、HTTP、SQLite 和 PTY，审批命令后在仍运行时检查输出只出现一次，再关闭面板并验证会话回收。RED 为实际出现两次，GREEN 为一项完整流程通过；日志为 `bench/results/overhaul/p9-pty-stream-red.log`、`p9-pty-stream-green.log`。
