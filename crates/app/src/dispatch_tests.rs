@@ -340,6 +340,7 @@ fn s07_app_context_routes_unknown_ssh_host_through_ask_gate_before_persisting_kn
                 "prod-01",
                 "conv-s07",
                 None,
+                None,
                 sink.as_ref(),
                 async move { Ok(scanned) },
                 move |ch| {

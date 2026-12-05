@@ -121,8 +121,8 @@ runs the existing probes and the native computer-driver status probe.
 
 `-p` accepts `--cwd`, `--ssh`, `--model` and `--mode`. Local prompts default to the
 current folder. `--ssh` selects a saved profile or configured OpenSSH alias, and
-`--cwd` then selects its remote directory. Explicit local `--mode yolo` creates
-a managed Git worktree before entering that mode; the source directory must be a
+`--cwd` then selects its remote directory. Local Yolo, selected explicitly or
+through the saved default, creates a managed Git worktree; the source directory must be a
 Git repository. The actual conversation, workspace and mode are logged to stderr.
 Existing permission and host-trust checks still apply. Interactive terminal asks
 accept `y` for one-time approval; noninteractive callers use RPC to answer asks.
@@ -145,6 +145,11 @@ JSONL only: `event` carries an unchanged `RunEvent`, `done` carries `outcome`
 (`completed`, `cancelled`, `failed`), and `error` carries `code` and `message`.
 Logs go to stderr. EOF waits for accepted work; an unresolved ask after EOF
 cancels the reply. Ctrl-C cancels and waits for owned run resources to close.
+Input control remains responsive while stdout is blocked. Events and output each
+have a 1,024-frame, 4 MiB buffer with a 1 MiB frame limit; overflow stops the reply and is
+reported on stderr. After cleanup, undrained output has a two-second deadline and
+causes a nonzero exit. Remote Yolo binds the SSH profile before mode checks;
+queued follow-ups retain the same SSH approval and cancellation handler.
 Exit codes are 0 for completion, 1 for runtime errors, 2 for invalid arguments,
 and 130 for cancellation. A request error is retained in the process exit code
 even if later requests succeed.

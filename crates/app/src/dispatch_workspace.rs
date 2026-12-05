@@ -1,6 +1,6 @@
 //! 职责：本地工作区状态、Git worktree、检查点、权限模式切换与受控本地终端分发（`dispatch_workspace.rs`）。
 //! 边界与依赖：归属 `crates/app`，协调 `WorkspaceHost`、`core::guard`、`AskGate`、`BackgroundTaskTracker` 与 `store::SqliteStore`。
-//! 核心不变量/约束：进入 `Yolo` 强制校验独立 Git worktree 与安全检查点（`PRM-020`）；系统沙箱不可用时手动终端一律升级为 `Ask`。
+//! 核心不变量/约束：本地进入 `Yolo` 强制校验独立 Git worktree 与安全检查点；远端继续走 SSH 档案与审批（`PRM-020`）；系统沙箱不可用时手动终端一律升级为 `Ask`。
 
 use std::path::Path;
 use std::sync::Arc;
@@ -161,8 +161,8 @@ impl AppContext {
         conversation_id: &str,
         mode: PermissionMode,
     ) -> AppResult<Conversation> {
-        if mode == PermissionMode::Yolo {
-            let conv = self.store.get_conversation(conversation_id)?;
+        let conv = self.store.get_conversation(conversation_id)?;
+        if mode == PermissionMode::Yolo && conv.ssh_profile_id.is_none() {
             let bound_root = conv
                 .workspace_root
                 .as_deref()

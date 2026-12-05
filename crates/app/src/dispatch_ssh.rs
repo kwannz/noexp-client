@@ -3,6 +3,7 @@
 //! 核心不变量/约束：未知或变更主机指纹必经用户审批后写入 `known_hosts`（拒绝变更指纹报 `SSH-032`）；审批前即登记后台任务以保证随时可停止。
 
 use std::future::Future;
+use tokio::sync::watch;
 
 use core::guard::require_ssh_command_mode;
 use core::tools::ssh_manager::SshExecResult;
@@ -78,6 +79,7 @@ impl AppContext {
         alias: &str,
         conversation_id: &str,
         previous_fingerprint: Option<String>,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
         sink: &dyn EventSink,
         scan_fn: FScan,
         persist_fn: FPersist,
@@ -101,7 +103,7 @@ impl AppContext {
             None,
             conversation_id,
             &challenge,
-            None,
+            cancel_rx.as_mut(),
             sink,
             persist_fn,
         )
@@ -113,6 +115,7 @@ impl AppContext {
         alias: &str,
         conversation_id: &str,
         refusal: HostKeyRefusal,
+        cancel_rx: Option<watch::Receiver<bool>>,
         sink: &dyn EventSink,
     ) -> AppResult<bool> {
         let (host, port, known_hosts_path) = self.ssh.host_key_target(alias).await?;
@@ -128,6 +131,7 @@ impl AppContext {
                 alias,
                 conversation_id,
                 previous_fingerprint.clone(),
+                cancel_rx,
                 sink,
                 drivers::ssh::scan_host_key(&host, port),
                 |ch| {
@@ -167,6 +171,7 @@ impl AppContext {
         first: AppResult<T>,
         alias: &str,
         conversation_id: &str,
+        cancel_rx: Option<watch::Receiver<bool>>,
         sink: &dyn EventSink,
         retry: impl FnOnce() -> Fut,
     ) -> AppResult<T>
@@ -177,7 +182,7 @@ impl AppContext {
             Ok(val) => Ok(val),
             Err(err) => match host_key_refusal(&err) {
                 Some(refusal) => match self
-                    .confirm_ssh_host_key(alias, conversation_id, refusal, sink)
+                    .confirm_ssh_host_key(alias, conversation_id, refusal, cancel_rx, sink)
                     .await?
                 {
                     true => retry().await,
@@ -199,7 +204,7 @@ impl AppContext {
         let first = self.ssh.connect_profile(profile_id, read_only_mode).await;
         let final_attempt = if first.as_ref().is_err_and(|e| host_key_refusal(e).is_some()) {
             let alias = self.ssh.get_profile(profile_id).await?.alias;
-            self.run_with_host_key_trust(first, &alias, "", sink, || {
+            self.run_with_host_key_trust(first, &alias, "", None, sink, || {
                 self.ssh.connect_profile(profile_id, read_only_mode)
             })
             .await
@@ -229,6 +234,15 @@ impl AppContext {
     pub async fn execute_ssh_command(
         &self,
         req: SshExecRequest,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshExecResult> {
+        self.execute_ssh_command_with_cancel(req, None, sink).await
+    }
+
+    pub(crate) async fn execute_ssh_command_with_cancel(
+        &self,
+        req: SshExecRequest,
+        mut parent_cancel: Option<watch::Receiver<bool>>,
         sink: &dyn EventSink,
     ) -> AppResult<SshExecResult> {
         let profile = self.ssh.get_profile(&req.profile_id).await?;
@@ -273,79 +287,111 @@ impl AppContext {
             req.conversation_id.clone(),
             sink,
         );
-        if let Some(finding) = finding {
-            self.background_tracker.update_task(
-                &ssh_task_id,
-                None,
-                None,
-                Some(Some("awaiting_approval".to_string())),
-                Some(format!("Waiting for approval to run on {}", profile.alias)),
-                None,
-                sink,
-            );
-            let approval = finding.into_approval_request(conv_id.clone(), None);
-            let refused = match self
-                .approval_gate
-                .ask_and_wait(None, approval, Some(&mut cancel_rx), sink)
-                .await
-            {
-                AskOutcome::Approved { .. } if *cancel_rx.borrow() => {
-                    Some(stopped_before_running())
+        let execution = async {
+            if let Some(finding) = finding {
+                self.background_tracker.update_task(
+                    &ssh_task_id,
+                    None,
+                    None,
+                    Some(Some("awaiting_approval".to_string())),
+                    Some(format!("Waiting for approval to run on {}", profile.alias)),
+                    None,
+                    sink,
+                );
+                let approval = finding.into_approval_request(conv_id.clone(), None);
+                let refused = match self
+                    .approval_gate
+                    .ask_and_wait(None, approval, Some(&mut cancel_rx), sink)
+                    .await
+                {
+                    AskOutcome::Approved { .. } if *cancel_rx.borrow() => {
+                        Some(stopped_before_running())
+                    }
+                    AskOutcome::Approved { .. } => None,
+                    AskOutcome::Denied { error, .. } => Some(error),
+                    AskOutcome::Cancelled => Some(stopped_before_running()),
+                };
+                if let Some(err) = refused {
+                    let result = Err(err);
+                    if let Err(AppError::Cancelled(msg)) = &result {
+                        self.background_tracker.update_task(
+                            &ssh_task_id,
+                            Some(BackgroundTaskStatus::Cancelled),
+                            None,
+                            Some(Some("cancelled".to_string())),
+                            Some(msg.clone()),
+                            None,
+                            sink,
+                        );
+                    } else {
+                        self.track_ssh_finish(&ssh_task_id, &result, sink);
+                    }
+                    return result;
                 }
-                AskOutcome::Approved { .. } => None,
-                AskOutcome::Denied { error, .. } => Some(error),
-                AskOutcome::Cancelled => Some(stopped_before_running()),
-            };
-            if let Some(err) = refused {
-                let result = Err(err);
-                if let Err(AppError::Cancelled(msg)) = &result {
-                    self.background_tracker.update_task(
-                        &ssh_task_id,
-                        Some(BackgroundTaskStatus::Cancelled),
-                        None,
-                        Some(Some("cancelled".to_string())),
-                        Some(msg.clone()),
-                        None,
-                        sink,
-                    );
-                } else {
-                    self.track_ssh_finish(&ssh_task_id, &result, sink);
-                }
-                return result;
+                self.background_tracker.update_task(
+                    &ssh_task_id,
+                    None,
+                    None,
+                    Some(Some("running".to_string())),
+                    Some(format!("Executing on {}", profile.alias)),
+                    None,
+                    sink,
+                );
             }
-            self.background_tracker.update_task(
-                &ssh_task_id,
-                None,
-                None,
-                Some(Some("running".to_string())),
-                Some(format!("Executing on {}", profile.alias)),
-                None,
-                sink,
-            );
-        }
 
-        let exec_res = self
-            .ssh
-            .execute_command_for_conversation(
-                req.conversation_id.as_deref(),
-                &req.profile_id,
-                &req.command,
-                DEFAULT_STORED_OUTPUT_INLINE_CHARS,
-                Some(cancel_rx.clone()),
-            )
-            .await;
-        let final_res = self
-            .run_with_host_key_trust(exec_res, &profile.alias, &conv_id, sink, || {
-                self.ssh.execute_command_for_conversation(
+            let exec_res = self
+                .ssh
+                .execute_command_for_conversation(
                     req.conversation_id.as_deref(),
                     &req.profile_id,
                     &req.command,
                     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
-                    Some(cancel_rx),
+                    Some(cancel_rx.clone()),
                 )
-            })
-            .await;
-        self.track_ssh_finish(&ssh_task_id, &final_res, sink);
-        final_res
+                .await
+                .and_then(|result| {
+                    let changed = drivers::ssh::is_changed_host_key_error(&result.stderr);
+                    let unknown = drivers::ssh::is_unknown_host_key_error(&result.stderr);
+                    if result.exit_code == 255 && (changed || unknown) {
+                        Err(AppError::Ssh(result.stderr))
+                    } else {
+                        Ok(result)
+                    }
+                });
+            let final_res = self
+                .run_with_host_key_trust(
+                    exec_res,
+                    &profile.alias,
+                    &conv_id,
+                    Some(cancel_rx.clone()),
+                    sink,
+                    || {
+                        self.ssh.execute_command_for_conversation(
+                            req.conversation_id.as_deref(),
+                            &req.profile_id,
+                            &req.command,
+                            DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+                            Some(cancel_rx),
+                        )
+                    },
+                )
+                .await;
+            self.track_ssh_finish(&ssh_task_id, &final_res, sink);
+            final_res
+        };
+        tokio::pin!(execution);
+        tokio::select! {
+            biased;
+            _ = async {
+                match parent_cancel.as_mut() {
+                    Some(cancel) => { let _closed = cancel.wait_for(|value| *value).await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                let _cancelled = self.background_tracker.prepare_cancel(&ssh_task_id);
+                execution.await
+            }
+            result = &mut execution => result,
+        }
     }
 }

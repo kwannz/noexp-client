@@ -260,7 +260,7 @@ define_commands! {
         conversation_id: String,
         /// `/compact [instructions]`: extra focus for the summary (pi `customInstructions`).
         #[serde(default)] #[ts(optional = nullable)] instructions: Option<String>,
-    } => |ctx, sink| ctx.pi.compact_conversation(&conversation_id, instructions.as_deref(), sink).await?;
+    } => |ctx, sink| ctx.pi.compact_conversation(&conversation_id, instructions.as_deref(), Some(ctx.build_ssh_bridge_callback()), sink).await?;
     #[serde(rename_all = "camelCase")] direct "cancel_compaction", CancelCompaction { conversation_id: String } => |ctx| ctx.pi.cancel_compaction(&conversation_id);
     #[serde(rename_all = "camelCase")] direct "delete_conversation", DeleteConversation { conversation_id: String } => |ctx| ctx.delete_conversation(&conversation_id).await?;
     #[serde(rename_all = "camelCase")] blocking "get_conversation_tree", GetConversationTree { conversation_id: String } => |ctx| ctx.get_conversation_tree(&conversation_id)?;
@@ -566,7 +566,7 @@ define_commands! {
         #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>,
         content: String,
         #[serde(default)] #[ts(optional = nullable)] queued_message_id: Option<String>,
-    } => |ctx, sink| UntypedJson(ctx.pi.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink).await?);
+    } => |ctx, sink| UntypedJson(ctx.pi.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), Some(ctx.build_ssh_bridge_callback()), sink).await?);
     direct "get_computer_status", GetComputerStatus => |ctx| ctx.desktop_driver()?.status().await?, desktop_only;
     #[serde(rename_all = "camelCase")] direct "list_computer_windows", ListComputerWindows {
         #[serde(default)] #[ts(optional = nullable)] app: Option<String>,

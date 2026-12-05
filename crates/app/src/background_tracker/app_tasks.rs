@@ -258,13 +258,14 @@ impl AppContext {
         (wrapped, root_run_id)
     }
 
-    fn build_ssh_bridge_callback(&self) -> crate::pi::bridge::SshExecCallback {
+    pub(crate) fn build_ssh_bridge_callback(&self) -> crate::pi::bridge::SshExecCallback {
         let ctx = self.clone();
-        Arc::new(move |req, sink| {
+        Arc::new(move |req, sink, cancel_rx| {
             let ctx = ctx.clone();
             Box::pin(async move {
                 Ok(serde_json::to_value(
-                    ctx.execute_ssh_command(req, sink.as_ref()).await?,
+                    ctx.execute_ssh_command_with_cancel(req, Some(cancel_rx), sink.as_ref())
+                        .await?,
                 )?)
             })
         })

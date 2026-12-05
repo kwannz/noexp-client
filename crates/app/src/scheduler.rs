@@ -245,10 +245,12 @@ pub async fn execute_schedule_job_with_timeout(
             direct_delegations: Vec::new(),
             preload_skills: Vec::new(),
         };
-        let started_run = match ctx
-            .pi
-            .spawn_send_message_gated(req, None, None, capture_sink)
-        {
+        let started_run = match ctx.pi.spawn_send_message_gated(
+            req,
+            None,
+            Some(ctx.build_ssh_bridge_callback()),
+            capture_sink,
+        ) {
             Ok((started, gate)) => {
                 gate.release();
                 started

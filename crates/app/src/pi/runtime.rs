@@ -691,6 +691,7 @@ impl PiRuntime {
         &self,
         conversation_id: &str,
         instructions: Option<&str>,
+        ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<ConversationTreeView> {
         let mut pending_done: Vec<watch::Receiver<bool>> = lock_std(&self.inner.active_runs)
@@ -730,7 +731,7 @@ impl PiRuntime {
             .await;
         drop(compaction_guard);
         if res.is_ok() {
-            let _dispatched = self.dispatch_next_queued_if_ready(conversation_id, sink);
+            let _dispatched = self.dispatch_next_queued_if_ready(conversation_id, ssh_cb, sink);
         }
         res
     }
