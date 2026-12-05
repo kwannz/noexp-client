@@ -204,7 +204,9 @@ fn a_stdin_writer_still_blocked_after_exit_is_reported_not_dropped() {
     // without reading, so the 1 MiB write stays blocked past the drain grace.
     let spec = ProcessSpec::new("/bin/sh")
         .arg("-c")
-        .arg("sleep 5 <&0 >/dev/null 2>&1 & echo $! > \"$1\"; exit 0")
+        // dash redirects fd 0 for asynchronous commands before applying their redirections.
+        // Preserve the actual input pipe on fd 3 so both dash and bash keep it open.
+        .arg("exec 3<&0; sleep 5 <&3 >/dev/null 2>&1 & echo $! > \"$1\"; exit 0")
         .arg("sh")
         .arg(&pid_file)
         .stdin_bytes(vec![b'x'; UNREAD_STDIN_BYTES]);
