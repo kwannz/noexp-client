@@ -3076,3 +3076,12 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：APP-QA-BENCH-01 第二轮全量应用验收。CDP 窗口变更确认早于布局与 xterm 下一帧适配，旧验收把会话控件引起的尺寸变化误认作窗口缩放已经完成。诊断记录显示捕获 41×67，而随后真实网格、驱动与 stty 均为 31×56，见 `second-final-run/pty-resize-observation.json`。
 
 将键盘回归扩展为十轮真实缩放，先失败于 `baseline/pty-resize-red.log`。尺寸观测等待实际动画帧完成，比较紧邻缩放前的会话尺寸，再要求网格与驱动一致；随后仍严格比较 stty 的两维结果。未延迟 READY 后首批键盘输入，没有删除断言或放宽阈值。十轮回归通过，见 `pty-resize-green.log`。
+
+
+<a id="app-qa-pty-ready-01"></a>
+
+### APP-QA-PTY-READY-01：审批前尺寸同步误报终端已经结束
+
+来源：APP-QA-BENCH-01 真实 PTY 十轮验收中的界面诊断。发起执行即写入前端 running 历史，但真实进程仍在等待 AskGate 批准；启动/布局 effect 此时发送 resize_terminal，后端正确拒绝不存在的 PTY，界面却残留“终端已结束”提示。
+
+新增真实浏览器审批回归，实际保持请求待批并确认没有会话，原实现发送尺寸命令导致失败，见 `baseline/pty-ready-red.log`。尺寸同步以实际 session 存在为条件，session 就绪时主动同步当前网格；不改后台权限、不隐藏服务错误、不延迟 READY 后键盘输入。审批后真实 shell 输出、尺寸同步与 Stop 回收，以及十轮键盘回归通过，见 `pty-ready-green.log`；默认应用验收纳入此用例。

@@ -36,8 +36,9 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
   const entry = entries.find((item) => item.execId === selected);
   const accepting = entry ? entry.status === "running" && entry.manualControl !== "cancelling" : Boolean(active);
   const running = accepting || Boolean(entry?.manualControl);
-  const inputState = useRef({ selected, accepting, remote });
-  inputState.current = { selected, accepting, remote };
+  const resizable = accepting && Boolean(active);
+  const inputState = useRef({ selected, accepting, resizable, remote });
+  inputState.current = { selected, accepting, resizable, remote };
 
   useEffect(() => {
     let disposed = false;
@@ -93,7 +94,7 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
       });
       resize = current.onResize((size) => {
         const state = inputState.current;
-        if (state.selected && state.accepting) void ipc.resizeTerminal(state.selected, size).catch(setError);
+        if (state.selected && state.resizable) void ipc.resizeTerminal(state.selected, size).catch(setError);
       });
       fit.fit();
       setReady((value) => value + 1);
@@ -103,8 +104,8 @@ export function InteractiveTerminal({ conversationId, cwd, className, onClose }:
 
   useEffect(() => {
     const terminal = emulator.current;
-    if (terminal && selected && accepting) void ipc.resizeTerminal(selected, { rows: terminal.rows, cols: terminal.cols }).catch(setError);
-  }, [selected, accepting, ready]);
+    if (terminal && selected && resizable) void ipc.resizeTerminal(selected, { rows: terminal.rows, cols: terminal.cols }).catch(setError);
+  }, [selected, resizable, ready]);
 
   useEffect(() => {
     const terminal = emulator.current;

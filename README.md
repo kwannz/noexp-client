@@ -1,5 +1,7 @@
 # noexp
 
+Terminal resize begins after the backend confirms a live session; pending approval no longer produces a misleading stopped-session error. [APP-QA-PTY-READY-01](docs/fix-ledger.md#app-qa-pty-ready-01)
+
 PTY benchmark measurements wait for viewport layout and terminal fitting before comparing actual shell dimensions. [APP-QA-RESIZE-MEASURE-01](docs/fix-ledger.md#app-qa-resize-measure-01)
 
 Application regressions reuse the existing isolated browser-context pool when the test runner provides it. Standalone benchmarks still open fresh browser profiles; terminal size checks align the rendered grid with the actual PTY before comparing `stty`. [APP-QA-HARNESS-02](docs/fix-ledger.md#app-qa-harness-02)
