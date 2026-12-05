@@ -3489,3 +3489,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-WS-NOTICE-CONTRACT-01：WS 降级代理契约逐字验证合入后的统一通知
 
 来源：PE10-INTEGRATION-01。完整 Rust 测试复现三路合入后的预期文本冲突：WS-LIVE-FIX-01 将通知扩展为适用于升级失败与零进展断流的通用正文，BENCH-100-WS-01 代理测试仍期待只提升级失败的旧正文。仅更新该完整预期字符串，保留 NET-015、通知顺序、事件数量、HTTP/WS 状态一致性、禁止重试及零秘密泄漏断言；真实套接字代理用例 5/5 通过。三份指定不可变契约未修改。
+
+
+<a id="pe10-dependency-01"></a>
+
+### PE10-DEPENDENCY-01：主机名复用现有系统库，移除 drivers 的 gethostname 直接依赖
+
+来源：PE10-INTEGRATION-01。保持原有主机名清理与设备建议行为，Unix 复用 rustix uname，Windows 复用 windows-sys GetComputerNameExW；失败记录 ACC-041 与修复动作，不新增系统库依赖。真实 uname 对照、五目标 drivers 测试编译的 -D warnings，以及包含 official 和 gray 的完整 pnpm test 均通过后才提交。仅删除一条直接依赖边：gethostname 仍由 x11rb 间接使用；dunce 和 glob 因既有 Windows 路径安全与匹配语义保留，不声称包总数减少。

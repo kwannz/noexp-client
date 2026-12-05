@@ -1,5 +1,7 @@
 # noexp
 
+主机名复用现有系统库，移除 drivers 的 gethostname 直接依赖。[PE10-DEPENDENCY-01](docs/fix-ledger.md#pe10-dependency-01)
+
 WS 降级代理契约逐字验证合入后的统一通知。[PE10-WS-NOTICE-CONTRACT-01](docs/fix-ledger.md#pe10-ws-notice-contract-01)
 
 SSH 取消回归等待两个真实命令启动并验证停止回执。[PE10-SSH-READY-01](docs/fix-ledger.md#pe10-ssh-ready-01)
