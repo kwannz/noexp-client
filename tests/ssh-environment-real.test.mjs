@@ -1,6 +1,6 @@
-// SSH-01-UI: the environment switcher, remote Files, remote Terminal and port forwards, driven
-// through the real frontend stores and components against the real Rust server and a temporary
-// loopback sshd (tests/helpers/localSshd.mjs). Nothing between the UI code and OpenSSH is replaced.
+// 职责：通过真实前端 store、组件与浏览器验证 SSH 环境、转发及失败后恢复。
+// 边界与依赖：真实 Rust server 与临时本机 sshd，不替换 UI 到 OpenSSH 之间的实现。
+// 核心不变量：状态来自实际连接；未确认关闭不得删除主机或丢失再次断开的入口。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -300,6 +300,38 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       updated = await ssh().cancelForward(host().id, moved.localPort, remotePort);
       assert.equal(updated.forwards.length, 1);
       assert.equal(await refuses(moved.localPort), true, "a cancelled forward refuses connections");
+    });
+
+    await t.test("failed cleanup keeps Disconnect reachable and refuses Delete until the real master resumes", async (st) => {
+      if (process.platform !== "darwin") return st.skip("Native macOS lsof identifies this test-owned forward; other platforms use the Rust ownership regression");
+      const profileId = host().id;
+      const port = host().forwards[0].localPort;
+      assert.equal(await get(port), "remote app says hi");
+      const owners = execFileSync("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }).trim().split(/\s+/).map(Number);
+      assert.equal(owners.length, 1, "the real forward has exactly one native process owner");
+      const master = owners[0];
+      assert.ok(Number.isInteger(master) && master > 0);
+      process.kill(master, "SIGSTOP");
+      try {
+        await assert.rejects(ssh().disconnect(profileId), /Cannot confirm SSH master/);
+        await until(() => host()?.state === "failed", "failed cleanup must reach the frontend");
+        const panel = render(ui.RemoteHostPanel, { host: host(), onOpenPreview() {} });
+        assert.match(panel, /Disconnect<\/button>/, "a failed host still offers Disconnect");
+        assert.equal(host().forwards[0].localPort, port);
+        await assert.rejects(ssh().remove(profileId), /Cannot confirm SSH master/);
+        assert.ok((await ipc.listSshProfiles()).some((entry) => entry.id === profileId), "backend deletion preserves the live host");
+        assert.equal(host().id, profileId, "failed deletion keeps the frontend entry");
+        await assert.rejects(ssh().bind(conversation.id, null), /Cannot confirm SSH master/, "releasing the last binding also attempts cleanup for Failed");
+      } finally {
+        process.kill(master, "SIGCONT");
+      }
+      const stopped = await ssh().disconnect(profileId);
+      assert.equal(stopped.state, "stopped");
+      assert.equal(await refuses(port), true, "retry closes the actual forward");
+      // Restore the real connection for the following local-binding release check.
+      await ssh().bind(conversation.id, profileId);
+      await ssh().connect(profileId, true);
+      await ssh().addForward(profileId, port, remotePort);
     });
 
     await t.test("switching the conversation back to local releases the host and its forwards", async () => {

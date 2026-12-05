@@ -2,6 +2,8 @@
 
 SSH disconnect confirms actual local master exit before reporting completion. An unconfirmed shutdown retains its control socket and forwarding records for retry and reports failure. [SSH-CLOSE-01](docs/fix-ledger.md#ssh-close-01) records the real suspended-process regression and the separate unresolved intermittent test observation.
 
+Failed SSH connections keep their Disconnect control. Deletion first cancels and awaits active commands, then confirms cleanup before removing the saved host. Application exit bounds each owned master’s control request and termination wait; native identity checks prevent stale owners from closing replacement connections. [SSH-OWNED-01](docs/fix-ledger.md#ssh-owned-01) records macOS regression evidence and untested native platforms.
+
 New profiles persist the kernel’s YOLO default. Reopening a profile preserves the permission mode the user saved.
 
 Type `/undo` or `/redo` alone in the composer to restore the turn and its files. Successful changes refresh chat and Review; failures retain the draft. Phase 9 adds shared-kernel undo/redo commands with a durable recovery log, plus per-hunk acceptance and rejection in Review. Accept stages the selected hunk; reject restores its content. Safety snapshots do not change the automatic review base. Existing turn filters remain available. Interrupted history operations recover before the app opens; unavailable workspaces fail visibly. Automatic undo requires a checkpoint explicitly linked to a writing turn; older turns without that link must use explicit checkpoint restoration. Read-only turns preserve the current files. [P9-UNDO](docs/fix-ledger.md#p9-undo) documents the protocol and runtime tests.

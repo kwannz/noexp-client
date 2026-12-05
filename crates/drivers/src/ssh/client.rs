@@ -2,7 +2,7 @@
 //! 边界与依赖：所有子进程经过统一 process 入口，复用远端任务与主连接清理登记。
 //! 核心不变量：断开必须确认本地主连接结束，失败保留可重试的控制能力。
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -99,7 +99,7 @@ struct MasterCleanupGuard {
     binary: String,
     socket_dir: PathBuf,
     config_path: Option<PathBuf>,
-    active_aliases: Mutex<HashSet<String>>,
+    active_aliases: Mutex<HashMap<String, Option<super::master::OwnedMaster>>>,
     jobs: RemoteJobs,
 }
 
@@ -150,12 +150,15 @@ impl MasterCleanupGuard {
         }
     }
 
-    fn track(&self, alias: &str) {
+    fn track(&self, alias: &str, owner: Option<super::master::OwnedMaster>) {
         let mut guard = self
             .active_aliases
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.insert(alias.to_string());
+        let entry = guard.entry(alias.to_string()).or_insert(None);
+        if owner.is_some() {
+            *entry = owner;
+        }
     }
 
     fn untrack(&self, alias: &str) {
@@ -172,38 +175,74 @@ impl Drop for MasterCleanupGuard {
         if !platform_supports_control_master() {
             return;
         }
-        let aliases: Vec<String> = {
+        let aliases: Vec<_> = {
             let mut guard = self
                 .active_aliases
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             guard.drain().collect()
         };
-        for alias in aliases {
+        for (alias, owner) in aliases {
             let sock = control_socket_path_for(&self.socket_dir, &alias);
-            let spec = ProcessSpec::new(&self.binary)
-                .args(["-O", "exit", "-S"])
-                .arg(&sock)
-                .arg("--")
-                .arg(&alias);
-            if let Err(err) = process::run_blocking(spec, None) {
-                tracing::debug!(
-                    module = "SSH",
-                    code = "SSH-014",
-                    alias = %alias,
-                    error = %err,
-                    "Best-effort ssh -O exit failed during executor drop"
-                );
-            }
-            if sock.exists() {
-                if let Err(err) = fs::remove_file(&sock) {
-                    tracing::debug!(
+            let Some(owner) = owner else {
+                if sock.exists() {
+                    tracing::error!(
                         module = "SSH",
                         code = "SSH-014",
-                        socket = %sock.display(),
-                        error = %err,
-                        "Best-effort socket removal failed during executor drop"
+                        alias = %alias,
+                        "SSH master identity was not established; retained its control socket without signaling an unknown process"
                     );
+                }
+                continue;
+            };
+            match owner.is_current(&sock) {
+                Ok(true) => {
+                    let spec = ProcessSpec::new(&self.binary)
+                        .args(["-O", "exit", "-S"])
+                        .arg(&sock)
+                        .arg("--")
+                        .arg(&alias);
+                    if let Err(err) = process::run_blocking(spec, Some(Duration::from_millis(500)))
+                    {
+                        tracing::debug!(
+                            module = "SSH",
+                            code = "SSH-014",
+                            alias = %alias,
+                            error = %err,
+                            "Bounded ssh -O exit failed during executor drop"
+                        );
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::error!(
+                        module = "SSH",
+                        code = "SSH-014",
+                        alias = %alias,
+                        error = %error,
+                        "Cannot inspect SSH master ownership during cleanup"
+                    );
+                    continue;
+                }
+            }
+            match owner.finish_shutdown(&sock) {
+                Ok(true) => {
+                    tracing::warn!(
+                        module = "SSH",
+                        code = "SSH-014",
+                        alias = %alias,
+                        "Terminated the owned SSH master after its control exit did not finish"
+                    )
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::error!(
+                        module = "SSH",
+                        code = "SSH-014",
+                        alias = %alias,
+                        error = %error,
+                        "Could not confirm owned SSH master cleanup"
+                    )
                 }
             }
         }
@@ -270,7 +309,7 @@ impl SystemSshExecutor {
             binary: bin.clone(),
             socket_dir: socket_dir.clone(),
             config_path: config_path.clone(),
-            active_aliases: Mutex::new(HashSet::new()),
+            active_aliases: Mutex::new(HashMap::new()),
             jobs: RemoteJobs::default(),
         });
         Self {
@@ -284,6 +323,31 @@ impl SystemSshExecutor {
 
     pub fn socket_dir(&self) -> &Path {
         &self.socket_dir
+    }
+
+    async fn track_master(&self, alias: &str) -> AppResult<()> {
+        let socket = control_socket_path_for(&self.socket_dir, alias);
+        {
+            let aliases = self
+                .cleanup
+                .active_aliases
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if let Some(Some(owner)) = aliases.get(alias) {
+                if owner.is_current(&socket)? {
+                    return Ok(());
+                }
+            }
+        }
+        self.cleanup.track(alias, None);
+        let owner = super::master::OwnedMaster::capture(
+            &self.binary,
+            &self.build_control_args("check", alias),
+            &socket,
+        )
+        .await?;
+        self.cleanup.track(alias, owner);
+        Ok(())
     }
 
     /// Runs one short local `ssh` invocation (`-O forward|cancel`, `-G`) under the probe timeout.
@@ -542,7 +606,6 @@ impl SshDriver for SystemSshExecutor {
 
         if out.exit_code == 0 {
             if platform_supports_control_master() {
-                self.cleanup.track(&host.alias);
                 Ok(SshHostState::Connected)
             } else {
                 Ok(SshHostState::DirectAvailable)
@@ -708,7 +771,7 @@ impl SshDriver for SystemSshExecutor {
         };
 
         if use_mux && output.status.success() {
-            self.cleanup.track(&host.alias);
+            self.track_master(&host.alias).await?;
         }
 
         let duration_ms = started.elapsed().as_millis() as u64;

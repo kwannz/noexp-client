@@ -1,12 +1,13 @@
 //! 职责：OpenSSH 连接状态机（`Disconnected`/`Connecting`/`Connected`/`Reconnecting`/`Failed`/`Stopped`）、指数退避常量与端口转发运行态注册表。
 //! 边界与依赖：位于 `crates/core/src/tools`（Layer 1），仅依赖 `kernel`、`tokio::sync::watch` 与标准库并发原语。
-//! 核心不变量/约束：同一主机至多运行一个重连任务；用户主动断开进入 `Stopped` 后终止重连并清空转发列表。
+//! 核心不变量：每主机生命周期操作串行；断开取消重连，删除保留排队者共用的门禁。
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use tokio::sync::watch;
 
+use super::ssh_commands::CommandGroup;
 use kernel::{SshHostState, SshPortForward};
 
 pub const SSH_RECONNECTING_ERROR_MESSAGE: &str = "连接中断，正在重连";
@@ -58,6 +59,7 @@ struct HostRuntimeEntry {
     forwards: Vec<SshPortForward>,
     last_error: Option<String>,
     cancel_reconnect: Option<watch::Sender<bool>>,
+    commands: Arc<CommandGroup>,
 }
 
 impl Default for HostRuntimeEntry {
@@ -67,6 +69,7 @@ impl Default for HostRuntimeEntry {
             forwards: Vec::new(),
             last_error: None,
             cancel_reconnect: None,
+            commands: Arc::default(),
         }
     }
 }
@@ -82,6 +85,7 @@ impl HostRuntimeEntry {
 #[derive(Default)]
 pub struct SshRuntimeRegistry {
     hosts: Mutex<HashMap<String, HostRuntimeEntry>>,
+    lifecycle: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 impl SshRuntimeRegistry {
@@ -90,6 +94,24 @@ impl SshRuntimeRegistry {
     }
     fn lock(&self) -> MutexGuard<'_, HashMap<String, HostRuntimeEntry>> {
         self.hosts.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    pub(super) async fn lock_profile(&self, profile_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut gates = self.lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            match gates.get(profile_id).and_then(Weak::upgrade) {
+                Some(gate) => gate,
+                None => {
+                    let gate = Arc::new(tokio::sync::Mutex::new(()));
+                    gates.insert(profile_id.into(), Arc::downgrade(&gate));
+                    gate
+                }
+            }
+        };
+        gate.lock_owned().await
+    }
+    pub(super) fn commands(&self, profile_id: &str) -> Arc<CommandGroup> {
+        Arc::clone(&self.lock().entry(profile_id.into()).or_default().commands)
     }
     pub fn snapshot(&self, profile_id: &str) -> SshHostRuntimeSnapshot {
         match self.lock().get(profile_id) {
@@ -109,6 +131,7 @@ impl SshRuntimeRegistry {
         let mut g = self.lock();
         let e = g.entry(profile_id.into()).or_default();
         e.cancel();
+        e.commands.reopen();
         (e.state, e.last_error) = (SshConnectionState::Connecting, None);
     }
     pub fn mark_connected(&self, profile_id: &str) -> Vec<SshPortForward> {
@@ -192,6 +215,26 @@ impl SshRuntimeRegistry {
 mod tests {
     use super::*;
     use crate::tools::backoff::exponential_backoff;
+
+    #[tokio::test]
+    async fn deleted_hosts_release_runtime_records_and_unused_profile_gates() {
+        let registry = SshRuntimeRegistry::new();
+        for number in 0..32 {
+            let id = format!("deleted-{number}");
+            let gate = registry.lock_profile(&id).await;
+            assert!(
+                registry.lock().is_empty(),
+                "a missing profile allocated runtime data"
+            );
+            registry.mark_connected(&id);
+            registry.remove_host(&id);
+            assert!(registry.lock().is_empty(), "deletion retained runtime data");
+            drop(gate);
+        }
+        let gates = registry.lifecycle.lock().unwrap();
+        assert_eq!(gates.len(), 1, "expired profile gates accumulated");
+        assert!(gates.values().all(|gate| gate.upgrade().is_none()));
+    }
 
     #[test]
     fn reconnect_backoff_schedule_doubles_and_caps_at_30s() {

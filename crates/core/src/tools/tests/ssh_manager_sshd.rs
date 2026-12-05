@@ -17,6 +17,15 @@ use store::SqliteStore;
 use super::SshManager;
 use crate::tools::ssh_reconnect::SSH_RECONNECTING_ERROR_MESSAGE;
 
+struct Resume(u32);
+impl Drop for Resume {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("kill")
+            .args(["-CONT", &self.0.to_string()])
+            .status();
+    }
+}
+
 /// A loopback echo server standing in for a service on the remote host (the remote is this machine).
 fn start_echo_service() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind echo service");
@@ -39,14 +48,6 @@ fn start_echo_service() -> u16 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_local_disconnect_preserves_forward_state_and_reports_failure() {
-    struct Resume(u32);
-    impl Drop for Resume {
-        fn drop(&mut self) {
-            let _ = std::process::Command::new("kill")
-                .args(["-CONT", &self.0.to_string()])
-                .status();
-        }
-    }
     let dir = tempfile::tempdir().unwrap();
     let server = LocalSshd::start(dir.path());
     let store = Arc::new(
@@ -82,14 +83,22 @@ async fn failed_local_disconnect_preserves_forward_state_and_reports_failure() {
     let result = mgr.disconnect_profile(&host.id).await;
     let report = emitted.lock().unwrap().last().cloned().unwrap();
     let still_accepts = TcpStream::connect(("127.0.0.1", active.forwards[0].local_port)).is_ok();
+    let deleted = mgr.delete_profile(&host.id).await;
+    let retained = mgr.get_profile(&host.id).await.is_ok();
     drop(paused);
-    mgr.disconnect_profile(&host.id).await.unwrap();
+    server.executor().disconnect(&server.host()).await.unwrap();
     assert!(result.is_err());
     assert!(still_accepts);
+    assert!(
+        deleted.is_err(),
+        "deletion discarded the live SSH connection after failed cleanup"
+    );
+    assert!(retained, "failed deletion removed the saved host");
     assert_eq!(report.state, SshHostState::Failed);
     assert_eq!(report.forwards, active.forwards);
     assert!(report.last_error.is_some());
     assert!(TcpStream::connect(("127.0.0.1", active.forwards[0].local_port)).is_err());
+    assert!(mgr.delete_profile(&host.id).await.unwrap());
 }
 
 fn free_port() -> u16 {
@@ -387,4 +396,214 @@ async fn disconnect_that_cannot_confirm_remote_commands_stopped_tells_the_user()
         server.master_pid().is_none(),
         "the connection is still closed"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_serializes_explicit_connect_and_forward_before_removing_the_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = LocalSshd::start(dir.path());
+    let store: Arc<dyn Store> = Arc::new(
+        SqliteStore::open_with_secret_mode(
+            dir.path().join("app.db"),
+            store::SecretBackendMode::File,
+        )
+        .unwrap(),
+    );
+    let mgr = SshManager::new(Arc::clone(&store), Arc::new(server.executor()));
+    let host = mgr.save_profile(&server.host()).await.unwrap();
+    mgr.connect_profile(&host.id, true).await.unwrap();
+    let master = server.master_pid().unwrap();
+    assert!(std::process::Command::new("kill")
+        .args(["-STOP", &master.to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let paused = Resume(master);
+    let deleting = {
+        let mgr = mgr.clone();
+        let id = host.id.clone();
+        tokio::spawn(async move { mgr.delete_profile(&id).await })
+    };
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while mgr.runtime.snapshot(&host.id).state.to_host_state() != SshHostState::Stopped {
+        assert!(Instant::now() < deadline, "deletion did not begin cleanup");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let connecting = {
+        let mgr = mgr.clone();
+        let id = host.id.clone();
+        tokio::spawn(async move { mgr.connect_profile(&id, false).await })
+    };
+    let forwarding = {
+        let mgr = mgr.clone();
+        let id = host.id.clone();
+        tokio::spawn(async move { mgr.add_port_forward(&id, 0, 9).await })
+    };
+    let commanding = {
+        let mgr = mgr.clone();
+        let id = host.id.clone();
+        tokio::spawn(async move {
+            mgr.execute_command_for_conversation(None, &id, "printf late", 100, None)
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(75)).await;
+    let unchanged_during_cleanup = store.get_ssh_profile(&host.id).unwrap().read_only_mode;
+    drop(paused);
+    let deleted = deleting.await.unwrap();
+    let connected = connecting.await.unwrap();
+    let forwarded = forwarding.await.unwrap();
+    let commanded = commanding.await.unwrap();
+    let leftover_master = server.master_pid();
+    // Capture the real outcome before fixture cleanup, including any replacement master.
+    let cleanup = server.executor().disconnect(&server.host()).await;
+    assert!(cleanup.is_ok(), "cleanup: {cleanup:?}");
+    assert!(unchanged_during_cleanup, "Connect changed the profile while Delete owned cleanup: deleted={deleted:?}, connected={connected:?}, forwarded={forwarded:?}, leftover={leftover_master:?}");
+    assert!(deleted.unwrap());
+    assert!(
+        matches!(connected, Err(kernel::AppError::NotFound(_))),
+        "{connected:?}"
+    );
+    assert!(
+        matches!(forwarded, Err(kernel::AppError::NotFound(_))),
+        "{forwarded:?}"
+    );
+    assert!(
+        matches!(commanded, Err(kernel::AppError::NotFound(_))),
+        "{commanded:?}"
+    );
+    assert!(leftover_master.is_none(), "deleted host left a live master");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_cancels_parallel_commands_and_awaits_their_actual_remote_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = LocalSshd::start(dir.path());
+    let store: Arc<dyn Store> = Arc::new(
+        SqliteStore::open_with_secret_mode(
+            dir.path().join("app.db"),
+            store::SecretBackendMode::File,
+        )
+        .unwrap(),
+    );
+    let mgr = SshManager::new(store, Arc::new(server.executor()));
+    let host = mgr.save_profile(&server.host()).await.unwrap();
+    mgr.connect_profile(&host.id, true).await.unwrap();
+    let mut runs = Vec::new();
+    let mut pidfiles = Vec::new();
+    for index in 0..2 {
+        let pidfile = dir.path().join(format!("running-{index}.pid"));
+        let command = format!("echo $$ > '{}'; exec sleep 60", pidfile.display());
+        pidfiles.push(pidfile);
+        let (mgr, id) = (mgr.clone(), host.id.clone());
+        runs.push(tokio::spawn(async move {
+            mgr.execute_command_for_conversation(None, &id, &command, 100, None)
+                .await
+        }));
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !pidfiles.iter().all(|file| file.exists()) {
+        assert!(
+            Instant::now() < deadline,
+            "commands could not run concurrently"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let pids: Vec<u32> = pidfiles
+        .iter()
+        .map(|file| {
+            std::fs::read_to_string(file)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    assert!(pids.iter().all(|pid| local_sshd::process_running(*pid)));
+    assert!(
+        tokio::time::timeout(Duration::from_secs(4), mgr.delete_profile(&host.id))
+            .await
+            .unwrap()
+            .unwrap()
+    );
+    let mut outcomes = Vec::new();
+    for run in runs {
+        outcomes.push(
+            tokio::time::timeout(Duration::from_secs(1), run)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    assert!(
+        pids.iter().all(|pid| !local_sshd::process_running(*pid)),
+        "delete returned before remote processes exited"
+    );
+    assert!(server.master_pid().is_none());
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, Err(kernel::AppError::Cancelled(_)))),
+        "Delete did not cancel the active commands: {outcomes:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aborted_command_waiter_is_drained_before_disconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = LocalSshd::start(dir.path());
+    let store: Arc<dyn Store> = Arc::new(
+        SqliteStore::open_with_secret_mode(
+            dir.path().join("app.db"),
+            store::SecretBackendMode::File,
+        )
+        .unwrap(),
+    );
+    let mgr = SshManager::new(store, Arc::new(server.executor()));
+    let host = mgr.save_profile(&server.host()).await.unwrap();
+    mgr.connect_profile(&host.id, true).await.unwrap();
+    let pidfile = dir.path().join("aborted.pid");
+    let command = format!("echo $$ > '{}'; exec sleep 60", pidfile.display());
+    let run = {
+        let (mgr, id) = (mgr.clone(), host.id.clone());
+        tokio::spawn(async move {
+            mgr.execute_command_for_conversation(None, &id, &command, 100, None)
+                .await
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !pidfile.exists() {
+        assert!(Instant::now() < deadline, "remote command did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let pid: u32 = std::fs::read_to_string(pidfile)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(local_sshd::process_running(pid));
+    run.abort();
+    assert!(run.await.unwrap_err().is_cancelled());
+    let master = server.master_pid().unwrap();
+    assert!(std::process::Command::new("kill")
+        .args(["-STOP", &master.to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let paused = Resume(master);
+    let failed = mgr.disconnect_profile(&host.id).await.unwrap_err();
+    assert_ne!(
+        failed.code(),
+        "SSH-033",
+        "local shutdown is still unconfirmed"
+    );
+    drop(paused);
+    let result = mgr.disconnect_profile(&host.id).await;
+    assert_eq!(
+        result.unwrap_err().code(),
+        "SSH-033",
+        "dropped callers cannot confirm remote completion"
+    );
+    assert!(!local_sshd::process_running(pid));
+    assert!(server.master_pid().is_none());
 }

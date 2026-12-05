@@ -60,8 +60,8 @@ impl SshManager {
         id: &str,
         remote_dir: Option<&str>,
     ) -> AppResult<SshHostSummary> {
-        let mut cfg = self.store.get_ssh_profile(id)?;
-        cfg.remote_dir = match remote_dir.map(str::trim).filter(|d| !d.is_empty()) {
+        let cfg = self.store.get_ssh_profile(id)?;
+        let resolved_dir = match remote_dir.map(str::trim).filter(|d| !d.is_empty()) {
             None => None,
             Some(dir) => {
                 let (code, stdout, stderr) = self
@@ -82,6 +82,9 @@ impl SshManager {
                 Some(resolved.to_string())
             }
         };
+        let _lifecycle = self.runtime.lock_profile(id).await;
+        let mut cfg = self.store.get_ssh_profile(id)?;
+        cfg.remote_dir = resolved_dir;
         let summary = self
             .build_summary(self.store.save_ssh_profile(&cfg)?, None, false)
             .await;

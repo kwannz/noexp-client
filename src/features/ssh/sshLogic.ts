@@ -18,7 +18,7 @@ const SSH_STATE_META: Record<SshHostState, SshStatePresentation> = {
   connected: { tone: "emerald", labelKey: "ssh.status.connected", showConnectButton: false, showDisconnectButton: true, isDirectAvailable: false },
   connecting: { tone: "cool", labelKey: "ssh.status.connecting", showConnectButton: false, showDisconnectButton: false, isDirectAvailable: false },
   reconnecting: { tone: "warm", labelKey: "ssh.status.reconnecting", showConnectButton: false, showDisconnectButton: true, isDirectAvailable: false },
-  failed: { tone: "danger", labelKey: "ssh.status.failed", showConnectButton: true, showDisconnectButton: false, isDirectAvailable: false },
+  failed: { tone: "danger", labelKey: "ssh.status.failed", showConnectButton: true, showDisconnectButton: true, isDirectAvailable: false },
   stopped: { tone: "neutral", labelKey: "ssh.status.stopped", showConnectButton: true, showDisconnectButton: false, isDirectAvailable: false },
   direct_available: { tone: "cool", labelKey: "ssh.status.directAvailable", showConnectButton: false, showDisconnectButton: false, isDirectAvailable: true },
   disconnected: { tone: "neutral", labelKey: "ssh.status.disconnected", showConnectButton: true, showDisconnectButton: false, isDirectAvailable: false },

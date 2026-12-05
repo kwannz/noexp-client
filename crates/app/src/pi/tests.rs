@@ -28,8 +28,8 @@ use super::projector::{
 };
 use super::sequencer::PiRunSequencer;
 use super::turn_exec::{active_declared_tools, is_pre_delta_retryable};
-use super::turn_sub::combine_cancel_receivers;
 use crate::wiring::AppContext;
+use core::combine_cancel_receivers;
 
 #[test]
 fn http_200_body_errors_never_retry_while_transient_http_statuses_do() {

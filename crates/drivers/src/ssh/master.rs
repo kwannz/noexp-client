@@ -1,5 +1,5 @@
 //! 职责：确认 OpenSSH 共享主连接的实际身份与退出完成。
-//! 边界与依赖：只通过统一进程边界运行 ssh/ps，不从控制回执猜测资源已释放。
+//! 边界与依赖：通过统一进程边界运行 ssh/ps 并记录原生进程身份，不猜测资源已释放。
 //! 核心不变量：无法确认主连接结束就返回错误，保留控制 socket 与清理登记。
 
 use crate::process::{self, ProcessSpec, RunLimits};
@@ -9,16 +9,98 @@ use std::time::{Duration, Instant};
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SocketIdentity {
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+    created: Option<std::time::SystemTime>,
+}
+
+#[derive(Debug)]
+pub(super) struct OwnedMaster {
+    process: process::identity::ProcessIdentity,
+    socket: SocketIdentity,
+}
+
+impl OwnedMaster {
+    pub(super) async fn capture(
+        binary: &str,
+        check_args: &[String],
+        socket: &Path,
+    ) -> AppResult<Option<Self>> {
+        let Some(initial_socket) = socket_identity(socket)? else {
+            return Ok(None);
+        };
+        let Some(pid) = running_pid(binary, check_args, socket).await? else {
+            return Ok(None);
+        };
+        let process = match process::identity::ProcessIdentity::capture(pid) {
+            Ok(process) => process,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(AppError::Ssh(format!(
+                    "Cannot own SSH master process: {error}"
+                )))
+            }
+        };
+        if running_pid(binary, check_args, socket).await? != Some(pid)
+            || socket_identity(socket)? != Some(initial_socket)
+        {
+            return Err(AppError::Ssh(
+                "SSH master changed while recording its owner".into(),
+            ));
+        }
+        Ok(Some(Self {
+            process,
+            socket: initial_socket,
+        }))
+    }
+
+    pub(super) fn is_current(&self, socket: &Path) -> AppResult<bool> {
+        Ok(socket_identity(socket)? == Some(self.socket) && self.process.is_running()?)
+    }
+
+    pub(super) fn finish_shutdown(&self, socket: &Path) -> AppResult<bool> {
+        let forced = self.process.is_running()?;
+        if forced {
+            if socket_identity(socket)? != Some(self.socket) {
+                return Err(AppError::Ssh(
+                    "SSH master ownership changed during shutdown".into(),
+                ));
+            }
+            self.process.terminate()?;
+        }
+        if socket_identity(socket)? == Some(self.socket) {
+            std::fs::remove_file(socket)?;
+        }
+        Ok(forced)
+    }
+}
+
 #[cfg(unix)]
-pub(super) fn socket_identity(socket: &Path) -> AppResult<Option<(u64, u64)>> {
+pub(super) fn socket_identity(socket: &Path) -> AppResult<Option<SocketIdentity>> {
     use std::os::unix::fs::MetadataExt;
     match std::fs::symlink_metadata(socket) {
-        Ok(metadata) => Ok(Some((metadata.dev(), metadata.ino()))),
+        Ok(metadata) => Ok(Some(SocketIdentity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            // Some Unix filesystems do not expose birth time; ctime remains required.
+            created: metadata.created().ok(),
+        })),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(AppError::Ssh(format!(
             "Cannot inspect SSH control socket: {error}"
         ))),
     }
+}
+
+#[cfg(not(unix))]
+pub(super) fn socket_identity(_socket: &Path) -> AppResult<Option<SocketIdentity>> {
+    Err(AppError::Ssh(
+        "SSH master ownership is unavailable on this OS".into(),
+    ))
 }
 
 pub(super) async fn running_pid(

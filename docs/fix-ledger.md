@@ -2791,8 +2791,25 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 
 来源：Phase 9 全量整合中 SSH 环境切回本地的转发关闭断言失败，随后的真实生命周期审查。该次全量失败的直接原因仍未确定：原 UI 定向回归和修复前 128 次空闲转发关闭循环均通过，不能据此声称已复现退出回执窗口或排除端口复用。
 
-确定复现的问题：暂停真实本机 OpenSSH ControlMaster 后，`ssh -O exit` 超时，驱动仍返回成功并删除活主连接的 socket，转发仍可接受 TCP。修复先读取真实 master PID，退出请求后通过统一进程边界观察 `ps`，仅在进程退出或成为已关闭文件描述符的僵尸后解除清理登记、移除遗留 socket。无法识别、探测超时或退出未确认都会失败并保留控制能力；不依据 PID 发送终止信号，PID 复用为活进程时保守失败。清理前复核原 socket 的设备与 inode，重试连接替换了 ControlPath 时保留新对象并报错。无 master 的空状态和已崩溃遗留 socket 仍可关闭。Windows 无 ControlMaster，保留既有直接连接行为。
+确定复现的问题：暂停真实本机 OpenSSH ControlMaster 后，`ssh -O exit` 超时，驱动仍返回成功并删除活主连接的 socket，转发仍可接受 TCP。修复先读取真实 master PID，退出请求后通过统一进程边界观察 `ps`，仅在进程退出或成为已关闭文件描述符的僵尸后解除清理登记、移除遗留 socket。无法识别、探测超时或退出未确认都会失败并保留控制能力；显式 disconnect 不依据 PID 发送终止信号（退出兜底见 SSH-OWNED-01），PID 复用为活进程时保守失败。清理前复核原 socket 的设备与 inode，重试连接替换了 ControlPath 时保留新对象并报错。无 master 的空状态和已崩溃遗留 socket 仍可关闭。Windows 无 ControlMaster，保留既有直接连接行为。
 
 状态层另有真实失败回归：驱动已经报告关闭失败，SshManager 仍广播 `Stopped` 且丢弃转发表。现在本地关闭未确认时报告 `Failed` 并保留既有转发；本地主连接已结束、仅远端作业无法确认的 `SSH-033` 保留原 `Stopped` 与明确警告。
 
 验证：`crates/drivers/tests/ssh_disconnect_barrier.rs` 的真实暂停 master 回归先失败后通过；128 次循环始终在 disconnect 返回后立即连接原端口检查，不新增等待重试。`crates/core/src/tools/tests/ssh_manager_sshd.rs::failed_local_disconnect_preserves_forward_state_and_reports_failure` 先观察到错误的 `Stopped`，修复后通过，并在恢复 master 后真正重试关闭。既有真实 SSH 进程组、取消、重连、转发与前端环境套件同时验证。原始 RED/GREEN 日志位于隔离工作树 `bench/results/ssh-lifecycle/`；本项不冒充原全量间歇失败的确定归因。
+
+
+<a id="ssh-owned-01"></a>
+
+### SSH-OWNED-01：失败连接在重试、删除和退出之间保留实际所有权
+
+来源：SSH-CLOSE-01 整合后的真实生命周期审查。暂停本机 OpenSSH master 后，失败状态隐藏 Disconnect；前端删除跳过断开，后端直接删除配置；仍暂停的 master 又令退出清理无限等待。真实 RED 分别验证了配置被删除、退出子进程超过四秒仍未结束，以及旧 executor 通过被替换的 ControlPath 关闭新 master。
+
+失败状态现在保留 Disconnect；释放最后一个绑定也尝试关闭。删除只有一个后端入口，实际断开未确认就保留配置和运行态。每主机生命周期 gate 串行连接、断开、删除、转发和自动重连；排队调用获锁后重读配置。gate 使用 Weak 表，过期记录在下一次入场回收，删除不残留主机运行态。远端目录写回同样复查配置，避免删除后复活旧数据。
+
+普通命令在同一 gate 内登记读租约后释放 gate，允许真实命令并行执行。Disconnect/Delete 先取消，再等命令 future 实际完成和租约排空，最后关闭主连接。调用者取消与主机关闭共用取消合并器，单方 channel 关闭不会吞掉另一方取消；pi 原调用者一起迁移，能力没有复制。调用者异常丢弃使远端完成无法确认时保留 SSH-033 警告。真实并行 sleep 的 PID、晚到命令、取消结果及主连接退出都有运行回归。
+
+驱动在实际连接时记录原生进程出生身份，并在记录前后核对真实控制协议 PID；socket 身份包含设备、inode、纳秒级变更时间及文件系统提供的出生时间。退出先对仍匹配的所有者发送最多 500ms 的控制退出请求，再由统一进程边界终止仍匹配的进程，最多等待一秒确认退出；身份未知或变化时不猜测、不删除别人的控制 socket。macOS 使用 libproc 的精确出生时间，在信号前再次检查；Linux 使用 /proc 与 pidfd。多个主机各自执行有界清理，不宣称主机数量无关的总耗时。
+
+验证位置：`crates/drivers/tests/ssh_owned_shutdown.rs` 覆盖仍 SIGSTOP 的隔离退出与真实替换 master；`crates/drivers/src/process/identity.rs` 覆盖旧进程退出后不影响另一真实活进程；`crates/core/src/tools/tests/ssh_manager_sshd.rs` 覆盖失败删除、并发生命周期、并行命令取消和调用者丢弃；`tests/ssh-environment-real.test.mjs` 用真实后端、SQLite、本机 sshd 和前端 store 验证 Failed 按钮、删除拒绝、解绑失败与恢复后重试，保留既有 Chromium 390px 实测。RED/GREEN 与交付记录位于隔离工作树 `bench/results/ssh-ownership/`。
+
+原生验证平台为 macOS arm64。Linux 的 pidfd 路径、Windows 直接连接和真实远端主机未在本轮执行；`NOEXP_ACCEPT_SSH_HOST` 未配置。macOS 没有 pidfd，出生身份检查与 kill 间仍受操作系统原语的非原子边界限制，未声称跨平台原子保证。此前全量 SSH TCP 间歇断言的原始原因仍未确定，不将本项真实缺陷冒充其唯一原因。

@@ -394,7 +394,7 @@ fn conversation_server_binding_is_stored_with_the_conversation_and_survives_a_re
         );
 
         bind(&ctx, &conversation, Some(&profile)).await.unwrap();
-        assert!(ctx.delete_ssh_profile(&profile).unwrap());
+        assert!(ctx.delete_ssh_profile(&profile).await.unwrap());
         assert_eq!(
             ctx.store
                 .get_conversation(&conversation)

@@ -16,6 +16,7 @@
 //! A child that exits on its own is not followed by a tree kill: background work it started
 //! on purpose (an OpenSSH ControlPersist master, `git gc --auto`) keeps running as before.
 
+pub(crate) mod identity;
 pub(crate) mod pty;
 #[cfg(unix)]
 mod pty_groups;
