@@ -8,6 +8,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 - P9-HISTORY-PERMISSION：Git 提交的工作区锁复查保留专属权限错误，Plan 模式仍返回 PRM-012。
 - P9-FIRST-RUN-MODE：首次建库显式保存内核 YOLO 默认模式；已有用户的权限模式选择保持不变。
 
+- **P9-CLI-INPUT, 2026-12-05.** Whitespace-only CLI prompts now fail before storage opens, with documented argument exit code 2. Gated binary tests keep their imports inside the matching feature boundary. [Ledger](fix-ledger.md#p9-cli-input)
+
 - **P9-GATE-MIGRATION, 2026-12-05.** Updated approval fixtures to select Collaborate explicitly and UI checks to exercise full entity pages and centered Settings. Preserved cancellation, focus and unsaved-draft assertions; added only the 42 new trilingual keys to the catalog snapshot. [Ledger](fix-ledger.md#p9-gate-migration)
 
 - **P9-HISTORY-UI, 2026-12-05.** The composer now executes `/undo` and `/redo` locally, refreshes the conversation and workspace, and preserves a failed command or newly edited draft. Control commands cannot enter the message queue.

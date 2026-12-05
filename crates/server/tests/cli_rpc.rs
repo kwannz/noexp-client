@@ -44,6 +44,7 @@ fn binary_help_and_invalid_arguments_do_not_open_storage() {
     for args in [
         vec!["--unknown"],
         vec!["-p"],
+        vec!["-p", " \n\t"],
         vec!["status", "--rpc"],
         vec!["-p", "x", "--mode", "invented"],
     ] {
@@ -248,6 +249,9 @@ async fn rpc_steer_reaches_the_next_model_request_inside_the_running_turn() {
 #[cfg(feature = "test-gateway")]
 #[tokio::test]
 async fn binary_prompt_and_rpc_stream_real_gateway_answers() {
+    use cli_support::application;
+    use tokio::io::AsyncWriteExt;
+
     let gateway = Gateway::start(vec![
         Step::Text("binary prompt answer"),
         Step::Text("binary rpc answer"),

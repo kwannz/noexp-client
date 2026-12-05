@@ -88,6 +88,9 @@ impl Args {
                 open,
             }
         } else {
+            if matches!(&action, Action::Prompt(prompt) if prompt.trim().is_empty()) {
+                return Err(AppError::InvalidInput("Prompt cannot be empty".into()));
+            }
             if device_name.is_some() || !open {
                 return Err(AppError::InvalidInput(
                     "--device-name and --no-open require noexp login".into(),
