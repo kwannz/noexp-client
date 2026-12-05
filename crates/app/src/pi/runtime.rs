@@ -502,7 +502,18 @@ impl PiRuntime {
         ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(RunStartedResponse, PiStartGate)> {
-        let _lifecycle = lock_std(&self.inner.lifecycle_gate);
+        let lifecycle = lock_std(&self.inner.lifecycle_gate);
+        self.spawn_send_message_under_lifecycle_gate(req, explicit_run_id, ssh_cb, sink, &lifecycle)
+    }
+
+    pub(super) fn spawn_send_message_under_lifecycle_gate(
+        &self,
+        req: SendMessageRequest,
+        explicit_run_id: Option<String>,
+        ssh_cb: Option<SshExecCallback>,
+        sink: Arc<dyn EventSink>,
+        _lifecycle: &std::sync::MutexGuard<'_, ()>,
+    ) -> AppResult<(RunStartedResponse, PiStartGate)> {
         if req.content.trim().is_empty() && req.attachments.is_empty() {
             return Err(AppError::InvalidInput(
                 "Message content or attachments must be provided".into(),

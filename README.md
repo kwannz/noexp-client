@@ -1,5 +1,7 @@
 # noexp
 
+并发恢复队列只领取并登记首条消息。[CODE-AUDIT-01-QUEUE](docs/fix-ledger.md#code-audit-01-queue)
+
 委派工作区隔离失败立即拒绝子回合。[CODE-AUDIT-01-DELEGATE](docs/fix-ledger.md#code-audit-01-delegate)
 
 宫殿密钥与集合名拒绝有歧义的 ID。[CODE-AUDIT-01-PALACE](docs/fix-ledger.md#code-audit-01-palace)

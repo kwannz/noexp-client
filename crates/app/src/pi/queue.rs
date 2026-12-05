@@ -254,6 +254,8 @@ impl PiRuntime {
         ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<Option<RunStartedResponse>> {
+        // Claiming the FIFO head and registering its run share the existing lifecycle lock.
+        let lifecycle = lock_std(&self.inner.lifecycle_gate);
         if self.is_conversation_active(conversation_id) || self.is_compacting(conversation_id) {
             return Ok(None);
         }
@@ -276,7 +278,10 @@ impl PiRuntime {
         };
         let conv = match self.store().get_conversation(conversation_id) {
             Ok(c) => c,
-            Err(err) => return fail_and_pause(err),
+            Err(err) => {
+                drop(lifecycle);
+                return fail_and_pause(err);
+            }
         };
         let parent_id = self
             .store()
@@ -298,8 +303,15 @@ impl PiRuntime {
             preload_skills: Vec::new(),
         };
 
-        match self.spawn_send_message_gated(req, Some(candidate_run_id), ssh_cb, Arc::clone(&sink))
-        {
+        let admitted = self.spawn_send_message_under_lifecycle_gate(
+            req,
+            Some(candidate_run_id),
+            ssh_cb,
+            Arc::clone(&sink),
+            &lifecycle,
+        );
+        drop(lifecycle);
+        match admitted {
             Ok((started, gate)) => {
                 self.emit_queue_snapshot(conversation_id, sink.as_ref());
                 gate.release();
