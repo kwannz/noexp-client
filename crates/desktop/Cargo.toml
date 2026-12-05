@@ -6,7 +6,9 @@ description = "noexp Desktop Shell (Tauri)"
 
 [lib]
 name = "desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# The three desktop shells link this library from main.rs; no product loads a DLL.
+# Exporting the complete Tauri graph as a GNU Windows DLL exceeds PE's symbol limit.
+crate-type = ["rlib"]
 
 [features]
 gray = ["app/gray"]

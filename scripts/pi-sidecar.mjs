@@ -36,6 +36,30 @@ export function platformKey(platform = process.platform, arch = process.arch) {
   return os && cpu ? `${os}-${cpu}` : null;
 }
 
+function targetPlatform(target) {
+  if (!target) return platformKey();
+  const os = target.includes("apple-darwin") ? "darwin"
+    : target.includes("windows") ? "win32" : target.includes("linux") ? "linux" : null;
+  const arch = target.startsWith("aarch64-") ? "arm64" : target.startsWith("x86_64-") ? "x64" : null;
+  const key = platformKey(os, arch);
+  if (!key) throw new Error(`unsupported pi bundle target: ${target}`);
+  return key;
+}
+
+/** Prepare the resource directory referenced by Tauri. Never rename or sign upstream pi bytes. */
+export async function prepareBundle({ root = defaultRoot, key = targetPlatform(process.env.TAURI_ENV_TARGET_TRIPLE), cacheDir } = {}) {
+  const manifest = await loadManifest(root);
+  const installed = await ensureSidecar({ root, key, cacheDir });
+  const asset = assetFor(manifest, key);
+  if (installed.binarySha256 !== asset.binarySha256) {
+    throw new Error(`${key}: verified binarySha256 must be pinned before packaging`);
+  }
+  const bundle = path.join(root, DIST_DIR, "bundle");
+  await rm(bundle, { recursive: true, force: true });
+  await cp(installed.dir, path.join(bundle, "package"), { recursive: true });
+  return bundle;
+}
+
 export async function loadManifest(root = defaultRoot) {
   return JSON.parse(await readFile(path.join(root, MANIFEST_PATH), "utf8"));
 }
@@ -332,6 +356,9 @@ function parseArgs(argv) {
       case "--check":
         options.check = true;
         break;
+      case "--prepare-bundle":
+        options.prepareBundle = true;
+        break;
       case "--require":
         options.require = true;
         break;
@@ -351,12 +378,16 @@ export async function main(argv = process.argv.slice(2), root = defaultRoot) {
   if (options.help) {
     process.stdout.write(
       "Usage: node scripts/pi-sidecar.mjs [--platform <key>] [--out <dir>] [--cache <dir>]\n" +
-        "       [--archive <file>] [--base-url <url>] [--offline] [--check] [--require]\n",
+        "       [--archive <file>] [--base-url <url>] [--offline] [--check] [--require] [--prepare-bundle]\n",
     );
     return 0;
   }
   const key = options.platform ?? platformKey();
   if (!key) throw new Error(`unsupported host platform ${process.platform}/${process.arch}`);
+  if (options.prepareBundle) {
+    process.stdout.write(`${await prepareBundle({ root, key: options.platform ?? targetPlatform(process.env.TAURI_ENV_TARGET_TRIPLE), cacheDir: options.cacheDir })}\n`);
+    return 0;
+  }
   if (options.check) {
     const result = await checkInstalled({
       root,
@@ -380,13 +411,14 @@ export async function main(argv = process.argv.slice(2), root = defaultRoot) {
     return 0;
   }
   if (options.offline && !options.archive) {
-    const installed = await installedSidecar({
+    const checked = await checkInstalled({
       root,
       key,
       distDir: options.distDir ?? path.join(root, DIST_DIR),
     });
-    if (installed) {
-      process.stdout.write(`${installed.binary}\n`);
+    if (checked.findings.length) throw new Error(checked.findings.join("\n"));
+    if (checked.installed) {
+      process.stdout.write(`${checked.record.binary}\n`);
       return 0;
     }
     throw new Error("--offline needs an installed sidecar or --archive");

@@ -21,13 +21,19 @@ use super::policy::{
     is_protected_secret_or_db_filename, is_same_dir_path, is_strict_subpath, strip_denied_prefix,
 };
 use crate::process::{self, ManagedChild, ProcessSpec};
+#[cfg(target_os = "macos")]
+use crate::terminal::sandbox::resolve_sandbox_exec_binary;
 use crate::terminal::sandbox::{
     canonicalize_best_effort, collect_ancestor_metadata_dirs, collect_sensitive_host_read_dirs,
-    escape_sbpl_str, resolve_sandbox_exec_binary,
+    escape_sbpl_str,
 };
 
 #[cfg(target_os = "linux")]
 const LINUX_BWRAP_BIN: &str = "/usr/bin/bwrap";
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "sandbox_linux_tests.rs"]
+mod linux_tests;
 
 fn sandbox_err(detail: impl Into<String>) -> PiError {
     PiError::SandboxUnavailable {

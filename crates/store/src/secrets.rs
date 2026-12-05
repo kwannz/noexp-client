@@ -6,7 +6,9 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -25,6 +27,10 @@ pub(crate) const UNREADABLE_DOCUMENT_CODE: &str = "STO-026";
 const VERSION: u64 = 1;
 const KEY_SOURCE_MANUAL: &str = "manual";
 const KEY_SOURCE_APP: &str = "app";
+
+#[cfg(windows)]
+#[path = "secrets_windows.rs"]
+mod windows_file;
 
 type Doc = GatewayDocument;
 
@@ -546,13 +552,34 @@ impl SecretStore {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."))
     }
+    #[cfg(not(windows))]
     fn private_options() -> OpenOptions {
-        let mut options = OpenOptions::new();
+        let options = OpenOptions::new();
         #[cfg(unix)]
+        let options = {
+            let mut options = options;
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            options
+        };
         options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        options
+    }
+    fn private_open(
+        path: &Path,
+        write: bool,
+        create: bool,
+        exclusive: bool,
+    ) -> std::io::Result<File> {
+        #[cfg(windows)]
+        return windows_file::open(path, write, create, exclusive);
+        #[cfg(not(windows))]
+        Self::private_options()
+            .read(true)
+            .write(write)
+            .create(create)
+            .create_new(exclusive)
+            .open(path)
     }
     fn restrict_file(file: &File) -> std::io::Result<()> {
         let metadata = file.metadata()?;
@@ -571,17 +598,15 @@ impl SecretStore {
             }
             file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
+        #[cfg(windows)]
+        windows_file::restrict(file)?;
         Ok(())
     }
     fn lock_file(&self) -> AppResult<File> {
         let lock_path = self.sibling_path(".lock");
         let result = (|| -> std::io::Result<File> {
             fs::create_dir_all(self.parent_dir())?;
-            let lock = Self::private_options()
-                .read(true)
-                .write(true)
-                .create(true)
-                .open(&lock_path)?;
+            let lock = Self::private_open(&lock_path, true, true, false)?;
             Self::restrict_file(&lock)?;
             lock.lock()?;
             Ok(lock)
@@ -596,7 +621,7 @@ impl SecretStore {
         Ok(())
     }
     fn read_file(&self) -> AppResult<Option<String>> {
-        let mut file = match Self::private_options().read(true).open(&self.secret_path) {
+        let mut file = match Self::private_open(&self.secret_path, false, false, false) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(io_err("STO-012", "read", &self.secret_path, error)),
@@ -620,10 +645,7 @@ impl SecretStore {
             return self.sync_directory();
         };
         let result = (|| -> std::io::Result<()> {
-            let mut file = Self::private_options()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
+            let mut file = Self::private_open(&temporary, true, false, true)?;
             Self::restrict_file(&file)?;
             file.write_all(value.as_bytes())?;
             file.sync_all()?;

@@ -57,12 +57,16 @@ pub fn resolve_cua_driver_binary(config: &CuaDriverConfig) -> AppResult<PathBuf>
         .flat_map(|h| [h.join(".local/bin"), h.join(".cargo/bin")])
         .collect();
     let path_var = std::env::var_os("PATH");
-    let mut candidates =
+    let candidates =
         user_tool_candidates("cua-driver", cfg!(windows), &user_dirs, path_var.as_deref());
     #[cfg(target_os = "macos")]
-    candidates.push(PathBuf::from(
-        "/Applications/CuaDriver.app/Contents/MacOS/cua-driver",
-    ));
+    let candidates = {
+        let mut candidates = candidates;
+        candidates.push(PathBuf::from(
+            "/Applications/CuaDriver.app/Contents/MacOS/cua-driver",
+        ));
+        candidates
+    };
     resolve_binary(&BinarySpec {
         tool: "cua-driver",
         explicit: config.binary_path.as_deref(),

@@ -4,6 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "package:mac": "node scripts/package-client.mjs --target all-host --platform macos",
+    "package:win": "node scripts/package-client.mjs --target windows-x64",
+    "package:linux": "node scripts/package-client.mjs --target linux-x64",
+    "package:all": "node scripts/package-client.mjs --target all-host",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 1420 --strictPort",
