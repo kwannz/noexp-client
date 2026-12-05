@@ -1,6 +1,6 @@
 //! 职责：解析 `/v1/responses` 的流式事件帧与终态 `Response`，增量组装正文、推理摘要、工具调用与用量。
 //! 边界与依赖：归属 `crates/net/src/responses`，仅依赖 `kernel`、`serde`/`serde_json` 与 `crate::protocol`。
-//! 核心不变量/约束：增量与终态文本必须满足前缀一致；重复或残缺工具调用严格拒绝；在终态完成前断流必报错。
+//! 核心不变量/约束：增量与终态文本必须满足前缀一致；重复或残缺工具调用严格拒绝；事件进展与实际输出分别计数，接受事件不等同输出。
 
 use std::collections::BTreeMap;
 
@@ -176,8 +176,9 @@ enum Part {
 #[derive(Default)]
 pub(super) struct Accumulator<'a> {
     on_accepted: Option<&'a (dyn Fn() -> kernel::AppResult<()> + Send + Sync)>,
-    accepted: bool,
+    pub(super) accepted: bool,
     pub(super) progress: u64,
+    pub(super) output_progress: u64,
     completed: bool,
     pub(super) response_id: Option<String>,
     pub(super) previous_missing: bool,
@@ -278,6 +279,7 @@ impl<'a> Accumulator<'a> {
             return Ok(());
         }
         prior.push_str(suffix);
+        self.output_progress = self.output_progress.saturating_add(1);
         match part {
             Part::Text => {
                 self.content.push_str(suffix);
@@ -304,6 +306,7 @@ impl<'a> Accumulator<'a> {
         {
             return Err(self.error("Inconsistent function item identifier from Responses"));
         }
+        self.output_progress = self.output_progress.saturating_add(1);
         Ok(self.calls.entry(index).or_insert_with(|| Function {
             item_id,
             ..Function::default()

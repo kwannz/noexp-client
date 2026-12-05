@@ -34,11 +34,43 @@ use super::{
 };
 use crate::protocol::AttemptFailure;
 
+#[path = "websocket_policy.rs"]
+mod policy;
+
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const MAX_PROXY_REPLY: usize = 8 * 1024;
 pub const DEFAULT_WS_IDLE_TTL: Duration = Duration::from_secs(300);
 const MAX_POOLED_WS_LANES: usize = 64;
+
+#[derive(Debug)]
+struct WsCloseDiagnostic {
+    code: Option<u16>,
+    reason: String,
+    progress_events: u64,
+    reused_socket: bool,
+    proxy_active: bool,
+}
+
+#[derive(Debug)]
+enum WsCloseDisposition {
+    FallbackToHttp {
+        code: &'static str,
+        notice: String,
+        mark_lane_http_only: bool,
+    },
+    RetryFreshSocket,
+    TerminalUserFixable {
+        message: String,
+    },
+    MidStreamInterrupted {
+        message: String,
+    },
+}
+
+#[cfg(test)]
+#[path = "../../tests/ws_live_fix/policy.rs"]
+mod close_policy_tests;
 
 /// Logical WebSocket sub-lane within a conversation so auxiliary, compaction, and sub-agent calls
 /// never clobber the main conversation's `previous_response_id` continuation chain (`CE-11`).
@@ -574,7 +606,7 @@ async fn connect_socket(
 
 pub(super) enum Outcome {
     Finished(StreamAttemptOutput),
-    UseHttp { notify: bool },
+    UseHttp { notify: bool, accepted: bool },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -610,7 +642,10 @@ pub(super) async fn stream(
     };
     lane_arc.touch();
     if lane.http_only {
-        return Ok(Outcome::UseHttp { notify: false });
+        return Ok(Outcome::UseHttp {
+            notify: false,
+            accepted: false,
+        });
     }
     let mut body = CreateResponse::new(req, send_cache_key);
     let full = body.input.clone();
@@ -622,6 +657,27 @@ pub(super) async fn stream(
         lane.socket = None;
         lane.previous = None;
     }
+    let reused_socket = lane.socket.is_some();
+    let proxy = reqwest::Url::parse(origin)
+        .ok()
+        .and_then(|url| sessions.proxy.intercept(&url));
+    let mut secrets: Vec<&str> = sessions
+        .extra_headers
+        .iter()
+        .map(|(_, value)| value.as_str())
+        .collect();
+    secrets.push(&req.config.api_key);
+    secrets.extend(proxy.as_ref().and_then(|p| p.basic_auth()));
+    let diagnostic = |code, reason: &str, progress| {
+        WsCloseDiagnostic::new(
+            code,
+            reason,
+            progress,
+            reused_socket,
+            proxy.is_some(),
+            &secrets,
+        )
+    };
     let mut socket = match lane.socket.take() {
         Some(socket) => socket,
         None => {
@@ -630,7 +686,10 @@ pub(super) async fn stream(
                 Connect::Open(socket) => socket,
                 Connect::Unsupported => {
                     lane.http_only = true;
-                    return Ok(Outcome::UseHttp { notify: true });
+                    return Ok(Outcome::UseHttp {
+                        notify: true,
+                        accepted: false,
+                    });
                 }
                 Connect::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
             }
@@ -658,10 +717,13 @@ pub(super) async fn stream(
         .map_err(|error| acc.error(format!("Cannot encode Responses request: {error}")))?;
         match wait(socket.send(Message::Text(frame.into())), cancel, deadline).await {
             Wait::Ready(Ok(())) => {}
-            Wait::Ready(Err(_error)) => {
-                return Err(acc
-                    .error("Connection interrupted while sending Responses create")
-                    .into())
+            Wait::Ready(Err(error)) => {
+                return diagnostic(
+                    None,
+                    &format!("Sending response.create failed: {error}"),
+                    acc.output_progress,
+                )
+                .finish(&acc, &mut lane);
             }
             Wait::TimedOut => {
                 return Err(acc
@@ -679,13 +741,20 @@ pub(super) async fn stream(
                         .transport_error("Responses WebSocket first-event or idle timeout")
                         .into())
                 }
-                Wait::Ready(None | Some(Ok(Message::Close(_)))) => {
-                    return Err(acc
-                        .error("Responses WebSocket closed before completion")
-                        .into())
+                Wait::Ready(None) => {
+                    return diagnostic(None, "EOF before response.completed", acc.output_progress)
+                        .finish(&acc, &mut lane);
                 }
-                Wait::Ready(Some(Err(_error))) => {
-                    return Err(acc.error("Responses WebSocket interrupted").into())
+                Wait::Ready(Some(Ok(Message::Close(frame)))) => {
+                    let code = frame.as_ref().map(|f| u16::from(f.code));
+                    let reason = frame
+                        .as_ref()
+                        .map_or("Close frame without status", |f| f.reason.as_str());
+                    return diagnostic(code, reason, acc.output_progress).finish(&acc, &mut lane);
+                }
+                Wait::Ready(Some(Err(error))) => {
+                    return diagnostic(None, &error.to_string(), acc.output_progress)
+                        .finish(&acc, &mut lane);
                 }
                 Wait::Ready(Some(Ok(Message::Text(text)))) => {
                     let before = acc.progress;
@@ -741,7 +810,15 @@ pub(super) async fn stream(
                     match wait(socket.flush(), cancel, next_deadline).await {
                         Wait::Ready(Ok(())) => {}
                         Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
-                        Wait::TimedOut | Wait::Ready(Err(_)) => {
+                        Wait::Ready(Err(error)) => {
+                            return diagnostic(
+                                None,
+                                &format!("Sending pong failed: {error}"),
+                                acc.output_progress,
+                            )
+                            .finish(&acc, &mut lane);
+                        }
+                        Wait::TimedOut => {
                             return Err(acc.error("Responses WebSocket pong failed").into())
                         }
                     }

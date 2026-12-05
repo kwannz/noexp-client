@@ -1,3 +1,7 @@
+//! 职责：验证 Responses 的真实 HTTP SSE、WebSocket 请求与流式输出契约。
+//! 边界与依赖：仅在测试中运行，复用环回协议对端与生产 HttpModelClient。
+//! 核心不变量：请求、续接、错误与取消均经过真实套接字，禁止替换被测传输实现。
+
 #[path = "tests/availability.rs"]
 mod availability;
 #[path = "tests/cache_key.rs"]
@@ -12,6 +16,8 @@ mod overflow;
 mod refusals;
 #[path = "tests/transport.rs"]
 mod transport;
+#[path = "../../tests/ws_live_fix/transport.rs"]
+mod ws_live_fix;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
