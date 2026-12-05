@@ -3412,3 +3412,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-CROSS-TEST-01：跨平台测试辅助项遵循所属测试的编译条件
 
 来源：PE10-INTEGRATION-01。Windows/Linux 的 -D warnings 交叉检查暴露 Unix/macOS 专用测试导入及辅助函数被无条件编译。按既有用例 cfg 标记导入与辅助项；超出文件预算的 macOS 沙箱协议探针提取为测试支持模块，保留所有用例和断言。五目标 drivers 测试编译以及本机工作区严格编译通过。
+
+
+<a id="pe10-delegate-barrier-01"></a>
+
+### PE10-DELEGATE-BARRIER-01：委派并发基准等待两个真实请求到达后再控制回复顺序
+
+来源：PE10-INTEGRATION-01。H3 原先 B 的 150ms 回复可能早于另一个冷启动 worker 请求，造成真实并发误报。协议对端使用有界十秒双请求屏障，只有第二请求实际到达才开始 150/700ms 回复；串行执行仍超时失败。所有原有重叠、逆序完成、调用顺序和 verifier 断言保持；现有真实基准回归已通过。

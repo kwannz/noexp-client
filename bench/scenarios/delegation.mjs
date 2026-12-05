@@ -72,10 +72,17 @@ export async function runDelegation(ctx) {
       `Parent feedback: ${verFeedback}`);
 
     // H3: two independent delegates in one turn. Child A is slower than child B.
-    g.gateway.on("H3c", (rec) => {
+    g.gateway.on("H3c", async (rec) => {
       if (rec.lastUserText.startsWith("Evaluate whether the worker output")) {
         const expected = rec.lastUserText.includes("child A") ? "RESULT-A" : "RESULT-B";
         return { chunks: [JSON.stringify({ passed: rec.lastUserText.includes(`Worker Conclusion:\n${expected}`), criteria: [{ text: "return the worker result", result: "met", checked: expected }], rework: "" })] };
+      }
+      // Hold both real requests before timing their replies. Cold worker startup may
+      // exceed B's 150 ms delay even though both delegates are running concurrently.
+      const deadline = performance.now() + 10_000;
+      while (g.gateway.byTag("H3c").filter((r) => !r.lastUserText.startsWith("Evaluate whether the worker output")).length < 2) {
+        if (performance.now() >= deadline) return { status: 504, chunks: ["Second concurrent worker did not arrive"] };
+        await sleep(10);
       }
       return rec.lastUserText.includes("child A") ? { firstByteDelayMs: 700, chunks: ["RESULT-A"] } : { firstByteDelayMs: 150, chunks: ["RESULT-B"] };
     });

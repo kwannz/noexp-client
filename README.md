@@ -1,5 +1,7 @@
 # noexp
 
+委派并发基准等待两个真实请求到达后再控制回复顺序。[PE10-DELEGATE-BARRIER-01](docs/fix-ledger.md#pe10-delegate-barrier-01)
+
 跨平台测试辅助项遵循所属测试的编译条件。[PE10-CROSS-TEST-01](docs/fix-ledger.md#pe10-cross-test-01)
 
 真实 PTY 大于读缓冲的 Unicode 输出逐字节往返。[PE10-PTY-EVIDENCE-01](docs/fix-ledger.md#pe10-pty-evidence-01)

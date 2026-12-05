@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-DELEGATE-BARRIER-01, 2026-12-06.** 委派并发基准等待两个真实请求到达后再控制回复顺序。[台账](fix-ledger.md#pe10-delegate-barrier-01)
+
 - **PE10-CROSS-TEST-01, 2026-12-06.** 跨平台测试辅助项遵循所属测试的编译条件。[台账](fix-ledger.md#pe10-cross-test-01)
 
 - **PE10-PTY-EVIDENCE-01, 2026-12-06.** 真实 PTY 大于读缓冲的 Unicode 输出逐字节往返。[台账](fix-ledger.md#pe10-pty-evidence-01)
