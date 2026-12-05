@@ -3,20 +3,30 @@
 //! 核心不变量/约束：覆盖 `U+2028`/`U+2029`/任意切块属性往返、二进制单字节篡改 fail-closed（`PI-002`）及桥接异常/未知操作 fail-closed 阻断。
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Duration;
 
 use drivers::pi::{
     embedded_pi_manifest, encode_jsonl_record, is_forbidden_pi_env_key,
-    resolve_and_verify_pi_binary, FrameError, LineFramer, PiBinaryVerification, PiBridgeHandler,
-    PiError, PiExtensionUiResponse, PiLaunchSpec, PiProcess, MAX_PI_RECORD_BYTES,
+    resolve_and_verify_pi_binary, FrameError, LineFramer, PiBinaryVerification, PiError,
+    MAX_PI_RECORD_BYTES,
 };
+#[cfg(unix)]
+use drivers::pi::{PiBridgeHandler, PiExtensionUiResponse, PiLaunchSpec, PiProcess};
+use kernel::pi::sha256_file;
+#[cfg(unix)]
 use kernel::pi::{
-    sha256_file, BeforeToolCallDecision, BeforeToolCallKind, BeforeToolCallRequest, PiBridgeOp,
+    BeforeToolCallDecision, BeforeToolCallKind, BeforeToolCallRequest, PiBridgeOp,
     PiProxyTokenGrant, PiSessionEvent,
 };
-use serde_json::{json, Value};
+use serde_json::json;
+#[cfg(unix)]
+use serde_json::Value;
 use tempfile::tempdir;
 
 fn make_executable(path: &Path, body: &str) {
@@ -28,12 +38,14 @@ fn make_executable(path: &Path, body: &str) {
     }
 }
 
+#[cfg(unix)]
 fn seed_extension_file(dir: &Path) -> PathBuf {
     let ext = dir.join("noexp-ext-entry");
     fs::write(&ext, "// bundled extension fixture\n").expect("write extension fixture");
     ext
 }
 
+#[cfg(unix)]
 fn base_shim_spec(bin: &Path, ext: &Path, ws: &Path, sha256: String) -> PiLaunchSpec {
     let mut spec = PiLaunchSpec::new(ext.to_path_buf(), ws.to_path_buf());
     spec.explicit_binary = Some(bin.to_path_buf());

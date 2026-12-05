@@ -4,6 +4,7 @@
 // `EgoLiteDriver` runs unchanged and does not know it is talking to a peer.
 #[cfg(test)]
 mod ego_unit_tests {
+    #[cfg(unix)]
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
@@ -14,6 +15,7 @@ mod ego_unit_tests {
     use crate::ego::ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
     use crate::ego::script::{build_compound_script_for_page, clean_and_truncate_snapshot};
     use crate::ego::BrowserDriver;
+    #[cfg(unix)]
     use kernel::AppError;
     use kernel::{BrowserAction, BrowserSpaceStatus};
 

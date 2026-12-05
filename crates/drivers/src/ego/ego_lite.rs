@@ -16,7 +16,7 @@ use crate::ego::script::{
 pub use crate::ego::script::{
     clean_and_truncate_snapshot, summarize_snapshot, DEFAULT_MAX_SNAPSHOT_CHARS,
 };
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use crate::ego::BrowserDriver;
 use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use kernel::{
@@ -318,7 +318,7 @@ impl EgoLiteDriver {
     }
 
     /// Returns the tracked TaskSpace ownership state for `space_id`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn space_control_state(&self, space_id: &str) -> Option<BrowserControlState> {
         self.spaces
             .read()
@@ -425,7 +425,7 @@ impl EgoLiteDriver {
     }
 
     /// Closes and cleans up all noexp-created spaces associated with a deleted conversation (Section 6.7).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn release_spaces_for_conversation(&self, conversation_id: &str) -> usize {
         let space_ids: Vec<String> = {
             let guard = self.spaces.read().await;

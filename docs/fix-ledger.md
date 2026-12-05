@@ -3405,3 +3405,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-PTY-EVIDENCE-01：真实 PTY 大于读缓冲的 Unicode 输出逐字节往返
 
 来源：PE10-INTEGRATION-01。补充 34816 字节真实 cat/PTY 输出，断言至少两次生产输出回调和流/最终内容完全一致；64 例随机分段写入仍保留。OS 决定实际 read 的拆分位置，分段写入不能证明每次都在指定字节切开，相关文案按实测边界收窄。
+
+
+<a id="pe10-cross-test-01"></a>
+
+### PE10-CROSS-TEST-01：跨平台测试辅助项遵循所属测试的编译条件
+
+来源：PE10-INTEGRATION-01。Windows/Linux 的 -D warnings 交叉检查暴露 Unix/macOS 专用测试导入及辅助函数被无条件编译。按既有用例 cfg 标记导入与辅助项；超出文件预算的 macOS 沙箱协议探针提取为测试支持模块，保留所有用例和断言。五目标 drivers 测试编译以及本机工作区严格编译通过。

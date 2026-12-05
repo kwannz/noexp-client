@@ -1,5 +1,7 @@
 # noexp
 
+跨平台测试辅助项遵循所属测试的编译条件。[PE10-CROSS-TEST-01](docs/fix-ledger.md#pe10-cross-test-01)
+
 真实 PTY 大于读缓冲的 Unicode 输出逐字节往返。[PE10-PTY-EVIDENCE-01](docs/fix-ledger.md#pe10-pty-evidence-01)
 
 宫殿 ID 在写入元数据前统一校验且失败无残留。[PE10-PALACE-INPUT-01](docs/fix-ledger.md#pe10-palace-input-01)

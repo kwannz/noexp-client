@@ -12,10 +12,9 @@ use std::path::Path;
 use std::process::Command;
 
 use drivers::{cleanup_orphaned_worktrees_sync, LocalWorkspaceHost};
-use kernel::{
-    SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy, WorkspaceHost,
-    WorktreeCleanupStep, WorktreeMergeOutcome,
-};
+#[cfg(target_os = "macos")]
+use kernel::{SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy};
+use kernel::{WorkspaceHost, WorktreeCleanupStep, WorktreeMergeOutcome};
 use tempfile::tempdir;
 
 fn init_git_repo(dir: &Path) {

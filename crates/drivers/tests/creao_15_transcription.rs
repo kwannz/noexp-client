@@ -5,7 +5,9 @@
 use std::path::Path;
 
 use base64::Engine as _;
-use drivers::transcription::{recognizer, transcribe_base64, MAX_TRANSCRIPTION_SECONDS};
+#[cfg(unix)]
+use drivers::transcription::recognizer;
+use drivers::transcription::{transcribe_base64, MAX_TRANSCRIPTION_SECONDS};
 use kernel::env::{WHISPER_BIN, WHISPER_MODEL};
 
 /// The engine settings are process-wide, so tests that change them take turns.

@@ -2,13 +2,19 @@
 //! spaces, post-timeout state probe, and `[ego-browser:notice]` surfacing. The merged-preamble
 //! script checks live with the script builder in `src/ego/tests`.
 
+#[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::time::Duration;
 
-use drivers::{EgoLiteConfig, EgoLiteDriver};
+use drivers::EgoLiteConfig;
+#[cfg(unix)]
+use drivers::EgoLiteDriver;
+#[cfg(unix)]
 use kernel::{BrowserAction, BrowserDriver, BrowserSpaceStatus};
+#[cfg(unix)]
 use tempfile::tempdir;
 
 #[test]

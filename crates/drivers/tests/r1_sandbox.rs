@@ -1,5 +1,6 @@
 //! Card 1 Item 6 (R1): OS-level terminal sandbox enforcement via `spawn_sandboxed`.
 
+#[cfg(target_os = "macos")]
 use std::fs;
 use std::process::Command as StdCommand;
 

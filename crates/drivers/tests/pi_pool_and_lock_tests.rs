@@ -5,24 +5,30 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::process::Command as StdCommand;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use drivers::pi::{
-    probe_pi_sandbox_availability, PiBinaryVerification, PiBridgeHandler, PiError, PiLaunchSpec,
-    PiPoolConfig, PiProcessPool, PiSandboxPolicy, PiSessionTarget, SessionFileLock,
-    MAX_PI_POOL_PROCESSES,
+    probe_pi_sandbox_availability, PiBinaryVerification, PiError, PiLaunchSpec, PiPoolConfig,
+    PiProcessPool, PiSessionTarget, SessionFileLock, MAX_PI_POOL_PROCESSES,
 };
-use kernel::pi::{
-    sha256_file, BeforeToolCallDecision, PiBridgeOp, PiProxyTokenGrant, PiSessionEvent,
-};
+#[cfg(target_os = "macos")]
+use drivers::pi::{PiBridgeHandler, PiSandboxPolicy};
+use kernel::pi::sha256_file;
+#[cfg(target_os = "macos")]
+use kernel::pi::{BeforeToolCallDecision, PiBridgeOp, PiProxyTokenGrant, PiSessionEvent};
 use kernel::SandboxAvailability;
+#[cfg(target_os = "macos")]
 use serde_json::json;
 use tempfile::tempdir;
+#[cfg(target_os = "macos")]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(target_os = "macos")]
 use tokio::net::TcpListener;
 
 fn make_executable(path: &Path, body: &str) {
@@ -356,6 +362,7 @@ while True:
     assert_eq!(pool.telemetry().live_processes, 0);
 }
 
+#[cfg(target_os = "macos")]
 fn locate_local_real_pi_binary() -> Option<PathBuf> {
     let candidates = [
         PathBuf::from(

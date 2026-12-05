@@ -1,6 +1,8 @@
 //! Card 4.2 (M14) TDD tests: per-page allocation (`newPage`), page-cap queuing,
 //! concurrent execution across distinct pages in the same space, and `close_page`.
 
+#![cfg(unix)]
+
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;

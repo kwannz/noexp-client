@@ -5,10 +5,13 @@
 use std::path::PathBuf;
 
 use drivers::{CuaDriver, CuaDriverConfig};
+use kernel::ComputerDriver;
+#[cfg(unix)]
 use kernel::{
-    ComputerAction, ComputerActionRequest, ComputerDriver, ComputerPermissionState,
-    ComputerScreenshotRequest, ComputerSnapshotRequest, CuaActionEffect,
+    ComputerAction, ComputerActionRequest, ComputerPermissionState, ComputerScreenshotRequest,
+    ComputerSnapshotRequest, CuaActionEffect,
 };
+#[cfg(unix)]
 use serde_json::json;
 use tempfile::tempdir;
 

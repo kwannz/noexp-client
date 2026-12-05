@@ -1,9 +1,12 @@
 //! CREAO-09: narration is rendered by the host's own speech engine (macOS `say`, Linux eSpeak NG or
 //! eSpeak) into a WAV file. These tests run the real engine; nothing stands in for it.
 
-use drivers::narration::{render_wav, speech_engine, MAX_NARRATION_CHARS};
+#[cfg(unix)]
+use drivers::narration::speech_engine;
+use drivers::narration::{render_wav, MAX_NARRATION_CHARS};
 
 /// The engine override is process-wide, so tests that resolve the engine take turns.
+#[cfg(unix)]
 static ENGINE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn code(err: &kernel::AppError) -> String {
@@ -11,6 +14,7 @@ fn code(err: &kernel::AppError) -> String {
 }
 
 /// The sample frames of the WAV's `data` chunk as 16-bit little-endian samples.
+#[cfg(target_os = "macos")]
 fn pcm_samples(wav: &[u8]) -> Vec<i16> {
     assert_eq!(&wav[..4], b"RIFF");
     assert_eq!(&wav[8..12], b"WAVE");

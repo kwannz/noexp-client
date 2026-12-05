@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-CROSS-TEST-01, 2026-12-06.** 跨平台测试辅助项遵循所属测试的编译条件。[台账](fix-ledger.md#pe10-cross-test-01)
+
 - **PE10-PTY-EVIDENCE-01, 2026-12-06.** 真实 PTY 大于读缓冲的 Unicode 输出逐字节往返。[台账](fix-ledger.md#pe10-pty-evidence-01)
 
 - **PE10-PALACE-INPUT-01, 2026-12-06.** 宫殿 ID 在写入元数据前统一校验且失败无残留。[台账](fix-ledger.md#pe10-palace-input-01)
