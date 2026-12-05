@@ -3300,3 +3300,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### CODE-AUDIT-01-QUEUE：并发恢复队列只领取并登记首条消息
 
 来源：PE10-INTEGRATION-01。固定 12 线程回归修前领取 12 条，修后只领取 FIFO 首条。领取和注册共用既有 lifecycle_gate，不增加锁或缓存；广播前释放锁。固定回归与 64 例真实线程属性测试通过。
+
+
+<a id="pe10-search-01"></a>
+
+### PE10-SEARCH-01：搜索命中集留在 SQLite，消除动态参数上限和 Rust 重复拷贝
+
+来源：PE10-INTEGRATION-01。16400 命中回归先失败于 too many SQL variables，修复后通过。保留已有 prepare_cached 和列投影，用单个参数的物化命中集及已建工作区所有者索引回查；空命中从 hits 驱动避免全表扫描。原有 Unicode、工作区继承、短词、属性对照和基准四项通过；同机 2048 会话 p50 19.50ms→15.71ms，空结果 8.9µs→22.1µs，完整数据见报告。

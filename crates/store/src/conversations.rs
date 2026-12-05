@@ -10,10 +10,7 @@ use kernel::{
     ErrorClass, GroupBot, MessageNode, MessageRole, ReasoningEffort, SshHostConfig,
     StoredChatDraft,
 };
-use rusqlite::{
-    params, params_from_iter, types::Value as SqlVal, Connection, OptionalExtension, Row,
-    Transaction,
-};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
 use crate::palaces_permissions::parse_control_state;
@@ -655,41 +652,31 @@ fn list_conversations_fts_conn(
     q_low: &str,
     fts_phrase: &str,
 ) -> AppResult<Vec<Conversation>> {
-    let fts_hits = query_vec(
-        c,
-        "SELECT DISTINCT conversation_id, (rowid > 0) FROM session_search_fts WHERE session_search_fts MATCH ?1",
-        params![fts_phrase],
-        |r| Ok((r.col::<String>(0)?, r.bool_col(1)?)),
-    )?;
-    if fts_hits.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut msg_matched = HashSet::with_capacity(fts_hits.len());
-    let mut cand_ids = Vec::with_capacity(fts_hits.len());
-    let mut seen_cand = HashSet::with_capacity(fts_hits.len());
-    for (cid, is_msg) in fts_hits {
-        if is_msg {
-            msg_matched.insert(cid.clone());
-        }
-        if seen_cand.insert(cid.clone()) {
-            cand_ids.push(cid);
-        }
-    }
-    let ph = vec!["?"; cand_ids.len()].join(",");
+    // Keep the hit set in SQLite: one prepared query, one bound phrase, no per-hit
+    // String clones or variable-count IN list. Only conversation columns are projected.
     let sql = format!(
-        "SELECT {COLS} {FROM_JOIN}
-         WHERE c.id IN ({ph}) OR c.workspace_owner_id IN ({ph})
+        "WITH hits AS MATERIALIZED (
+            SELECT conversation_id, max(rowid > 0) AS message_hit
+            FROM session_search_fts WHERE session_search_fts MATCH ?1
+            GROUP BY conversation_id
+         )
+         SELECT {COLS}, COALESCE(h.message_hit, 0) {FROM_JOIN}
+         LEFT JOIN hits h ON h.conversation_id = c.id
+         WHERE c.id IN (
+            SELECT conversation_id FROM hits
+            UNION
+            SELECT child.id FROM hits
+            CROSS JOIN conversations child ON child.workspace_owner_id = hits.conversation_id
+         )
          ORDER BY c.updated_at DESC, c.created_at DESC"
     );
-    let binds = cand_ids
-        .iter()
-        .chain(cand_ids.iter())
-        .map(|id| SqlVal::Text(id.clone()));
-    let rows = query_vec(c, &sql, params_from_iter(binds), map_conversation)?;
+    let rows = query_vec(c, &sql, params![fts_phrase], |r| {
+        Ok((map_conversation(r)?, r.bool_col(21)?))
+    })?;
     Ok(rows
         .into_iter()
-        .filter(|conv| {
-            msg_matched.contains(&conv.id)
+        .filter(|(conv, message_hit)| {
+            *message_hit
                 || conv.title.to_lowercase().contains(q_low)
                 || serde_json::to_string(&conv.tags)
                     .unwrap_or_else(|_| String::new())
@@ -704,6 +691,7 @@ fn list_conversations_fts_conn(
                 .flatten()
                 .any(|s| s.to_lowercase().contains(q_low))
         })
+        .map(|(conv, _)| conv)
         .collect())
 }
 

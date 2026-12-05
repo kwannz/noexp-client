@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-SEARCH-01, 2026-12-06.** 搜索命中集留在 SQLite，消除动态参数上限和 Rust 重复拷贝。[台账](fix-ledger.md#pe10-search-01)
+
 - **CODE-AUDIT-01-QUEUE, 2026-12-06.** 并发恢复队列只领取并登记首条消息。[台账](fix-ledger.md#code-audit-01-queue)
 
 - **CODE-AUDIT-01-DELEGATE, 2026-12-06.** 委派工作区隔离失败立即拒绝子回合。[台账](fix-ledger.md#code-audit-01-delegate)
