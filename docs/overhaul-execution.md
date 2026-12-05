@@ -14,11 +14,11 @@ worktree, and no push or tag is authorized.
 - [x] Verify exhaustive event metadata matching with a compiler mutation.
 - [x] Audit and complete the saved Phase 8C refactor, then run all Phase 8 gates.
 - [x] Implement and test the same-kernel CLI and JSONL RPC protocol.
-- [x] Implement and test interactive PTY sessions and approved detachment (CLI/history integration pending).
+- [x] Implement and test interactive PTY sessions, approved detachment, and shared CLI/history ownership.
 - [x] Implement workspace mentions and dynamic ancestor/glob context rules.
-- [x] Implement per-hunk review and crash-recoverable undo/redo intents (Composer integrated; PTY/history concurrency hardening pending).
+- [x] Implement per-hunk review and crash-recoverable undo/redo intents, including Composer and PTY/history concurrency guards.
 - [x] Implement and inspect the sidebar rail, Settings modal, notifications and entity pages.
-- [ ] Update the ledger, property map, README and changelog alongside each unit.
+- [x] Update the ledger, property map, README and changelog alongside each unit.
 - [ ] Run the final gates, benchmarks, immutable-contract comparison and real acceptance.
 - [ ] Audit the decision trail and report the final clean revision.
 
