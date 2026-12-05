@@ -2804,7 +2804,7 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 
 整合测试两次复现记忆检索 SQL 加速比低于原有 20 倍门槛。采样发现正式 `store.search` 已预热，但随后新开的直接 SQL 连接没有预热，首次查询 671µs，其后为 225–390µs；20 次均值因此混入首次准备与读页成本。测试现在对这条独立连接执行一次相同查询后再计时，与原有热查询口径一致。保留原有 20 次平均值、SQL 20 倍与异步 15 倍门槛，以及全部 10,000 条数据、结果、短词、升级和并发断言，不改产品实现。
 
-证据：`bench/results/overhaul/p9-memory-store-recheck.log` 与 `p9-memory-profile.log` 为 RED，`p9-memory-warmup-check.log` 的完整 store 单元套件 69/69 通过。守护测试为 `crates/store/src/memory/tests.rs::bench_p7_embedded_palace_10k_chinese_recall_short_fallback_and_parallel_palaces`。
+证据：`bench/results/overhaul/p9-memory-store-recheck.log` 与 `p9-memory-profile.log` 为 RED，`p9-memory-warmup-check.log` 的完整 store 单元套件 69/69 通过。守护测试为 `crates/store/tests/memory_recall_bench.rs::bench_p7_embedded_palace_10k_chinese_recall_short_fallback_and_parallel_palaces`。
 
 <a id="p9-ask-snapshot"></a>
 
@@ -2831,3 +2831,12 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 验证位置：`crates/drivers/tests/ssh_owned_shutdown.rs` 覆盖仍 SIGSTOP 的隔离退出与真实替换 master；`crates/drivers/src/process/identity.rs` 覆盖旧进程退出后不影响另一真实活进程；`crates/core/src/tools/tests/ssh_manager_sshd.rs` 覆盖失败删除、并发生命周期、并行命令取消和调用者丢弃；`tests/ssh-environment-real.test.mjs` 用真实后端、SQLite、本机 sshd 和前端 store 验证 Failed 按钮、删除拒绝、解绑失败与恢复后重试，保留既有 Chromium 390px 实测。RED/GREEN 与交付记录位于隔离工作树 `bench/results/ssh-ownership/`。
 
 原生验证平台为 macOS arm64。Linux 的 pidfd 路径、Windows 直接连接和真实远端主机未在本轮执行；`NOEXP_ACCEPT_SSH_HOST` 未配置。macOS 没有 pidfd，出生身份检查与 kill 间仍受操作系统原语的非原子边界限制，未声称跨平台原子保证。此前全量 SSH TCP 间歇断言的原始原因仍未确定，不将本项真实缺陷冒充其唯一原因。
+
+
+<a id="p9-memory-isolation"></a>
+
+### P9-MEMORY-ISOLATION：固定检索基准的进程负载
+
+最终全量的官方测试通过后，灰度 store 单元进程再次在记忆 SQL 20 倍门槛处失败，显示四舍五入值为 20.0 倍。仅预热连接仍不足以消除同进程内迁移属性测试的并发负载。现在把整个原始基准函数逐字移入 `crates/store/tests/memory_recall_bench.rs`，由 Cargo 在独立测试进程执行；统一条目构造函数移入 `tests/support/memory_entry.rs` 供原单元测试和新目标共同使用。
+
+这不是删测或放宽阈值：10,000 条数据、20 次平均值、SQL 20 倍及异步 15 倍门槛、短词、迁移和真正的多宫殿并发断言均不变。默认 `cargo test --workspace` 与灰度测试都发现该目标。RED：`bench/results/overhaul/final-test-memory-contention-red.log`；定向 GREEN：`p9-memory-isolated-green.log`，68 条存储单元测试及独立基准 1 条均通过；`p9-memory-isolated-gray-green.log` 另验证灰度目标 1/1 通过。测量结论只适用于此固定负载下的热检索，不宣称在任意竞争负载下都满足相同比值。
