@@ -2981,3 +2981,11 @@ S1 的挂起保护改为 600 秒，并将实际测试耗时、预算、退出信
 来源：APP-QA-BENCH-01 Pillar F。原 H3 把 verifier/rework 请求计为 worker，H4 给 verifier 返回普通文本且工具调用拼入 `ok` 前缀，真实严格解析拒绝该结论后按设计丢弃隔离修改。失败证据为 `bench/results/app-eval/baseline/delegation-protocol-red.log`；这不是产品提交丢失。
 
 协议对端现在区分 worker 与 verifier，验收实际读取工作区内容并返回约定 JSON。保留两 worker 并发、逆序完成、结果调用序与父子权限一致断言，另要求两个 verifier 和真实完成状态。`tests/delegation-benchmark-real.test.mjs` 实际重跑 H3/H4；`tests/delegate-working-tree-real.test.mjs` 证明通过的未提交编辑合入父仓、未通过的编辑隔离删除，父仓原有脏文件不变且分支/工作树清理。GREEN 两项见 `bench/results/app-eval/delegation-protocol-green.log`。
+
+<a id="app-qa-nav-stream-01"></a>
+
+### APP-QA-NAV-STREAM-01：连续文档导航后事件流占满同源连接
+
+来源：APP-QA-BENCH-01 三语双尺寸巡检。旧页面 SSE 在文档导航后继续占用连接，后续字体和命令挂起，集成页停在加载中。真实隔离 Chromium 的 10 次导航回归先在第六次附近超时；RED 为 `bench/results/app-eval/baseline/navigation-stream-red.log`。
+
+HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和已有游标。流退出始终 abort；订阅仍有效且页面恢复时重开，最后一个订阅移除时解除页面监听。未改变服务端协议、超时或字体断言。`tests/navigation-stream-real.test.mjs` 与真实重连/服务重启回归两项通过，见 `bench/results/app-eval/navigation-stream-green.log`。

@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **APP-QA-NAV-STREAM-01, 2026-12-05.** Page navigation aborts the previous SSE stream and restores subscriptions on return. Ten real document navigations now complete font and API loading without exhausting same-origin connections. [Ledger](fix-ledger.md#app-qa-nav-stream-01)
+
 - **APP-QA-DELEGATE-PROTOCOL-01, 2026-12-05.** Delegation benchmarks now distinguish worker and verifier protocol requests. Real Git tests verify accepted edits merge, rejected edits remain isolated, and parallel results preserve call order. [Ledger](fix-ledger.md#app-qa-delegate-protocol-01)
 
 - **APP-QA-SETTINGS-DRAFT-01, 2026-12-05.** Unsaved non-credential settings survive a reload in the same tab. Saved or explicitly discarded drafts are cleared; credentials remain in memory and trigger a reload confirmation. Failed draft storage is visible. Real-browser regression covers recovery, cancellation and discard. [Ledger](fix-ledger.md#app-qa-settings-draft-01)

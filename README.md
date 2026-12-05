@@ -466,3 +466,5 @@ The memory recall benchmark runs in its own Cargo test process and warms each me
 Settings keeps unsaved non-credential preferences in the current browser tab across reloads. API Keys remain in memory until saved to the local credential file; a reload confirmation protects unsaved credential edits. Explicitly discarding the draft clears its tab copy. See [APP-QA-SETTINGS-DRAFT-01](docs/fix-ledger.md#app-qa-settings-draft-01).
 
 Delegation benchmarks validate worker ordering separately from verifier requests and check actual accepted/rejected worktree changes. [APP-QA-DELEGATE-PROTOCOL-01](docs/fix-ledger.md#app-qa-delegate-protocol-01)
+
+HTTP event subscriptions pause when a document leaves and resume on return, freeing connections for the next page. [APP-QA-NAV-STREAM-01](docs/fix-ledger.md#app-qa-nav-stream-01)

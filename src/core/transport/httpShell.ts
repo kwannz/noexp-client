@@ -204,6 +204,8 @@ export function createHttpShellClient(options: HttpShellClientOptions = {}): Htt
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryResolve: (() => void) | null = null;
   let streamRunning = false;
+  let pageSuspended = false;
+  let observingPage = false;
   let hasConnectedOnce = false;
   let reconnectAttempt = 0;
   let lastEventId: number | null = null;
@@ -439,13 +441,33 @@ export function createHttpShellClient(options: HttpShellClientOptions = {}): Htt
     deliverParsedEvent(parsed.event, parsed.payload, false);
   };
 
+  const suspendPage = () => {
+    pageSuspended = true;
+    streamAbort?.abort();
+    wakeRetryLoop();
+  };
+  const resumePage = () => {
+    pageSuspended = false;
+    startEventLoop();
+  };
+  const observePage = (enabled: boolean) => {
+    if (!useGlobalBus || typeof window === "undefined" || observingPage === enabled) return;
+    observingPage = enabled;
+    if (enabled) {
+      window.addEventListener("pagehide", suspendPage);
+      window.addEventListener("pageshow", resumePage);
+    } else {
+      window.removeEventListener("pagehide", suspendPage);
+      window.removeEventListener("pageshow", resumePage);
+    }
+  };
   const startEventLoop = () => {
-    if (streamRunning || stoppedAsStale) return;
+    if (streamRunning || stoppedAsStale || pageSuspended || totalListeners() === 0) return;
     streamRunning = true;
 
     const run = async () => {
       let retryDelayMs = 100;
-      while (totalListeners() > 0) {
+      while (totalListeners() > 0 && !pageSuspended) {
         const controller = new AbortController();
         streamAbort = controller;
         try {
@@ -493,10 +515,11 @@ export function createHttpShellClient(options: HttpShellClientOptions = {}): Htt
           if (controller.signal.aborted || totalListeners() === 0) break;
           logError("transport", "event_stream_interrupted", err);
         } finally {
+          controller.abort();
           if (streamAbort === controller) streamAbort = null;
         }
 
-        if (totalListeners() === 0) break;
+        if (totalListeners() === 0 || pageSuspended) break;
         await new Promise<void>((resolve) => {
           retryResolve = resolve;
           retryTimer = setTimeout(() => {
@@ -508,6 +531,7 @@ export function createHttpShellClient(options: HttpShellClientOptions = {}): Htt
         retryDelayMs = Math.min(retryDelayMs * 2, 5000);
       }
       streamRunning = false;
+      if (totalListeners() > 0 && !pageSuspended && !stoppedAsStale) startEventLoop();
     };
     void run();
   };
@@ -522,6 +546,7 @@ export function createHttpShellClient(options: HttpShellClientOptions = {}): Htt
       listeners.set(eventName, bucket);
     }
     bucket.add(handler);
+    observePage(true);
     startEventLoop();
 
     return () => {
@@ -531,6 +556,7 @@ export function createHttpShellClient(options: HttpShellClientOptions = {}): Htt
         if (current.size === 0) listeners.delete(eventName);
       }
       if (totalListeners() === 0) {
+        observePage(false);
         if (streamAbort) {
           streamAbort.abort();
           streamAbort = null;
