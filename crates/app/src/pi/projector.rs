@@ -263,7 +263,7 @@ pub fn prepare_conversation_pi_session(
         session_id: link.session_id,
         jsonl_path,
         offset_before_turn: offset,
-        reloaded_from_sqlite: false,
+        reloaded_from_sqlite: store.history_is_positioned(conv_id)?,
         isolated_branch_file: false,
         side_reference: None,
     })
@@ -646,7 +646,7 @@ pub fn cleanup_deleted_conversation_sessions(
     }
 }
 
-pub(super) fn nearest_entry_message_id(
+pub(crate) fn nearest_entry_message_id(
     entries: &[store::PiEntryRecord],
     start_eid: Option<&str>,
 ) -> Option<String> {

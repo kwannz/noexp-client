@@ -4,7 +4,7 @@
  * 核心不变量/约束：读取结果严格归属发起会话 `owner`（跨会话切换绝不串读错误或变更）；批注按 `conversationId\0workspaceCwd` 隔离保留。
  */
 import { create } from "zustand";
-import type { GitCheckpoint, StructuredDiff, WorkspaceHookSummary } from "@/core/bindings";
+import type { DiffHunk, HunkDecision, GitCheckpoint, StructuredDiff, WorkspaceHookSummary } from "@/core/bindings";
 import { parseWorkspaceDiff } from "@/core/gitDiff";
 import { ipc } from "@/core/transport";
 import type { ReviewAnnotation, ReviewDiffScope } from "@/features/review/types";
@@ -35,6 +35,7 @@ interface ReviewState {
   addAnnotation: (key: string, annotation: Omit<ReviewAnnotation, "id">) => void;
   removeAnnotation: (key: string, id: string) => void;
   clearAnnotations: (key: string) => void;
+  reviewHunk: (conversationId: string, filePath: string, hunk: DiffHunk, decision: HunkDecision) => Promise<boolean>;
   revertFile: (conversationId: string, checkpointId: string, filePath: string) => Promise<boolean>;
   rollbackToCheckpoint: (conversationId: string, checkpointId: string, truncateConversation: boolean) => Promise<boolean>;
   createCheckpoint: (conversationId: string, label: string) => Promise<GitCheckpoint | null>;
@@ -109,6 +110,11 @@ export const useReviewStore = create<ReviewState>((set, get) => {
       set((s) => ({ annotationsByKey: { ...s.annotationsByKey, [key]: (s.annotationsByKey[key] ?? []).filter((a) => a.id !== id) } })),
     clearAnnotations: (key) =>
       set((s) => { const { [key]: _cleared, ...rest } = s.annotationsByKey; return { annotationsByKey: rest }; }),
+
+    reviewHunk: (conversationId, filePath, hunk, decision) => mutate(conversationId, () => ipc.reviewHunk({
+      conversationId, filePath, hunk, decision, scope: get().scope,
+      checkpointId: get().scope === "this_turn" ? get().selectedCheckpointId : null,
+    })),
 
     revertFile: (conversationId, checkpointId, filePath) =>
       !conversationId.trim() || !checkpointId.trim() || !filePath.trim()

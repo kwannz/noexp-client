@@ -54,6 +54,7 @@ pub(crate) enum ParsedJsonlRecord {
     ),
     ContextEdit(String, Option<String>, String, Option<String>, String),
     NonContext(String, Option<String>, String, String),
+    HistoryHead(String, Option<String>, String),
 }
 
 pub(crate) fn raw_tool_to_run_item(
@@ -405,6 +406,9 @@ fn parse_single_jsonl_object(obj: &Value) -> AppResult<ParsedJsonlRecord> {
         .unwrap_or_else(ExportedMessageMeta::default);
 
     match entry_type {
+        "custom" if str_at(map, "customType") == "noexp.history" => {
+            Ok(ParsedJsonlRecord::HistoryHead(entry_id, pid, ts))
+        }
         "message" => parse_message_entry(map, entry_id, pid, ts, meta),
         "compaction" => ev_rec(TranscriptEvent::CompactionEntry {
             entry_id,
@@ -743,7 +747,8 @@ fn record_entry_id(rec: &ParsedJsonlRecord) -> Option<&str> {
         ParsedJsonlRecord::Event(ev, _) => transcript_event_id(ev),
         ParsedJsonlRecord::ToolStep(id, ..)
         | ParsedJsonlRecord::ContextEdit(id, ..)
-        | ParsedJsonlRecord::NonContext(id, ..) => Some(id.as_str()),
+        | ParsedJsonlRecord::NonContext(id, ..)
+        | ParsedJsonlRecord::HistoryHead(id, ..) => Some(id.as_str()),
     }
 }
 

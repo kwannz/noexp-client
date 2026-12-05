@@ -442,6 +442,9 @@ define_commands! {
         #[serde(default)] #[ts(optional = nullable)] checkpoint_id: Option<String>,
     } => |ctx| ctx.get_structured_diff(&conversation_id, scope.as_deref(), checkpoint_id.as_deref()).await?;
     #[serde(rename_all = "camelCase")] direct "create_checkpoint", CreateCheckpoint { conversation_id: String, label: String } => |ctx| ctx.create_checkpoint(&conversation_id, &label).await?;
+    #[serde(rename_all = "camelCase")] direct "review_hunk", ReviewHunk { conversation_id: String, scope: String, checkpoint_id: Option<String>, file_path: String, hunk: DiffHunk, decision: HunkDecision } => |ctx| ctx.review_hunk(&conversation_id, &scope, checkpoint_id.as_deref(), &file_path, &hunk, decision).await?;
+    #[serde(rename_all = "camelCase")] direct "undo_turn", UndoTurn { conversation_id: String } => |ctx| ctx.undo_turn(&conversation_id).await?;
+    #[serde(rename_all = "camelCase")] direct "redo_turn", RedoTurn { conversation_id: String } => |ctx| ctx.redo_turn(&conversation_id).await?;
     #[serde(rename_all = "camelCase")] direct "rollback_checkpoint", RollbackCheckpoint {
         conversation_id: String,
         checkpoint_id: String,

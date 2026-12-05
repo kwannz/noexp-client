@@ -20,7 +20,7 @@ use crate::dispatch::guard_ask_request;
 use crate::wiring::AppContext;
 
 impl AppContext {
-    fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
+    pub(crate) fn refuse_while_run_active(&self, conversation_id: &str) -> AppResult<()> {
         if self.pi.is_conversation_active(conversation_id) {
             return Err(AppError::coded(
                 "WKS-060",
@@ -213,6 +213,50 @@ impl AppContext {
                 effective_scope,
             )
             .await
+    }
+
+    pub(crate) async fn review_hunk(
+        &self,
+        conversation_id: &str,
+        scope: &str,
+        checkpoint_id: Option<&str>,
+        file_path: &str,
+        hunk: &kernel::DiffHunk,
+        decision: kernel::HunkDecision,
+    ) -> AppResult<String> {
+        let (_conv, cwd, _lock) = self.lock_bound_folder_for_write(conversation_id).await?;
+        self.refuse_while_run_active(conversation_id)?;
+        let diff = self
+            .get_structured_diff(conversation_id, Some(scope), checkpoint_id)
+            .await?;
+        if !diff
+            .files
+            .iter()
+            .any(|file| file.path == file_path && file.hunks.contains(hunk))
+        {
+            return Err(AppError::InvalidInput(
+                "The selected hunk changed. Refresh the review.".into(),
+            ));
+        }
+        let base = diff
+            .base_ref
+            .ok_or_else(|| AppError::InvalidInput("This diff has no Git base".into()))?;
+        let host = self.require_workspace_host()?;
+        let safety = host
+            .create_turn_checkpoint(conversation_id, &cwd, 0, "pre-rollback:hunk")
+            .await?;
+        self.store.save_git_checkpoint(&safety)?;
+        let result = drivers::workspace_git::hunks::review_hunk(
+            &cwd,
+            file_path,
+            &base,
+            diff.head_ref.as_deref(),
+            hunk,
+            decision,
+        )
+        .await?;
+        self.workspace_dirty_cache.invalidate(&cwd);
+        Ok(result)
     }
 
     pub(crate) async fn commit_workspace_changes(

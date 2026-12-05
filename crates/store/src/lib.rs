@@ -22,8 +22,10 @@ pub mod secrets;
 pub mod sqlite;
 mod store_impl;
 mod tasks;
+mod undo;
 mod workflows;
 mod workspace;
+pub use undo::UndoRecord;
 
 pub use conversations::SessionIndexProjection;
 pub use feedback_monitor::{

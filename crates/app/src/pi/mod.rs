@@ -10,6 +10,7 @@ pub mod credentials;
 mod delegate;
 pub(crate) mod fanout;
 mod group;
+mod history;
 pub(crate) mod mcp;
 pub(crate) mod projector;
 mod queue;
@@ -27,5 +28,6 @@ pub(crate) use config::{verify_pi_sidecar_ready, PiRuntimePaths};
 pub use credentials::AppCredentialProvider;
 pub(crate) use projector::{
     cleanup_deleted_conversation_sessions, migrate_legacy_conversations_on_startup,
+    nearest_entry_message_id,
 };
 pub use runtime::PiRuntime;

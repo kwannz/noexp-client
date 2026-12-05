@@ -713,7 +713,8 @@ fn combine_cancel_receivers_and_raii_drop_guards_behave_cleanly() {
         {
             let _guard = ctx
                 .pi
-                .register_ephemeral_run_guarded("sub-drop-1", &conv.id, tx);
+                .register_ephemeral_run_guarded("sub-drop-1", &conv.id, tx)
+                .expect("register run");
             assert!(ctx.pi.cancel_run("sub-drop-1"));
             assert!(*rx.borrow_and_update());
         }

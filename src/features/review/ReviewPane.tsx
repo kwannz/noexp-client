@@ -46,7 +46,7 @@ export function ReviewPane({
   const {
     scope, selectedCheckpointId, loading, mutating, setScope, setSelectedCheckpointId,
     refresh, clearFeedback, addAnnotation: addAnnotationFor, removeAnnotation: removeAnnotationFor,
-    clearAnnotations: clearAnnotationsFor, revertFile, rollbackToCheckpoint, createCheckpoint, approveHooks,
+    clearAnnotations: clearAnnotationsFor, revertFile, reviewHunk, rollbackToCheckpoint, createCheckpoint, approveHooks,
   } = useReviewStore();
 
   const ownsResults = useReviewStore((s) => Boolean(workspaceCwd) && s.owner !== null && s.owner === conversationId);
@@ -394,6 +394,12 @@ export function ReviewPane({
               onRevertFile={(path) => {
                 if (!conversationId || !effectiveCheckpointId) return;
                 void revertFile(conversationId, effectiveCheckpointId, path).then((ok) => { if (ok) onWorkspaceMutated?.(); });
+              }}
+              onReviewHunk={(hunk, decision) => {
+                if (!conversationId) return;
+                void reviewHunk(conversationId, file.path, hunk, decision).then((ok) => {
+                  if (ok) { setLocalNotice(t(decision === "accept" ? "review.hunkAccepted" : "review.hunkRejected")); onWorkspaceMutated?.(); }
+                });
               }}
               onQuote={onQuote ? (q) => { onQuote(q); setLocalNotice(t("workspace.quoteAdded")); } : undefined} />
           ))

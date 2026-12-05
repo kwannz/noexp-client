@@ -2607,3 +2607,16 @@ EGO-READY-01 渲染闭环补充：交付前沿真实调用路径发现自检条�
 接手快照的三路只读审查发现侧聊 token 余量翻倍、工具结果文本被误当附件丢弃、fanout 错误日志丢失，以及 serde 改写改变了严格协议边界。保留原有手工协议解析器，撤回有兼容性差异的两份解析器改写。修复另一个实际失败：并行任务 panic 后结果不能从返回列表消失，群聊与委派现在保留该任务的失败结果。桌面取消也等待正在读取的目标缓存释放，再完整清空窗口与快照归属；回归 `cancellation_waits_for_cached_target_readers_and_invalidates_targets` 在修复前确实失败，避免合并锁之后取消跳过失效处理。
 
 回归先在快照上失败，修复后通过：`pi::runner::tests::bounded_workers_keep_a_result_for_a_panicking_worker`、`pi::side_chat::boundary_tests::side_reference_keeps_the_256_token_instruction_boundary`、`computer::driver::boundary_tests::action_reply_rejects_malformed_shapes_counts_and_evidence`、`computer::protocol::tests::window_sharing_indicator_is_filtered_before_window_validation` 和 `crates/store/tests/p8_jsonl_tool_text.rs`。检查直接执行实际解析器、Tokio 任务及 JSONL 编解码器，未替换被测对象。完整门禁与未测环境见 `overhaul-execution.md`；审查过程与失败日志保留在 `bench/results/overhaul/`。
+
+
+<a id="p9-undo"></a>
+
+### P9-UNDO：逐块审阅与崩溃可恢复的回合撤销、重做
+
+来源：Phase 9 第 4 项。原先没有同一内核的 `/undo`、`/redo`，Git 回滚和会话投影分别写入，且 ReviewPane 只有整文件还原。
+
+实现：`undo_turn` / `redo_turn` 通过 `UndoIntent` 的 `pending`、`git_done`、`committed` 阶段绑定真实 pi entryId 与 `refs/noexp/checkpoints/*`。意图和阶段提交使用 SQLite WAL 的 FULL 同步；先恢复 Git，再原子写入带固定 ID 的原生 pi custom 历史标记，最后提交活动叶子与重做状态。重启在暴露 AppContext 前重放未完成意图，文件或会话无法恢复时明确失败，禁止进入半恢复工作区。旧基线库仅在指纹完全匹配时原地新增三张表，保留用户数据。新回合清除历史截点，旧分支保留；暖池 pi 在撤销后重新加载会话。恢复保留原生 compaction/session-info 条目链，不仅保存可见消息 ID；专门回归曾在重做时丢失 compaction 顶端条目，已先失败再修复。工具关口将首个写前检查点绑定到用户消息，避免分支后同名 Turn 标签混淆。根回合、群聊、压缩和子回合登记共用历史修改互斥边界；子回合可绕过租约的回归先失败后修复。
+
+审阅沿用现有回合筛选。每块“接受”以真实 `git apply --cached` 暂存，“拒绝”反向应用到工作文件；后端重新查找完整相同的块，陈旧选择或冲突明确失败。拒绝重命名文件的内容块保留重命名路径和用户索引。三语按钮说明接受会暂存该块。生成器只统一去除声明行尾空格，绑定由 Rust 重新生成。
+
+验证载体：`crates/app/tests/p9_undo.rs` 覆盖真实 SQLite/Git 的撤销、重做、空状态、新分支、随机操作序列，以及两种操作各六个持久化边界的无析构进程退出；重复重启后文件和可见消息一致且标记不重复。`crates/app/tests/p9_undo_live_pi.rs` 直接运行锁定 pi 和真实套接字网关，验证暖池上下文恢复。`crates/drivers/tests/review_hunks.rs` 验证单块暂存、拒绝、陈旧选择、无末尾换行的新文件和重命名文件。`tests/review-hunks-ui.test.mjs` 执行真实 React 组件的三语渲染。原始失败日志包括未知 undo 命令、空撤销产生多余检查点和重命名块无法定位，保留于 `bench/results/p9-undo/`。最终整合与人工验收由整合工作树报告记录，不以自动化测试替代。

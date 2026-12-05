@@ -53,3 +53,6 @@ pub use text::{
 pub use trace::{ClientLogEntry, RunTraceEvent};
 pub use types::*;
 pub use workspace_files::{WorkspaceEntryOp, WorkspaceFileEntry, WorktreeCleanupStep};
+
+pub mod history;
+pub use history::{HunkDecision, UndoIntent, UndoStage};

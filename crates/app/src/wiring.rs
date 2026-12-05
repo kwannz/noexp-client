@@ -360,6 +360,7 @@ impl AppContext {
             startup_cleanup,
             workspace_dirty_cache: Arc::default(),
         };
+        ctx.recover_history_on_open()?;
         ctx.bind_catalog_persistence(Arc::new(SqliteCatalogPersistence {
             store: Arc::clone(&ctx.store),
         }));

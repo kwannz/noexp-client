@@ -262,6 +262,9 @@ export function createIpc(call: CommandInvoker) {
     getStructuredDiff: (conversationId: string, scope: "this_turn" | "conversation" | null = null, checkpointId: string | null = null) =>
       call({ cmd: "get_structured_diff", args: { conversationId, scope, checkpointId } }),
     createCheckpoint: (conversationId: string, label: string) => call({ cmd: "create_checkpoint", args: { conversationId, label } }),
+    undoTurn: (conversationId: string) => call({ cmd: "undo_turn", args: { conversationId } }),
+    redoTurn: (conversationId: string) => call({ cmd: "redo_turn", args: { conversationId } }),
+    reviewHunk: (args: A<"review_hunk">) => call({ cmd: "review_hunk", args }),
     rollbackCheckpoint: (conversationId: string, checkpointId: string, truncateConversation: boolean | null = null) =>
       call({ cmd: "rollback_checkpoint", args: { conversationId, checkpointId, truncateConversation } }),
     revertCheckpointFile: (conversationId: string, checkpointId: string, filePath: string) =>

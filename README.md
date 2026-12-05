@@ -1,5 +1,7 @@
 # noexp
 
+Phase 9 adds shared-kernel undo/redo commands with a durable recovery log, plus per-hunk acceptance and rejection in Review. Accept stages the selected hunk; reject restores its content. Existing turn filters remain available. Interrupted history operations recover before the app opens; unavailable workspaces fail visibly. [P9-UNDO](docs/fix-ledger.md#p9-undo) documents the protocol and runtime tests.
+
 Phase 8C shares pi launch and bridge setup, command dispatch and tool-record codecs. Bounded parallel workers retain failures, tool output preserves literal file markup, and desktop protocol parsing retains its strict object and field validation. [P8-STRUCTURE](docs/fix-ledger.md#p8-structure) records the regressions found while auditing the handoff snapshot.
 
 Phase 8 integration restores exhaustive classification of run-event metadata. Adding an event now requires an explicit decision about its run ID and sequence. See [P8-EVENT-META](docs/fix-ledger.md#p8-event-meta) and the [Phase 8/9 execution record](docs/overhaul-execution.md) for verification status.
