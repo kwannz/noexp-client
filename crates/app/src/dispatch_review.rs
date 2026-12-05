@@ -89,6 +89,7 @@ impl AppContext {
         checkpoint_id: &str,
         truncate_conversation: bool,
     ) -> AppResult<String> {
+        let _history_edit = self.pi.begin_history_edit(conversation_id)?;
         let (_conv, active_cwd, _write_lock) = self
             .lock_bound_folder_for_mutation(conversation_id, ModeCapability::FileWrite)
             .await?;
@@ -127,6 +128,7 @@ impl AppContext {
         checkpoint_id: &str,
         file_path: &str,
     ) -> AppResult<String> {
+        let _history_edit = self.pi.begin_history_edit(conversation_id)?;
         let (_conv, active_cwd, _write_lock) = self
             .lock_bound_folder_for_mutation(conversation_id, ModeCapability::FileWrite)
             .await?;
@@ -220,6 +222,7 @@ impl AppContext {
         hunk: &kernel::DiffHunk,
         decision: kernel::HunkDecision,
     ) -> AppResult<String> {
+        let _history_edit = self.pi.begin_history_edit(conversation_id)?;
         let (_conv, cwd, _lock) = self
             .lock_bound_folder_for_mutation(conversation_id, ModeCapability::FileWrite)
             .await?;

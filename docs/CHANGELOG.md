@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **CODE-AUDIT-01-HISTORY, 2026-12-05.** 回滚入口复用工作区历史互斥。[台账](fix-ledger.md#code-audit-01-history)
+
 - **CODE-AUDIT-01-CANCEL, 2026-12-05.** 取消请求失败后保留运行状态和停止按钮，继续接收服务端回复与真实终态。[台账](fix-ledger.md#code-audit-01-cancel)
 
 - **CODE-AUDIT-01-SHA, 2026-12-05.** 每次派生前重新读取 pi 二进制并校验 SHA-256，等长篡改后恢复 mtime 也会拒绝。删除元数据摘要缓存。[台账](fix-ledger.md#code-audit-01-sha)

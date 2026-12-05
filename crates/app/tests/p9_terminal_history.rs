@@ -480,3 +480,157 @@ fn pipe_command_disconnect_waits_for_real_process_cleanup_before_releasing_histo
         fixture.undo_redo().await;
     });
 }
+
+async fn audit_review_while_terminal_is_active(
+    operation: u8,
+    child_folder: bool,
+    same_owner: bool,
+) {
+    let fixture = Fixture::new().await;
+    for args in [
+        vec!["add", "a.txt"],
+        vec![
+            "-c",
+            "user.name=Audit",
+            "-c",
+            "user.email=audit@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "-m",
+            "audit baseline",
+        ],
+    ] {
+        assert!(std::process::Command::new("git")
+            .args(args)
+            .current_dir(&fixture.workspace)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let terminal_root = if child_folder {
+        let child = fixture.workspace.join("audit-child");
+        std::fs::create_dir(&child).unwrap();
+        child
+    } else {
+        fixture.workspace.clone()
+    };
+    let terminal_id = if same_owner && !child_folder {
+        fixture.history_id.clone()
+    } else {
+        conversation(&fixture.ctx, &terminal_root)
+    };
+    let sink = fixture.approving_sink();
+    let cp = fixture
+        .ctx
+        .store
+        .list_git_checkpoints(&fixture.history_id)
+        .unwrap()
+        .into_iter()
+        .find(|cp| cp.label == "Turn 1")
+        .unwrap();
+    let request = match operation {
+        0 => {
+            json!({"cmd":"rollback_checkpoint","args":{"conversationId":fixture.history_id,"checkpointId":cp.id,"truncateConversation":false}})
+        }
+        1 => {
+            json!({"cmd":"revert_checkpoint_file","args":{"conversationId":fixture.history_id,"checkpointId":cp.id,"filePath":"a.txt"}})
+        }
+        _ => {
+            let diff = fixture
+                .ctx
+                .dispatch_desktop(
+                    json!({"cmd":"get_structured_diff","args":{
+                        "conversationId":fixture.history_id,"scope":"this_turn","checkpointId":cp.id
+                    }}),
+                    sink.clone(),
+                )
+                .await
+                .unwrap();
+            let file = diff["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["path"] == "a.txt")
+                .unwrap();
+            json!({"cmd":"review_hunk","args":{"conversationId":fixture.history_id,"scope":"this_turn",
+                "checkpointId":cp.id,"filePath":"a.txt","hunk":file["hunks"][0],"decision":"reject"}})
+        }
+    };
+    let command = launch(
+        &fixture.ctx,
+        &terminal_id,
+        "audit-review-terminal",
+        sink.clone(),
+        true,
+    );
+    wait_until(|| active(&fixture.ctx, "audit-review-terminal")).await;
+    let result = fixture
+        .ctx
+        .dispatch_desktop(request.clone(), sink.clone())
+        .await;
+    let while_active = std::fs::read_to_string(fixture.workspace.join("a.txt")).unwrap();
+    fixture
+        .ctx
+        .dispatch_desktop(
+            json!({"cmd":"write_terminal","args":{
+                "execId":"audit-review-terminal","input":"done\n"
+            }}),
+            sink.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(command.await.unwrap().unwrap()["exitCode"], 0);
+    assert!(
+        result.is_err(),
+        "CODE-AUDIT-01-HISTORY: operation {operation} modified an active workspace: {result:?}"
+    );
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("terminal"), "{error}");
+    assert_eq!(while_active, "after\n");
+    fixture.ctx.dispatch_desktop(request, sink).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace.join("a.txt")).unwrap(),
+        "before\n"
+    );
+}
+
+#[test]
+fn audit_rollback_refuses_a_live_terminal() {
+    runtime().block_on(audit_review_while_terminal_is_active(0, false, true));
+}
+
+#[test]
+fn audit_file_restore_refuses_a_live_terminal() {
+    runtime().block_on(audit_review_while_terminal_is_active(1, true, false));
+}
+
+#[test]
+fn audit_hunk_rejection_refuses_a_live_terminal() {
+    runtime().block_on(audit_review_while_terminal_is_active(2, false, false));
+}
+
+#[test]
+fn audit_review_actions_preserve_every_overlapping_terminal_workspace() {
+    use proptest::test_runner::{Config, TestRunner};
+    TestRunner::new(Config {
+        cases: 64,
+        failure_persistence: None,
+        ..Config::default()
+    })
+    .run(
+        &(0u8..3, proptest::bool::ANY, proptest::bool::ANY),
+        |(operation, child_folder, same_owner)| {
+            runtime().block_on(audit_review_while_terminal_is_active(
+                operation,
+                child_folder,
+                same_owner,
+            ));
+            Ok(())
+        },
+    )
+    .unwrap();
+}

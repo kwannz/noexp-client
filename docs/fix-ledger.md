@@ -3221,3 +3221,9 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 来源：Track 2 并发与真实性审计。`markUnconfirmedStop` 曾把失败或未确认的取消请求写成不可逆 cancelled，导致后续合法增量与完成事件被丢弃。现仅记录未确认标记，保留停止按钮和真实阶段，由服务端事件确定终态。
 
 验证：生命周期固定回归、512 次 fast-check 与真实 Chromium/HTTP/pi 回归均先红后绿。浏览器通过修改请求 Origin 让真实服务端返回拒绝，确认错误可见、停止按钮保留、后续文本完整、真实完成后停止按钮消失。日志在 `bench/results/audit-100/CODE-AUDIT-01-CANCEL-*`。
+
+### CODE-AUDIT-01-HISTORY：回滚入口复用工作区历史互斥
+
+来源：Track 2 并发审计。整库检查点回滚、单文件恢复和逐块撤销原先只检查当前会话，活跃终端仍可被覆盖。三个入口现统一持有既有 begin_history_edit 守卫，覆盖同目录与父子目录、同会话与其他会话。
+
+验证：三条固定回归及64次proptest在真实临时Git/PTY上先红后绿，终端结束后同一操作正常执行；p9_terminal_history全部11项通过。红绿日志保存在 `bench/results/audit-100/`。
