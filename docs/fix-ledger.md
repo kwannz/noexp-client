@@ -3342,3 +3342,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-EXPIRY-01：令牌到期边界和凭据 generation 合并增加随机参考验证
 
 来源：PE10-INTEGRATION-01。保留 generation 穷举并增加 512 例随机合并；OAuth expires_in 的 0、1、86400、86401、u64 极值和 512 例随机边界；生产访问令牌读取提取传入 Instant 的私有判定，固定与 512 例属性验证等于到期时刻即失效。
+
+
+<a id="pe10-order-01"></a>
+
+### PE10-ORDER-01：全局搜索、审批快照和流事件在乱序回复下保持最新状态
+
+来源：PE10-INTEGRATION-01。真实 HTTP 响应控制搜索与审批快照到达顺序，各 200 例 fast-check；512 例流事件重复和延迟序号验证生产 runStore。测试先确认请求进入服务端再安排下一批，避免测试自身取消尚未发出的请求造成死锁。

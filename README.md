@@ -1,5 +1,7 @@
 # noexp
 
+全局搜索、审批快照和流事件在乱序回复下保持最新状态。[PE10-ORDER-01](docs/fix-ledger.md#pe10-order-01)
+
 令牌到期边界和凭据 generation 合并增加随机参考验证。[PE10-EXPIRY-01](docs/fix-ledger.md#pe10-expiry-01)
 
 真实 Git 多块补丁验证混合换行与行号漂移。[PE10-HUNKS-01](docs/fix-ledger.md#pe10-hunks-01)

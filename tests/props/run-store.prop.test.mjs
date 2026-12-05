@@ -364,3 +364,20 @@ test("[CODE-AUDIT-01-CANCEL][prop] an unconfirmed stop preserves every subsequen
     },
   ), { numRuns: 512 });
 });
+
+test("[PE10-ORDER-01][prop] duplicate and delayed deltas never rewind accepted sequence", async () => {
+  const { useRunStore } = await loadRunStore();
+  fc.assert(fc.property(fc.array(fc.nat({ max: 32 }), { minLength: 1, maxLength: 80 }), (delayed) => {
+    useRunStore.getState().resetAll();
+    const payload = { runId: "pe10-run", conversationId: "pe10-conv", messageId: "pe10-msg" };
+    for (let seq = 1; seq <= 33; seq++) {
+      assert.equal(useRunStore.getState().onStreamEvent({ ...payload, seq, delta: `中文${seq}` }).applied, true);
+    }
+    const before = JSON.stringify(useRunStore.getState().runs);
+    for (const seq of delayed) {
+      assert.equal(useRunStore.getState().onStreamEvent({ ...payload, seq: seq + 1, delta: "stale" }).applied, false);
+    }
+    assert.equal(JSON.stringify(useRunStore.getState().runs), before);
+    assert.equal(useRunStore.getState().onStreamEvent({ ...payload, seq: 34, delta: "fresh" }).applied, true);
+  }), { numRuns: 512 });
+});

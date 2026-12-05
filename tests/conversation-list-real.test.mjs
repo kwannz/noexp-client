@@ -1,8 +1,12 @@
+// 职责：验证真实会话搜索与 PE10-ORDER-01 任意乱序回包。
+// 边界与依赖：真实 HTTP 服务和产品状态库，仅延迟真实响应交付。
+// 核心不变量：过期响应不得覆盖最新查询，真实临时数据隔离。
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import test from "node:test";
+import fc from "fast-check";
 import { startServer } from "../bench/lib/server.mjs";
 import { serverBinary } from "../scripts/lib/server-binary.mjs";
 import { bundleHarness } from "./helpers/ssr.mjs";
@@ -44,7 +48,7 @@ test("[GOV-030] every conversation-list refresh keeps the active search and keep
     const response = await realFetch(target, { ...init, headers });
     const setCookie = response.headers.get("set-cookie");
     if (setCookie) cookie = setCookie.split(";", 1)[0];
-    if (hold) await hold;
+    if (hold) { hold.captured?.(); await hold; }
     return response;
   };
 
@@ -83,6 +87,31 @@ test("[GOV-030] every conversation-list refresh keeps the active search and keep
   const staleResult = await stale;
   assert.equal(staleResult.query, "", "the caller still learns which query its own result answers");
   assert.deepEqual(ids(), [beta.id], "the late unfiltered response is dropped");
+
+  await fc.assert(fc.asyncProperty(
+    fc.array(fc.tuple(fc.constantFrom("alpha", "beta", "absent"), fc.nat()), { minLength: 2, maxLength: 6 }),
+    async (requests) => {
+      const pending = [];
+      for (const [query, order] of requests) {
+        let release, captured;
+        const arrived = new Promise((resolve) => { captured = resolve; });
+        holdNextList = new Promise((resolve) => { release = resolve; });
+        holdNextList.captured = captured;
+        list().setQuery(query);
+        pending.push({ order, release, task: list().refresh() });
+        await arrived;
+      }
+      const query = requests.at(-1)[0];
+      for (const entry of pending.toSorted((a, b) => a.order - b.order)) {
+        entry.release();
+        await entry.task;
+      }
+      assert.equal(list().listedQuery, query);
+      assert.deepEqual(ids(), query === "alpha" ? [alpha.id] : query === "beta" ? [beta.id] : []);
+    },
+  ), { numRuns: 200 });
+  list().setQuery("beta");
+  await list().refresh();
 
   list().patch(beta.id, { title: "Beta renamed", tags: ["urgent"] });
   assert.deepEqual(list().conversations.map((c) => [c.title, c.tags]), [["Beta renamed", ["urgent"]]]);

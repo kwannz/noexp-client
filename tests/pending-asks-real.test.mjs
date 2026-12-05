@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import fc from "fast-check";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { connect } from "../bench/lib/client.mjs";
@@ -133,6 +134,30 @@ test("[FE-STATE-03][P9-ASK-SNAPSHOT] approval reads retain visible failures and 
     await oldFailedLoad;
     assert.equal(ui.usePendingAsks.getState().loadError, null);
     assert.deepEqual(ui.usePendingAsks.getState().asks.map((ask) => ask.requestId).sort(), waitingIds);
+
+    await fc.assert(fc.asyncProperty(
+      fc.array(fc.tuple(fc.boolean(), fc.nat()), { minLength: 1, maxLength: 4 }), fc.boolean(),
+      async (oldReads, newestFails) => {
+        const pending = [];
+        for (const [fails, order] of oldReads) {
+          refuseReads = fails;
+          const hold = holdNextRead();
+          const task = ui.usePendingAsks.getState().load();
+          assert.equal(await hold.response, fails ? 403 : 200);
+          pending.push({ ...hold, task, order });
+        }
+        refuseReads = newestFails;
+        await ui.usePendingAsks.getState().load();
+        for (const old of pending.toSorted((a, b) => a.order - b.order)) {
+          old.release();
+          await old.task;
+          assert.equal(ui.usePendingAsks.getState().loadError !== null, newestFails);
+          assert.deepEqual(ui.usePendingAsks.getState().asks.map((ask) => ask.requestId).sort(), waitingIds);
+        }
+      },
+    ), { numRuns: 200 });
+    refuseReads = false;
+    await ui.usePendingAsks.getState().load();
 
     // An older successful response must not revive a request removed by a newer read.
     const olderSuccess = holdNextRead();
