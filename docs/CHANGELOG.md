@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PE10-I18N-SNAPSHOT-01, 2026-12-06.** 补齐工作流冲突提示的三语批准快照。[台账](fix-ledger.md#pe10-i18n-snapshot-01)
+
 - **PE10-WORKFLOW-PERMISSION-01, 2026-12-06.** 审批状态与权限原子提交，旧审批不能提升新草稿权限。[台账](fix-ledger.md#pe10-workflow-permission-01)
 
 - **PE10-WORKFLOW-REVISION-01, 2026-12-06.** 计划保存原子校验修订并保留冲突草稿。[台账](fix-ledger.md#pe10-workflow-revision-01)

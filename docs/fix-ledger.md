@@ -3454,3 +3454,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-WORKFLOW-PERMISSION-01：审批状态与权限原子提交，旧审批不能提升新草稿权限
 
 来源：PE10-INTEGRATION-01。真实 Git 仓库与独立 worktree 中，检测到 Execute 后立即提交新计划，稳定复现旧审批随后把只读 Plan 改回 Yolo。提取并复用原权限前置校验，所有异步工作区检查和检查点先完成，再在原修订 CAS 事务中一次提交审批状态与权限；新计划先保存则旧审批失败，审批先完成则后续新计划保留 Plan。原始失败为 Yolo/Plan 不符，修复后包含此用例的 3 项原子保存回归通过；不使用替身工作区，不放宽断言。
+
+
+<a id="pe10-i18n-snapshot-01"></a>
+
+### PE10-I18N-SNAPSHOT-01：补齐工作流冲突提示的三语批准快照
+
+来源：PE10-INTEGRATION-01。全量测试发现新增 wf.draftConflict 和 wf.loadLatest 未登记到目录快照。仅新增两键的三种语言文本，保留原有键、顺序、翻译及全部相等断言；真实 createTranslator 对照测试恢复 3/3 通过。首轮全量失败记录保留，最终全量重新运行。
