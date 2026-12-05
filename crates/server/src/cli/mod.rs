@@ -128,9 +128,8 @@ async fn execute(args: Args, rpc_started: &mut bool) -> AppResult<u8> {
         }
     }
     .await;
-    ctx.shutdown_terminals();
-    ctx.pi.shutdown().await;
-    result
+    let cleanup = ctx.shutdown().await;
+    result.and_then(|code| cleanup.map(|()| code))
 }
 
 async fn login(ctx: &AppContext, device_name: String, open: bool) -> AppResult<u8> {

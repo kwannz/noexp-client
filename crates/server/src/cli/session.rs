@@ -335,7 +335,7 @@ impl Session {
             Ok(())
         }
         .await;
-        self.ctx.pi.shutdown().await;
-        result
+        let cleanup = self.ctx.shutdown().await;
+        result.and(cleanup)
     }
 }

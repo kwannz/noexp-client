@@ -3,6 +3,7 @@
 //! 核心不变量/约束：连接中断自动启动指数退避重连并恢复活跃端口转发；超大命令输出统一落盘 `stored_outputs`。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -69,6 +70,8 @@ pub struct SshManager {
     command_timeout: Duration,
     probe_cache: Arc<Mutex<HashMap<String, SshProbeRecord>>>,
     runtime: Arc<SshRuntimeRegistry>,
+    closing: Arc<AtomicBool>,
+    shutdown_gate: Arc<tokio::sync::Mutex<()>>,
     status_sink: Option<Arc<dyn EventSink>>,
     reconnect_base_backoff: Duration,
     reconnect_max_backoff: Duration,
@@ -83,11 +86,57 @@ impl SshManager {
             command_timeout: Duration::from_secs(DEFAULT_SSH_TIMEOUT_SECS),
             probe_cache: Arc::new(Mutex::new(HashMap::new())),
             runtime: Arc::new(SshRuntimeRegistry::new()),
+            closing: Arc::new(AtomicBool::new(false)),
+            shutdown_gate: Arc::default(),
             status_sink: None,
             reconnect_base_backoff: SSH_RECONNECT_BASE_BACKOFF,
             reconnect_max_backoff: SSH_RECONNECT_MAX_BACKOFF,
             reconnect_max_duration: SSH_RECONNECT_MAX_DURATION,
         }
+    }
+
+    fn require_open(&self) -> AppResult<()> {
+        if self.closing.load(Ordering::Acquire) {
+            Err(AppError::Cancelled(
+                "SSH connections are shutting down".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub async fn shutdown(&self) -> AppResult<()> {
+        let _shutdown = self.shutdown_gate.lock().await;
+        self.closing.store(true, Ordering::Release);
+        let mut draining = Vec::new();
+        for id in self.runtime.profile_ids() {
+            let gate = self.runtime.lock_profile(&id).await;
+            let snapshot = self.runtime.snapshot(&id);
+            self.runtime.mark_stopped(&id);
+            let commands = self.runtime.commands(&id);
+            commands.stop_and_drain().await;
+            draining.push((id, gate, snapshot, commands));
+        }
+        let result = self.executor.shutdown();
+        let mut unconfirmed = false;
+        for (id, _gate, snapshot, commands) in draining {
+            match &result {
+                Ok(()) => unconfirmed |= commands.take_unconfirmed(),
+                Err(error) => {
+                    self.runtime.mark_failed(&id, error.to_string());
+                    self.runtime.replace_forwards(&id, snapshot.forwards);
+                }
+            }
+        }
+        result?;
+        if unconfirmed {
+            return Err(AppError::coded(
+                kernel::error::SSH_DISCONNECT_REMOTE_UNCONFIRMED,
+                ErrorClass::Transient,
+                SSH_CANCELLED_REMOTE_NOTICE,
+            ));
+        }
+        Ok(())
     }
 
     pub fn with_status_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
@@ -125,6 +174,9 @@ impl SshManager {
     }
 
     fn trigger_reconnect(&self, host: SshHostConfig) {
+        if self.closing.load(Ordering::Acquire) {
+            return;
+        }
         let since = Utc::now().to_rfc3339();
         let Some(mut cancel_rx) = self.runtime.begin_reconnecting(&host.id, since.clone()) else {
             return;
@@ -156,7 +208,7 @@ impl SshManager {
                     return;
                 }
                 let _lifecycle = mgr.runtime.lock_profile(&host.id).await;
-                if *cancel_rx.borrow() {
+                if *cancel_rx.borrow() || mgr.closing.load(Ordering::Acquire) {
                     return;
                 }
                 let host = match mgr.store.get_ssh_profile(&host.id) {
@@ -367,6 +419,7 @@ impl SshManager {
         read_only_mode: bool,
     ) -> AppResult<SshHostSummary> {
         let _lifecycle = self.runtime.lock_profile(profile_id).await;
+        self.require_open()?;
         let mut cfg = self.store.get_ssh_profile(profile_id)?;
         if cfg.read_only_mode != read_only_mode {
             cfg.read_only_mode = read_only_mode;
@@ -439,6 +492,7 @@ impl SshManager {
         remote_port: u16,
     ) -> AppResult<SshHostSummary> {
         let _lifecycle = self.runtime.lock_profile(profile_id).await;
+        self.require_open()?;
         let host = self.store.get_ssh_profile(profile_id)?;
         let snap = self.runtime.snapshot(&host.id);
         if snap.state.is_reconnecting() {
@@ -499,6 +553,7 @@ impl SshManager {
             return Err(AppError::InvalidInput("SSH command cannot be empty".into()));
         }
         let lifecycle = self.runtime.lock_profile(profile_id).await;
+        self.require_open()?;
         let host = self.store.get_ssh_profile(profile_id)?;
         let snap = self.runtime.snapshot(&host.id);
         if let SshConnectionState::Reconnecting { attempt, since } = snap.state {

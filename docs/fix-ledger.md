@@ -2848,3 +2848,17 @@ The Phase 9 generator removes trailing whitespace from ts-rs declarations. The i
 最终真实 S2 基准发现，Phase 9 的 `workspaceInstructions` 被与记忆召回一起放进系统消息。首次请求没有项目文档泄漏，但显式读文件后的规则进入了高权限角色，违反项目内容隔离边界。修复统一复用文件来源收集器，只把规则附加到实际用户附件或同 ID、同工具名且成功的文件工具结果；保留原角色、工具调用身份和内容，不修改持久化消息。不存在有效来源时直接拒绝，不退回系统消息。
 
 RED：`bench/results/overhaul/p9-context-role-red.log` 与 `final-bench-context-role-red.log`。GREEN：真实扩展回归覆盖来源之后的无关消息、输入不变、空来源及失败读取；不修改断言的真实 pi / server S2 再次通过，确认初始与工具返回后的请求均无 instructions/system/developer 泄漏。证据为 `p9-context-role-unit-green.log`、`p9-context-role-s2-green.log`。
+
+<a id="ssh-shutdown-01"></a>
+
+### SSH-SHUTDOWN-01：外壳退出显式关闭 SSH，保留上下文副本也不泄漏
+
+来源：最终全量测试虽通过，进程审计仍观察到 `cli_hardening` 所属的三组本机 SSH 会话。真实 TCP 对端定位出三条已双重派生的客户端 master。RPC 退出只关闭 pi 和终端，另一个 `AppContext` 副本延迟了 SSH Drop；临时目录已被删除，Drop 无法核对控制 socket，因而正确拒绝向未知所有者发信号。这是缺失显式关闭边界，不应通过放宽身份检查修复。
+
+各外壳现在复用 `AppContext::shutdown`，沿用既有终端与 pi 关闭入口，另显式执行 SSH 关闭。SSH 先禁止新命令和重连入场，取消并等待已登记命令实际结束，再复用同一受管 master 清理实现。清理失败保留登记并记录错误，调用者可重试。两个上下文副本的关闭共用异步锁，避免分别持有不同主机 gate 的反序死锁。HTTP 外壳先完成上述取消与关闭，再等待在途 handler，保证 handler 不会等待尚未取消的命令。此处不扩大既有 pi 关闭接口对活动运行的保证。
+
+首次普通 SSH 命令也可能隐式创建 master。原实现只在命令成功时登记归属，真实 `exit 7` 及取消回归均重现泄漏；现在成功、失败、超时和取消在实际命令完成后统一登记，且仍处于管理器的完成租约内。登记失败保留已有归属，成功命令返回该错误；原命令已失败时保留原错误并另记归属错误。
+
+回归位于 `crates/server/tests/cli_shutdown_ssh.rs`，七条测试使用真实 pi、本机 sshd、临时 SQLite 和 TCP 转发，覆盖正常完成、EOF、取消、错误、仍暂停的 master、双主机并发关闭及在途 HTTP 请求。测试保留上下文副本，确认 master PID、远端命令、服务端会话及转发端口退出；关闭后连接和命令拒绝重新入场，配置仍在。初始泄漏、并发死锁、HTTP drain 顺序以及首次命令失败/取消均先获得真实 RED；最终该目标 7/7、既有 CLI 23/23、core SSH 14/14、drivers SSH 16/16 通过。日志和输出报告在本隔离工作树的 `bench/results/ssh-session-leak/`。
+
+原观察到的九个进程在调查期间自行消失，没有对它们发送信号；已保存原始出生身份、所属 runner、TCP 对端和最终空进程列表。`ControlPersist` 到期是可能原因，未经证明。原生执行平台为 macOS arm64；Linux、Windows、真实远端 SSH 未测，缺少 `NOEXP_ACCEPT_SSH_HOST`。桌面实际 Quit 与完整集成门禁由根集成分支另行验收，不能用本轮定向结果代替。

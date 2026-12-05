@@ -76,7 +76,7 @@ pub fn run() {
         Ok(app) => app.run(|handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(ctx) = handle.try_state::<app::AppContext>() {
-                    ctx.shutdown_terminals();
+                    let _reported = tauri::async_runtime::block_on(ctx.shutdown());
                 }
             }
         }),

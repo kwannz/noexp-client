@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **SSH-SHUTDOWN-01, 2026-12-05.** All shells explicitly close owned SSH connections before releasing their context. Shutdown cancels and awaits active SSH commands, serializes concurrent shutdown callers, and closes connections before HTTP request draining. A first command that fails or is cancelled also records its implicit master for cleanup. Seven real local sshd regressions cover retained contexts, normal completion, EOF, cancellation, errors, suspended masters, concurrent shutdown and an in-flight HTTP command. [Ledger](fix-ledger.md#ssh-shutdown-01)
+
 - **P9-CONTEXT-ROLE, 2026-12-05.** Dynamic workspace rules retain the role of their explicit file source. They cannot enter system or developer messages; missing sources fail closed. The unchanged real pi S2 benchmark verifies the boundary before and after file reads. [Ledger](fix-ledger.md#p9-context-role)
 
 - P9-MEMORY-ISOLATION：原样记忆检索基准移至 Cargo 独立测试进程，避免与迁移压力测试共享计时负载；数据、采样与加速比门槛全部保留。

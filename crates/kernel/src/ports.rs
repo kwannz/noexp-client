@@ -228,6 +228,8 @@ pub trait BrowserDriver: Send + Sync {
 /// 6. OpenSSH command driver port (`crates/drivers`, Section 6.8).
 #[async_trait]
 pub trait SshDriver: Send + Sync {
+    /// Closes all owned local connections after the caller has drained command futures.
+    fn shutdown(&self) -> AppResult<()>;
     fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>>;
     async fn check_state(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
