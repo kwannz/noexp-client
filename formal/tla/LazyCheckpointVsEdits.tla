@@ -171,4 +171,14 @@ InvRollbackExactFidelity ==
         /\ headCommit = initialHeadCommit
     )
 
+
+\* Reachability probes: the verifier requires a counterexample to each Never* invariant.
+WitnessCompletedReadOnly == turnPhase = "completed" /\ ~turnMutated /\ step > 0 /\ preMutationIndexVer = 1 /\ preMutationWorktreeVer = 1
+NeverCompletedReadOnly == ~WitnessCompletedReadOnly
+WitnessCheckpointAfterDirtyIndexAndWorktree == turnMutated /\ preMutationIndexVer > 1 /\ preMutationWorktreeVer > 1
+NeverCheckpointAfterDirtyIndexAndWorktree == ~WitnessCheckpointAfterDirtyIndexAndWorktree
+WitnessRepeatedMutation == worktreeVer >= preMutationWorktreeVer + 20 /\ cpCount = 1
+NeverRepeatedMutation == ~WitnessRepeatedMutation
+WitnessRollbackDirtyIndexAndWorktree == turnPhase = "rolled_back" /\ preMutationIndexVer > 1 /\ preMutationWorktreeVer > 1
+NeverRollbackDirtyIndexAndWorktree == ~WitnessRollbackDirtyIndexAndWorktree
 =============================================================================

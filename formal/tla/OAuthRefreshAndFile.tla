@@ -1,9 +1,9 @@
------------------------------- MODULE OAuthRefreshAndKeychain ------------------------------
+------------------------------ MODULE OAuthRefreshAndFile ------------------------------
 (*
  * 职责：建模唯一 0600 文件、原子提交与 OAuth refresh token 消费后任意协议边界崩溃恢复。
- * 边界与依赖：保留旧协议名兼容轨迹；InstanceLock 与 AccountService 串行刷新是前置，不把文件锁当网络事务锁。
+ * 边界与依赖：InstanceLock 与 AccountService 串行刷新是前置，不把文件锁当网络事务锁。
  * 核心不变量：发送前消费已持久化；.tmp 不可成为已提交凭据；文件读取权威，已消费令牌不复活。
- * 抽象边界：WriteStoreValue 表示锁内 fresh 读取、tmp 同步、rename 与目录同步全部完成；进程崩溃可在提交前后发生。
+ * 抽象边界：WriteStoreValue 是 CredentialFileCommit 的已确认提交抽象；该下层规约展开 CE-04 合并、0600 临时文件、同步与替换。
  *)
 EXTENDS Naturals, FiniteSets, TLC
 CONSTANTS MaxRotations
@@ -160,4 +160,20 @@ InvActiveTokenMatchesServerOrCleared == fileSlot.tok \in {0, serverGrantGen}
 InvCommittedRead == memLoaded => memSlot = fileSlot
 InvDurableConsumeBeforeSend ==
     rotPhase \in {"cleared_before_send", "received_new"} => fileSlot.tok = 0
+
+\* Reachability probes: the verifier requires a counterexample to each Never* invariant.
+WitnessRotatedTwice == serverGrantGen >= 3 /\ fileSlot.tok = serverGrantGen /\ rotPhase = "idle"
+NeverRotatedTwice == ~WitnessRotatedTwice
+WitnessRestoredBeforeSend == serverGrantGen = 1 /\ fileSlot.tok = 1 /\ fileSlot.gen >= 3 /\ rotPhase = "idle"
+NeverRestoredBeforeSend == ~WitnessRestoredBeforeSend
+WitnessCrashBeforeConsume == ~memLoaded /\ fileSlot.tok > 0 /\ consumedTokens = {}
+NeverCrashBeforeConsume == ~WitnessCrashBeforeConsume
+WitnessCrashAfterConsume == ~memLoaded /\ fileSlot.tok = 0 /\ consumedTokens = {}
+NeverCrashAfterConsume == ~WitnessCrashAfterConsume
+WitnessCrashAfterSend == ~memLoaded /\ fileSlot.tok = 0 /\ consumedTokens # {}
+NeverCrashAfterSend == ~WitnessCrashAfterSend
+WitnessRestartWithStaleTemp == ~memLoaded /\ tmpPresent
+NeverRestartWithStaleTemp == ~WitnessRestartWithStaleTemp
+WitnessReloadedConsumedTombstone == memLoaded /\ rotPhase = "idle" /\ consumedTokens # {} /\ fileSlot.tok = 0
+NeverReloadedConsumedTombstone == ~WitnessReloadedConsumedTombstone
 =============================================================================

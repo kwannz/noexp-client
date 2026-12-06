@@ -221,7 +221,7 @@ fn trace_dir() -> (Option<tempfile::TempDir>, PathBuf) {
     }
 }
 fn write_trace(directory: &Path, name: &str, steps: &[TraceStep]) {
-    let document = json!({"protocol": "OAuthRefreshAndKeychain", "scenario": name,
+    let document = json!({"protocol": "OAuthRefreshAndFile", "scenario": name,
         "constants": {"MaxRotations": 3}, "steps": steps});
     fs::write(
         directory.join(format!("{name}.json")),
