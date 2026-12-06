@@ -1,11 +1,10 @@
-//! The one capped exponential backoff schedule (Layer 1). Callers keep their own base and cap:
-//! SSH reconnect uses `1s..30s` (SSH-024), model retries add jitter and `Retry-After` on top.
+//! Capped exponential backoff for SSH reconnect (SSH-024, Layer 1).
 
 use std::time::Duration;
 
 /// `base * 2^(attempt-1)`, capped at `cap`; attempt `0` is treated as `1`.
 /// With `base = 1s` and `cap = 30s`: `1s, 2s, 4s, 8s, 16s, 30s, 30s, ...`.
-pub fn exponential_backoff(attempt: u32, base: Duration, cap: Duration) -> Duration {
+pub(super) fn exponential_backoff(attempt: u32, base: Duration, cap: Duration) -> Duration {
     let factor = 1u32 << attempt.saturating_sub(1).min(10);
     base.saturating_mul(factor).min(cap)
 }

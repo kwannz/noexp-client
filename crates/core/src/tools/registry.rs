@@ -1,14 +1,6 @@
-//! 职责：唯一第一方桥接工具名注册表（CORE-02），集中维护 7 个桥接产品工具名称常量、权限分级与声明描述子。
+//! 职责：唯一第一方桥接工具名注册表（CORE-02），集中维护 7 个桥接产品工具名称常量与子代理权限。
 //! 边界与依赖：位于 `crates/core/src/tools`（Layer 1），受 `pnpm check` 规则 20（`check-tool-names.mjs`）静态保护。
 //! 核心不变量/约束：内置桥接工具名字符串字面量仅允许出现在本文件中；子代理永远不得获授 `ToolPermission::Escalation` 工具。
-
-use crate::tools::computer_tools::{
-    computer_act_tool_spec, computer_observe_tool_spec, computer_screenshot_tool_spec,
-};
-use crate::tools::spec::{
-    delegate_tool_spec, ego_browser_run_tool_spec, remember_tool_spec, ssh_exec_tool_spec,
-    ActiveToolFlags, ToolSpec,
-};
 
 pub const EGO_BROWSER_RUN_TOOL_NAME: &str = "ego_browser_run";
 pub const SSH_EXEC_TOOL_NAME: &str = "ssh_exec";
@@ -29,78 +21,92 @@ pub(crate) enum ToolPermission {
 
 pub(crate) struct ToolDescriptor {
     pub(crate) name: &'static str,
-    build_spec: fn(&ActiveToolFlags) -> ToolSpec,
     pub(crate) permission: ToolPermission,
 }
 
-impl ToolDescriptor {
-    pub(crate) fn spec(&self, flags: &ActiveToolFlags) -> ToolSpec {
-        (self.build_spec)(flags)
-    }
-}
-
-const fn tool(
-    name: &'static str,
-    build_spec: fn(&ActiveToolFlags) -> ToolSpec,
-    permission: ToolPermission,
-) -> ToolDescriptor {
+pub(crate) static ALL_TOOLS: [ToolDescriptor; 7] = [
     ToolDescriptor {
-        name,
-        build_spec,
-        permission,
-    }
-}
-
-pub(crate) static EGO_BROWSER_RUN: ToolDescriptor = tool(
-    EGO_BROWSER_RUN_TOOL_NAME,
-    ego_browser_run_tool_spec,
-    ToolPermission::Browse,
-);
-pub(crate) static SSH_EXEC: ToolDescriptor = tool(
-    SSH_EXEC_TOOL_NAME,
-    ssh_exec_tool_spec,
-    ToolPermission::RemoteExec,
-);
-pub(crate) static REMEMBER: ToolDescriptor = tool(
-    REMEMBER_TOOL_NAME,
-    remember_tool_spec,
-    ToolPermission::MemoryWrite,
-);
-pub(crate) static DELEGATE: ToolDescriptor = tool(
-    DELEGATE_TOOL_NAME,
-    delegate_tool_spec,
-    ToolPermission::Escalation,
-);
-pub(crate) static COMPUTER_OBSERVE: ToolDescriptor = tool(
-    COMPUTER_OBSERVE_TOOL_NAME,
-    computer_observe_tool_spec,
-    ToolPermission::Desktop,
-);
-pub(crate) static COMPUTER_ACT: ToolDescriptor = tool(
-    COMPUTER_ACT_TOOL_NAME,
-    computer_act_tool_spec,
-    ToolPermission::Desktop,
-);
-pub(crate) static COMPUTER_SCREENSHOT: ToolDescriptor = tool(
-    COMPUTER_SCREENSHOT_TOOL_NAME,
-    computer_screenshot_tool_spec,
-    ToolPermission::Desktop,
-);
-
-#[cfg(test)]
-pub(crate) static COMPUTER_TOOLS: [&ToolDescriptor; 3] =
-    [&COMPUTER_OBSERVE, &COMPUTER_ACT, &COMPUTER_SCREENSHOT];
-
-pub(crate) static ALL_TOOLS: [&ToolDescriptor; 7] = [
-    &EGO_BROWSER_RUN,
-    &SSH_EXEC,
-    &REMEMBER,
-    &DELEGATE,
-    &COMPUTER_OBSERVE,
-    &COMPUTER_ACT,
-    &COMPUTER_SCREENSHOT,
+        name: EGO_BROWSER_RUN_TOOL_NAME,
+        permission: ToolPermission::Browse,
+    },
+    ToolDescriptor {
+        name: SSH_EXEC_TOOL_NAME,
+        permission: ToolPermission::RemoteExec,
+    },
+    ToolDescriptor {
+        name: REMEMBER_TOOL_NAME,
+        permission: ToolPermission::MemoryWrite,
+    },
+    ToolDescriptor {
+        name: DELEGATE_TOOL_NAME,
+        permission: ToolPermission::Escalation,
+    },
+    ToolDescriptor {
+        name: COMPUTER_OBSERVE_TOOL_NAME,
+        permission: ToolPermission::Desktop,
+    },
+    ToolDescriptor {
+        name: COMPUTER_ACT_TOOL_NAME,
+        permission: ToolPermission::Desktop,
+    },
+    ToolDescriptor {
+        name: COMPUTER_SCREENSHOT_TOOL_NAME,
+        permission: ToolPermission::Desktop,
+    },
 ];
 
 pub(crate) fn lookup(name: &str) -> Option<&'static ToolDescriptor> {
-    ALL_TOOLS.iter().copied().find(|t| t.name == name)
+    ALL_TOOLS.iter().find(|t| t.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestrate::roles::validate_and_save_custom_role;
+    use kernel::CustomRoleConfig;
+    use store::SqliteStore;
+
+    #[test]
+    fn role_validation_keeps_active_tools_and_rejects_escalation_and_retired_tools() {
+        let dir = tempfile::tempdir().expect("temporary role database");
+        let store = SqliteStore::open(dir.path().join("roles.sqlite")).expect("SQLite store");
+        let mut role = CustomRoleConfig {
+            id: "audit".into(),
+            name: "Audit".into(),
+            description: String::new(),
+            system_prompt: "Inspect the assigned task.".into(),
+            allowed_tools: [
+                EGO_BROWSER_RUN_TOOL_NAME,
+                SSH_EXEC_TOOL_NAME,
+                REMEMBER_TOOL_NAME,
+                COMPUTER_OBSERVE_TOOL_NAME,
+                COMPUTER_ACT_TOOL_NAME,
+                COMPUTER_SCREENSHOT_TOOL_NAME,
+                "read",
+                "write",
+                "edit",
+                "bash",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            max_tool_steps: 4,
+            max_duration_secs: 60,
+            updated_at: String::new(),
+        };
+        let saved = validate_and_save_custom_role(&store, &role).expect("active tools accepted");
+        for (tool, code) in [
+            (DELEGATE_TOOL_NAME, "PRM-026"),
+            ("workspace_run_command", "PRM-027"),
+            ("fetch_ref", "PRM-027"),
+            ("unknown_tool", "PRM-027"),
+        ] {
+            role.allowed_tools = vec![tool.into()];
+            let err = validate_and_save_custom_role(&store, &role)
+                .expect_err("invalid role must not replace persisted tools");
+            assert_eq!(err.code(), code, "{tool}: {err}");
+        }
+        let persisted = store.list_custom_roles().expect("persisted role");
+        assert_eq!(persisted.len(), 1);
+        assert_eq!(persisted[0].allowed_tools, saved.allowed_tools);
+    }
 }
