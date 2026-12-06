@@ -9,11 +9,12 @@ import {
   Eye, EyeOff, GitBranch, Play, Presentation, RefreshCw,
 } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { InterruptedRunInfo, MessageNode, RunPhase } from "@/core/bindings";
+import type { GroupBot, InterruptedRunInfo, MessageNode, RunPhase } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
+import { botInitials, parseBotProfileMeta, resolveBotAvatarColor } from "@/features/chat/groupBotMeta";
 import { DelegateCard } from "@/features/chat/DelegateCard";
 import { extractDelegateCardsFromContent, replyDeckArtifact, replyNarrationArtifact } from "@/features/chat/delegateEvidence";
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
@@ -73,14 +74,14 @@ export interface ChatMessageItemProps {
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onLocateMessage?: (messageId: string) => void;
   onMeasureHeight: (messageId: string, height: number) => void;
-  botName?: string;
+  bot?: GroupBot;
 }
 
 export const ChatMessageItem = memo(function ChatMessageItem({
   msg, parentId, siblings, siblingIndex, hasSiblings, branchDir, isStreamingThis,
   harnessPhase, highlighted = false, locatableMessageIds, interruptedRun = null,
   onContinueInterruptedRun, onSwitchBranch, onRetryWithModel, onForkFromMessage,
-  referenceOnly = false, onReturnToParent, onToggleMute, onPreviewArtifact, onLocateMessage, onMeasureHeight, botName,
+  referenceOnly = false, onReturnToParent, onToggleMute, onPreviewArtifact, onLocateMessage, onMeasureHeight, bot,
 }: ChatMessageItemProps) {
   const { t } = useI18n();
   const articleRef = useRef<HTMLElement>(null);
@@ -104,11 +105,13 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   }, [msg.id, onMeasureHeight]);
 
   const canReplyStudio = msg.role === "assistant" && Boolean(extractedDelegates.remainingText.trim()) && !isStreamingThis;
+  const botMeta = bot ? parseBotProfileMeta(bot.role) : null;
+  const botPalette = bot ? resolveBotAvatarColor(bot) : null;
   const authorLabel = msg.role === "user"
     ? t("common.you")
     : msg.role === "tool"
       ? t("delegate.toolRoleLabel")
-      : msg.botId ? `${botName ?? t("group.formerMember")} · ${msg.model ?? ""}` : (msg.model ?? t("common.assistant"));
+      : msg.botId ? `${bot?.name ?? t("group.formerMember")} · ${msg.model ?? ""}` : (msg.model ?? t("common.assistant"));
 
   return (
     <article ref={articleRef} data-message-id={msg.id} className={cn(
@@ -119,8 +122,18 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       highlighted && "ring-2 ring-accent-warm/50 bg-[var(--accent-warm-soft)]/25 p-2 -mx-2",
     )}>
       <div className={cn("flex items-center justify-between gap-2 mb-1.5", msg.role === "user" && "flex-row-reverse")}>
-        <div className="flex items-center gap-2">
-          <span className="text-[11.5px] font-medium text-ink-muted">{authorLabel}</span>
+        <div className="flex items-center gap-2 min-w-0">
+          {msg.botId && botPalette ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-semibold", botPalette.bg, botPalette.text)}>
+                {botInitials(bot?.name ?? "B")}
+              </span>
+              <span className="text-xs font-semibold text-ink-primary truncate">{bot?.name}</span>
+              <span className="text-[11px] text-ink-muted truncate">{botMeta?.specialty || msg.model || ""}</span>
+            </div>
+          ) : (
+            <span className="text-[11.5px] font-medium text-ink-muted">{authorLabel}</span>
+          )}
           {msg.mutedFromContext && (
             <Badge variant="neutral" className="text-[10px]">
               <EyeOff className="h-2.5 w-2.5" />{t("chat.excludedFromContext")}

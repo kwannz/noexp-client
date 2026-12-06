@@ -4,7 +4,7 @@
  * 核心不变量/约束：内置角色只读不可删，仅允许复制为新自定义角色；删除操作经确认弹窗兜底。
  */
 import { useMemo, useState } from "react";
-import { Bot, Copy, Plus, Save, Trash2 } from "lucide-react";
+import { Bot, Copy, Plus, Save, Search, Trash2 } from "lucide-react";
 import type { AgentRoleInfo } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ConfirmDeleteModal } from "@/ui/EntityDrawer";
@@ -35,9 +35,16 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
   const [maxToolSteps, setMaxToolSteps] = useState(8);
   const [maxDurationSecs, setMaxDurationSecs] = useState(120);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [roleTab, setRoleTab] = useState<"all" | "custom" | "builtin">("all");
+  const [query, setQuery] = useState("");
 
-  const builtinRoles = useMemo(() => roles.filter((r) => r.isBuiltin), [roles]);
-  const customRoles = useMemo(() => roles.filter((r) => !r.isBuiltin), [roles]);
+  const matchesQuery = (r: AgentRoleInfo) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q) || r.id.toLowerCase().includes(q);
+  };
+  const builtinRoles = useMemo(() => roles.filter((r) => r.isBuiltin && matchesQuery(r)), [roles, query]);
+  const customRoles = useMemo(() => roles.filter((r) => !r.isBuiltin && matchesQuery(r)), [roles, query]);
 
   const populateForm = (source: AgentRoleInfo, asCopy: boolean) => {
     setEditId(asCopy ? "" : source.id);
@@ -75,11 +82,34 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
   return (
     <EntityView open={open} onClose={onClose} title={t("roles.title")} subtitle={t("roles.subtitle")}
       loading={loading} error={error} onRefresh={() => void load()}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+        <div role="tablist" aria-label={t("roles.title")} className="flex items-center gap-1">
+          {([
+            ["all", t("roles.tabAll")],
+            ["custom", t("roles.tabCustom")],
+            ["builtin", t("roles.tabBuiltin")],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={roleTab === id} onClick={() => setRoleTab(id)}
+              className={roleTab === id
+                ? "rounded-md bg-sidebar-active px-2.5 py-1 text-xs font-medium text-ink-primary"
+                : "rounded-md px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary"}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="relative w-full sm:w-56">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-muted" />
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("roles.searchPlaceholder")}
+            className="h-8 w-full rounded-lg border border-hairline bg-surface pl-8 pr-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none" />
+        </div>
+      </div>
+
+      {(roleTab === "all" || roleTab === "builtin") && (
       <section className="space-y-2">
         <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5"><Bot className="h-3.5 w-3.5 text-accent-cool" />{t("roles.builtinSection")}</h3>
         <div className="space-y-2">
           {builtinRoles.map((role) => (
-            <div key={role.id} className="rounded-xl border border-hairline bg-elevated/40 p-3 flex items-start justify-between gap-3">
+            <div key={role.id} className="rounded-xl border border-hairline bg-surface p-3 flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[12.5px] font-medium text-ink-primary">{role.name}</span>
@@ -96,13 +126,15 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
           ))}
         </div>
       </section>
+      )}
 
+      {(roleTab === "all" || roleTab === "custom") && (
       <section className="space-y-2">
         <h3 className="text-[12.5px] font-semibold text-ink-primary">{t("roles.customSection")}</h3>
         {customRoles.length === 0 ? <p className="text-[11.5px] text-ink-muted">{t("roles.noCustomRoles")}</p> : (
           <div className="space-y-2">
             {customRoles.map((role) => (
-              <div key={role.id} className="rounded-xl border border-hairline bg-elevated/40 p-3 flex items-start justify-between gap-2">
+              <div key={role.id} className="rounded-xl border border-hairline bg-surface p-3 flex items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-1.5">
                     <button type="button" onClick={() => populateForm(role, false)} className="text-[12.5px] font-medium text-accent-cool hover:underline text-left">{role.name}</button>
@@ -112,12 +144,13 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
                     {role.allowedTools.map((tool) => <span key={tool} className="px-1.5 py-0.5 rounded bg-canvas border border-hairline font-mono text-[10px] text-ink-secondary">{tool}</span>)}
                   </div>
                 </div>
-                <Button size="xs" variant="ghost" onClick={() => setPendingDeleteId(role.id)}><Trash2 className="h-3 w-3 text-accent-rose" /></Button>
+                <Button size="xs" variant="ghost" aria-label={t("common.delete")} onClick={() => setPendingDeleteId(role.id)}><Trash2 className="h-3 w-3 text-accent-rose" /></Button>
               </div>
             ))}
           </div>
         )}
       </section>
+      )}
 
       <section className="space-y-2.5 rounded-xl border border-hairline bg-elevated/40 p-3.5">
         <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5"><Plus className="h-3.5 w-3.5 text-accent-emerald" />{t("roles.newCustomRole")}</h3>

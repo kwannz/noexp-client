@@ -29,7 +29,8 @@ const COLS: &str = "c.id, c.title, c.active_model, c.preset_id, c.root_message_i
     c.browser_control_state, c.tags_json, c.permission_mode, c.reasoning_effort,
     CASE WHEN w.workspace_creation_pending = 0 AND w.workspace_creation_token IS NULL THEN w.workspace_root END,
     c.worktree_path, c.worktree_branch, c.created_at, c.updated_at, c.browser_space_id,
-    c.parent_conversation_id, c.fork_message_id, c.context_end_message_id, c.workspace_owner_id, c.ssh_profile_id";
+    c.parent_conversation_id, c.fork_message_id, c.context_end_message_id, c.workspace_owner_id, c.ssh_profile_id,
+    (SELECT COUNT(*) FROM conversation_bots b WHERE b.conversation_id = c.id)";
 
 const FROM_JOIN: &str =
     "FROM conversations c LEFT JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id)";
@@ -98,6 +99,7 @@ fn map_conversation(row: &Row<'_>) -> AppResult<Conversation> {
         context_end_message_id: row.col(18)?,
         workspace_owner_id: row.col(19)?,
         ssh_profile_id: row.col(20)?,
+        group_bot_count: u32::try_from(row.col::<i64>(21)?.max(0)).unwrap_or(u32::MAX),
     })
 }
 
@@ -128,6 +130,7 @@ pub(crate) fn blank_conversation(
         worktree_path: None,
         worktree_branch: None,
         ssh_profile_id: None,
+        group_bot_count: 0,
         created_at: now.clone(),
         updated_at: now,
     }
@@ -518,10 +521,11 @@ impl SqliteStore {
             )
             .db()?;
             for (pos, bot) in bots.iter().enumerate() {
+                let canonical_role = kernel::encode_bot_profile_meta(&bot.profile_meta());
                 tx.execute(
                     "INSERT INTO conversation_bots (conversation_id, id, name, model_id, role, reasoning_effort, position, palace_id)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![conversation_id, bot.id, bot.name.trim(), bot.model_id.trim(), bot.role, bot.reasoning_effort.as_str(), pos as i64, bot.palace_id],
+                    params![conversation_id, bot.id, bot.name.trim(), bot.model_id.trim(), canonical_role, bot.reasoning_effort.as_str(), pos as i64, bot.palace_id],
                 )
                 .db()?;
             }
@@ -671,7 +675,7 @@ fn list_conversations_fts_conn(
          ORDER BY c.updated_at DESC, c.created_at DESC"
     );
     let rows = query_vec(c, &sql, params![fts_phrase], |r| {
-        Ok((map_conversation(r)?, r.bool_col(21)?))
+        Ok((map_conversation(r)?, r.bool_col(22)?))
     })?;
     Ok(rows
         .into_iter()

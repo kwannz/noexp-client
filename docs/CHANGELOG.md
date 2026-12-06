@@ -2,6 +2,12 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-06 CREAO-ORCA-UI-01
+
+- **CREAO 1:1 界面与双栏技能库对齐**：侧栏新增「更多」浮层菜单与固定底部栏避免裁切，50px 图标栏与顶栏补齐「媒体」快捷入口及未登录态胶囊；欢迎页升级为 24px 圆角白卡输入框与 4 列 CREAO 能力展示卡；`/skills` 升级为双栏主从布局，内置 6 套内存模板支持一键预览、安装与在对话中试用，`/apps` 角色页补齐来源标签与搜索筛选。
+- **全实体可删除闭环**：对话、群聊房间、群聊 Bot 成员、技能（含左侧快捷删除与右侧确认弹窗）、自定义角色、插件、规则与记忆条目均提供安全删除入口。
+- **Orca 风格多 Bot 群聊体系**：在零 SQLite DDL 变更前提下通过 `BotProfileMeta` 无损编解码器支持每个 Bot 的彩色头像、自由专长描述与暂停/恢复跳过；侧栏独立展示「房间」分区与一键创建/删除；群聊顶栏与消息流支持彩色头像、点击 `@` 提及、成员管理弹窗与独立 Home 私聊入口。
+
 ## [v0.1.0] - 2026-12-06 LAUNCH-AUDIT-01
 
 - **折扣与余额边界修正**：修复 `AccountOverview` 英文折扣百分比反向计算，三语统一使用 `{saved}` 与 `{offPct}` 占位符，低余额阈值缺失时对齐 `balance <= 0` 语义。

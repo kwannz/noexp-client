@@ -29,6 +29,16 @@ fn members_are_saved_in_order_replaced_whole_and_reply_authors_survive_reopen() 
         .list_group_bots(&conversation.id)
         .expect("empty group")
         .is_empty());
+    assert_eq!(
+        store
+            .list_conversations(None)
+            .expect("list convs")
+            .iter()
+            .find(|c| c.id == conversation.id)
+            .expect("conv present")
+            .group_bot_count,
+        0
+    );
 
     let astra = GroupBot {
         role: Some("reviewer".into()),
@@ -41,6 +51,16 @@ fn members_are_saved_in_order_replaced_whole_and_reply_authors_survive_reopen() 
             &[astra.clone(), bot("l", "Luna", "gpt-6-luna")],
         )
         .expect("save");
+    assert_eq!(
+        store
+            .list_conversations(None)
+            .expect("list convs after save")
+            .iter()
+            .find(|c| c.id == conversation.id)
+            .expect("conv present")
+            .group_bot_count,
+        2
+    );
     store
         .save_group_bots(
             &conversation.id,

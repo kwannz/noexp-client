@@ -278,6 +278,9 @@ pub struct Conversation {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub ssh_profile_id: Option<String>,
+    /// Number of group bots attached to this conversation (`> 0` marks an Orca-style group room).
+    #[serde(default)]
+    pub group_bot_count: u32,
     pub created_at: String,
     pub updated_at: String,
 }

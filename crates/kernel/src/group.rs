@@ -1,8 +1,88 @@
-//! GC-01 multi-bot group chat contracts shared by store, core, app and the UI.
+//! 职责：定义 GC-01 多 Bot 群聊契约类型及 Orca 风格成员画像（专长、头像色、暂停态）的无损编解码器。
+//! 边界与依赖：位于 `crates/kernel`，被 `store`、`core`、`app` 与前端绑定共享；不改变 `GroupBot` 结构字段或 SQLite DDL。
+//! 核心不变量/约束：`parse_bot_profile_meta(encode_bot_profile_meta(m)) == m` 对任意 Unicode 字符串成立；纯字符串 `role` 保持原样兼容。
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::types::{ReasoningEffort, TokenUsage};
+
+const BOT_META_PREFIX: &str = "{\"$bot\":1,";
+
+/// Orca-compatible per-bot profile metadata encoded losslessly inside `GroupBot.role`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotProfileMeta {
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub specialty: Option<String>,
+    #[serde(default)]
+    pub avatar_color: Option<String>,
+    #[serde(default)]
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BotProfileEnvelope {
+    #[serde(rename = "$bot")]
+    version: u8,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    specialty: Option<String>,
+    #[serde(default)]
+    avatar_color: Option<String>,
+    #[serde(default)]
+    paused: bool,
+}
+
+/// Decodes Orca bot metadata from `GroupBot.role`, treating legacy plain strings as `role` only.
+pub fn parse_bot_profile_meta(raw: Option<&str>) -> BotProfileMeta {
+    let Some(text) = raw else {
+        return BotProfileMeta::default();
+    };
+    if text.starts_with(BOT_META_PREFIX) {
+        if let Ok(env) = serde_json::from_str::<BotProfileEnvelope>(text) {
+            if env.version == 1 {
+                return BotProfileMeta {
+                    role: env.role,
+                    specialty: env.specialty,
+                    avatar_color: env.avatar_color,
+                    paused: env.paused,
+                };
+            }
+        }
+    }
+    BotProfileMeta {
+        role: Some(text.to_owned()),
+        specialty: None,
+        avatar_color: None,
+        paused: false,
+    }
+}
+
+/// Encodes Orca bot metadata into `GroupBot.role` without altering SQLite schema or plain role strings.
+pub fn encode_bot_profile_meta(meta: &BotProfileMeta) -> Option<String> {
+    let needs_envelope = meta.specialty.is_some()
+        || meta.avatar_color.is_some()
+        || meta.paused
+        || meta
+            .role
+            .as_deref()
+            .is_some_and(|r| r.starts_with(BOT_META_PREFIX));
+    if !needs_envelope {
+        return meta.role.clone();
+    }
+    let env = BotProfileEnvelope {
+        version: 1,
+        role: meta.role.clone(),
+        specialty: meta.specialty.clone(),
+        avatar_color: meta.avatar_color.clone(),
+        paused: meta.paused,
+    };
+    serde_json::to_string(&env).ok()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +98,13 @@ pub struct GroupBot {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub palace_id: Option<String>,
+}
+
+impl GroupBot {
+    /// Returns decoded Orca-compatible profile metadata for this group member.
+    pub fn profile_meta(&self) -> BotProfileMeta {
+        parse_bot_profile_meta(self.role.as_deref())
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -88,4 +175,53 @@ pub struct GroupRoundPayload {
 )]
 pub enum GroupNotice {
     MemoryNotSaved { bot_id: String, code: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn opt_str() -> impl Strategy<Value = Option<String>> {
+        prop_oneof![
+            Just(None),
+            any::<String>().prop_map(Some),
+            any::<String>().prop_map(|s| Some(format!("{{\"$bot\":1,{s}"))),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_bot_profile_meta_codec_is_lossless_bijection(
+            role in opt_str(),
+            specialty in opt_str(),
+            avatar_color in opt_str(),
+            paused in any::<bool>(),
+        ) {
+            let meta = BotProfileMeta {
+                role,
+                specialty,
+                avatar_color,
+                paused,
+            };
+            let encoded = encode_bot_profile_meta(&meta);
+            let decoded = parse_bot_profile_meta(encoded.as_deref());
+            prop_assert_eq!(decoded, meta);
+        }
+    }
+
+    #[test]
+    fn legacy_plain_role_stays_plain_string() {
+        let meta = BotProfileMeta {
+            role: Some("Systems architect".into()),
+            specialty: None,
+            avatar_color: None,
+            paused: false,
+        };
+        assert_eq!(
+            encode_bot_profile_meta(&meta).as_deref(),
+            Some("Systems architect")
+        );
+        assert_eq!(parse_bot_profile_meta(Some("Systems architect")), meta);
+    }
 }

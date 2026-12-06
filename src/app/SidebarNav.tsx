@@ -55,6 +55,14 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
   useEffect(() => {
     if (!open) return;
     requestAnimationFrame(() => menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus());
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
   }, [open]);
 
   const close = () => {
@@ -80,7 +88,7 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
   const FlipIcon = side === "right" ? PanelLeft : PanelRight;
 
   return (
-    <>
+    <div className="relative">
       <button ref={triggerRef} type="button" data-testid="sidebar-more-trigger" aria-haspopup="menu"
         aria-expanded={open} aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)} className={sidebarRowClass(open || lit)}>
@@ -90,7 +98,7 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
       </button>
       {open && (
         <div ref={menuRef} id={menuId} role="menu" aria-label={t("nav.more")} data-testid="sidebar-more-menu"
-          onKeyDown={onMenuKey} className="ml-4 border-l border-hairline pl-2 py-0.5 space-y-0.5 animate-surface-enter">
+          onKeyDown={onMenuKey} className="absolute left-0 right-0 top-full z-40 mt-1 rounded-xl border border-hairline bg-surface p-1.5 shadow-popover space-y-0.5 animate-surface-enter">
           {tools.map((tool) => {
             const Icon = tool.icon;
             return (
@@ -137,7 +145,7 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -148,12 +156,12 @@ export function SidebarFooter({ beforeOpen }: SidebarNavProps) {
     ? t("nav.runsInDesktop")
     : t("nav.runsInBrowser", { host: typeof window === "undefined" ? "" : window.location.host });
   return (
-    <div className="shrink-0 flex items-center gap-2.5 px-3 py-2.5">
+    <div className="shrink-0 flex items-center gap-2.5 border-t border-hairline/70 px-3 py-2.5 bg-sidebar">
       <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-ink-sidebar-active" aria-hidden="true">
         <Laptop className="h-3.5 w-3.5" strokeWidth={1.6} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm text-ink-sidebar-active">{t("nav.localProfile")}</span>
+        <span className="block truncate text-sm font-medium text-ink-sidebar-active">{t("nav.localProfile")}</span>
         <span className="block truncate text-xs text-ink-muted" title={where}>{where}</span>
       </span>
       {SIDEBAR_FOOTER_TOOLS.map((tool) => (

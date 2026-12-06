@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check, ChevronDown, Download, FolderOpen, GitBranch, MessageSquare,
-  PanelLeftClose, PanelRightClose, Pencil, Plus, RotateCcw, Search, Tag, Trash2, X,
+  PanelLeftClose, PanelRightClose, Pencil, Plus, RotateCcw, Search, Tag, Trash2, Users, X,
 } from "lucide-react";
 import type { Conversation } from "@/core/bindings";
 import { formatRelativeTimeLocalized, useI18n } from "@/core/i18n";
@@ -39,6 +39,7 @@ interface SidebarProps {
   onOpenSearch: () => void;
   onSelectConversation: (id: string) => void;
   onNewChat: () => void;
+  onCreateGroupRoom?: () => void;
   onNewChatInWorkspace: (workspaceRoot: string) => void;
   onRenameConversation: (id: string, title: string) => void;
   onExportConversation: (id: string) => void;
@@ -70,7 +71,7 @@ function groupByWorkspace(conversations: Conversation[]): { root: string | null;
 export function Sidebar({
   open, side = "left", isOverlay, onCloseOverlay, onCollapse, nav, footer,
   conversations, activeConversationId, runningConversationIds, approvalConversationIds,
-  searchQuery, onOpenSearch, onSelectConversation, onNewChat, onNewChatInWorkspace,
+  searchQuery, onOpenSearch, onSelectConversation, onNewChat, onCreateGroupRoom, onNewChatInWorkspace,
   onRenameConversation, onExportConversation, onDeleteConversation, onUpdateConversationTags,
 }: SidebarProps) {
   const { t } = useI18n();
@@ -88,7 +89,9 @@ export function Sidebar({
   const [editTitle, setEditTitle] = useState("");
   const renameGuardRef = useRef(createRenameGuard());
   const sidebarContainerRef = useRef<HTMLElement | null>(null);
+  const [roomsCollapsed, setRoomsCollapsed] = useState(false);
   const [threadsCollapsed, setThreadsCollapsed] = useState(false);
+  const roomsListId = useId();
   const threadsListId = useId();
 
   const bindContainerRef = useCallback((node: HTMLElement | null) => {
@@ -126,7 +129,15 @@ export function Sidebar({
     () => (activeTagFilter ? listedConversations.filter((c) => (tagOverrides[c.id] ?? c.tags ?? []).includes(activeTagFilter)) : listedConversations),
     [listedConversations, activeTagFilter, tagOverrides],
   );
-  const workspaceGroups = useMemo(() => groupByWorkspace(visibleConversations), [visibleConversations]);
+  const groupConversations = useMemo(
+    () => visibleConversations.filter((c) => (c.groupBotCount ?? 0) > 0),
+    [visibleConversations],
+  );
+  const directConversations = useMemo(
+    () => visibleConversations.filter((c) => (c.groupBotCount ?? 0) === 0),
+    [visibleConversations],
+  );
+  const workspaceGroups = useMemo(() => groupByWorkspace(directConversations), [directConversations]);
   const showWorkspaceHeaders = workspaceGroups.some((group) => group.root !== null);
 
   const persistConvTags = async (convId: string, nextTags: string[]) => {
@@ -201,13 +212,131 @@ export function Sidebar({
           {nav}
         </nav>
 
-        <div className="mt-5 mb-1 flex items-center justify-between pl-2 pr-1">
+        <div className="mt-4 mb-1 flex items-center justify-between pl-2 pr-1">
+          <button type="button" onClick={() => setRoomsCollapsed((v) => !v)} aria-expanded={!roomsCollapsed} aria-controls={roomsListId}
+            className="inline-flex items-center gap-1 rounded-md py-0.5 text-xs text-ink-muted hover:text-ink-sidebar-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 transition-colors">
+            <span>{t("sidebar.rooms")}</span>
+            <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-fast", roomsCollapsed && "-rotate-90")} strokeWidth={1.6} />
+          </button>
+          <div className="flex items-center gap-1">
+            {groupConversations.length > 0 && (
+              <span className="font-display text-xs tabular-nums text-ink-muted">{groupConversations.length}</span>
+            )}
+            {onCreateGroupRoom && (
+              <button type="button" data-testid="sidebar-create-group" onClick={() => { onCreateGroupRoom(); if (isOverlay) onCloseOverlay(); }}
+                title={t("sidebar.createRoom")} aria-label={t("sidebar.createRoom")}
+                className="p-0.5 rounded-[4px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors">
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.6} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div id={roomsListId} hidden={roomsCollapsed} className="space-y-0.5">
+          {groupConversations.length === 0 ? (
+            onCreateGroupRoom ? (
+              <button type="button" onClick={() => { onCreateGroupRoom(); if (isOverlay) onCloseOverlay(); }}
+                className={sidebarRowClass(false, "text-ink-muted hover:text-ink-sidebar-active")}>
+                <Users className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{t("sidebar.createRoom")}</span>
+              </button>
+            ) : null
+          ) : (
+            groupConversations.map((conv) => {
+              const isActive = conv.id === activeConversationId;
+              const isRunning = runningConversationIds?.has(conv.id) ?? false;
+              const hasApproval = approvalConversationIds?.has(conv.id) ?? false;
+              const isConfirming = confirmDeleteId === conv.id;
+              const isEditing = editingId === conv.id;
+              const selectRoom = () => {
+                if (isEditing) return;
+                setConfirmDeleteId(null);
+                onSelectConversation(conv.id);
+                if (isOverlay) onCloseOverlay();
+              };
+              return (
+                <div key={conv.id} tabIndex={isEditing ? -1 : 0} aria-current={isActive ? "page" : undefined}
+                  data-testid={`sidebar-room-${conv.id}`}
+                  onClick={selectRoom}
+                  onKeyDown={(e) => {
+                    if (isEditing || e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                    e.preventDefault();
+                    selectRoom();
+                  }}
+                  className={cn(
+                    "group relative flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer duration-fast ease-spring active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                    PRESS_TRANSITION,
+                    isActive ? "bg-sidebar-active text-ink-sidebar-active" : "text-ink-sidebar hover:bg-sidebar-hover hover:text-ink-sidebar-active",
+                  )}>
+                  <div className="min-w-0 flex-1">
+                    {isEditing ? (
+                      <input autoFocus value={editTitle} onClick={(e) => e.stopPropagation()} onChange={(e) => setEditTitle(e.target.value)}
+                        onBlur={() => commitRename(conv.id)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (isImeComposing(e)) return;
+                          if (e.key === "Enter") { e.preventDefault(); commitRename(conv.id); }
+                          else if (e.key === "Escape") { e.preventDefault(); cancelRename(); }
+                        }}
+                        className="w-full h-6 px-1.5 rounded-sm bg-surface border border-strong text-sm text-ink-primary focus:outline-none" />
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <Users className={cn("h-3.5 w-3.5 shrink-0", isActive ? "text-accent-warm" : "text-ink-muted")} strokeWidth={1.6} />
+                        <span onDoubleClick={(e) => { e.stopPropagation(); startRename(conv.id, conv.title); }} className={cn("text-sm truncate", isActive && "font-medium")}>
+                          {conv.title}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5 mt-0.5 pl-[1.375rem] text-xs text-ink-muted">
+                      {hasApproval ? (
+                        <span className="h-1.5 w-1.5 rounded-full bg-accent-rose animate-pulse shrink-0" />
+                      ) : isRunning ? (
+                        <span className="h-1.5 w-1.5 rounded-full bg-accent-warm animate-breath-glow shrink-0" />
+                      ) : null}
+                      <span className="truncate">{t("sidebar.roomMembers", { count: conv.groupBotCount ?? 0 })}</span>
+                      <span>·</span>
+                      <span className="tabular-nums shrink-0">{formatRelativeTimeLocalized(conv.updatedAt, t)}</span>
+                    </div>
+                  </div>
+                  {!isEditing && (isConfirming ? (
+                    <div className="flex items-center gap-0.5 shrink-0 animate-icon-morph" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" onClick={() => { setConfirmDeleteId(null); rememberTitle(conv.id, conv.title); onDeleteConversation(conv.id); }}
+                        title={t("sidebar.confirmDelete")} aria-label={t("sidebar.confirmDeleteAria")}
+                        className="p-1 rounded-[4px] bg-[var(--accent-rose-soft)] text-accent-rose hover:opacity-90 transition-colors">
+                        <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                      <button type="button" onClick={() => setConfirmDeleteId(null)} title={t("sidebar.cancelDelete")} aria-label={t("sidebar.cancelDelete")}
+                        className="p-1 rounded-[4px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors">
+                        <X className="h-3 w-3" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" onClick={() => startRename(conv.id, conv.title)}
+                        title={t("sidebar.renameThread")} aria-label={t("sidebar.renameAria")}
+                        className="p-1 rounded-[4px] hover:bg-subtle text-ink-muted hover:text-ink-primary transition-colors">
+                        <Pencil className="h-3 w-3" strokeWidth={1.5} />
+                      </button>
+                      <button type="button" onClick={() => setConfirmDeleteId(conv.id)}
+                        title={t("sidebar.deleteConversation")} aria-label={t("sidebar.deleteConversation")}
+                        className="p-1 rounded-[4px] hover:bg-[var(--accent-rose-soft)] text-ink-muted hover:text-accent-rose transition-colors">
+                        <Trash2 className="h-3 w-3" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="mt-4 mb-1 flex items-center justify-between pl-2 pr-1">
           <button type="button" onClick={() => setThreadsCollapsed((v) => !v)} aria-expanded={!threadsCollapsed} aria-controls={threadsListId}
             className="inline-flex items-center gap-1 rounded-md py-0.5 text-xs text-ink-muted hover:text-ink-sidebar-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 transition-colors">
             <span>{t("sidebar.threads")}</span>
             <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-fast", threadsCollapsed && "-rotate-90")} strokeWidth={1.6} />
           </button>
-          <span className="font-display text-xs tabular-nums text-ink-muted">{visibleConversations.length}</span>
+          <span className="font-display text-xs tabular-nums text-ink-muted">{directConversations.length}</span>
         </div>
 
         {!threadsCollapsed && allConversationTags.length > 0 && (
@@ -232,7 +361,7 @@ export function Sidebar({
         )}
 
         <div id={threadsListId} hidden={threadsCollapsed} className="space-y-0.5">
-          {visibleConversations.length === 0 ? (
+          {directConversations.length === 0 ? (
             <div className="px-3 py-6 text-center text-sm text-ink-muted">
               {activeTagFilter ? t("sidebarTags.noTaggedThreads", { tag: activeTagFilter }) : t(searchQuery.trim() ? "sidebar.noMatchingThreads" : "sidebar.noThreadsYet")}
             </div>

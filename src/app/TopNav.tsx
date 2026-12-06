@@ -3,7 +3,8 @@
  * 边界与依赖：归属 `src/app/`，依赖 `@/core/account/accountFlow`、`@/core/layoutStore`、`@/core/transport` 与 `./toolRegistry`。
  * 核心不变量/约束：桌面与 390px 窄屏均常驻展示真实余额或显式不可用态（绝不硬编码数字）；充值跳转桌面走 `openNoexpPage`，Web 走安全外链。
  */
-import { ChevronDown, Moon, PanelLeft, PanelRight, Sun } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Film, Image as ImageIcon, Moon, PanelLeft, PanelRight, Presentation, Sun } from "lucide-react";
 import { canSignInHere, formatAccountMoney, resolveAccountDisplayState, type AccountState } from "@/core/account/accountFlow";
 import type { GlobalConfig, ModelSpec, RunUsagePayload } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
@@ -26,6 +27,7 @@ interface TopNavProps {
   onToggleModelPalette: () => void; hasMessages?: boolean; splitOpen: boolean; hasReadyArtifact: boolean;
   onToggleSplit: () => void; config: GlobalConfig | null; resolvedTheme: ResolvedTheme; onToggleQuickTheme: () => void;
   usage?: RunUsagePayload | null; onShowAsk?: (conversationId: string) => void;
+  onSelectMediaAction?: (action: "image" | "video" | "slides") => void;
   pendingApprovalCount: number; gatewayConnected: boolean; account?: AccountState | null;
 }
 
@@ -33,12 +35,25 @@ export function TopNav({
   sidebarOpen, sidebarSide = "left", compactViewport = false, onToggleSidebar,
   activeModelId, activeModel, modelCatalogStatus = "idle", modelCount = 0,
   onToggleModelPalette, hasMessages = false, splitOpen, hasReadyArtifact,
-  onToggleSplit, config, resolvedTheme, onToggleQuickTheme, pendingApprovalCount, gatewayConnected, account = null, usage = null, onShowAsk,
+  onToggleSplit, config, resolvedTheme, onToggleQuickTheme, pendingApprovalCount, gatewayConnected, account = null, usage = null, onShowAsk, onSelectMediaAction,
 }: TopNavProps) {
   const { t, locale } = useI18n();
   const activeDrawer = useLayoutStore((s) => s.activeDrawer);
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
   const showSidebarToggle = compactViewport;
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const mediaRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!mediaOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (e.target instanceof Node && !mediaRef.current?.contains(e.target)) setMediaOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMediaOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [mediaOpen]);
 
   const gatewayHost = formatGatewayHost(config?.gatewayBaseUrl) || t("common.live");
   // U-04: the empty-chat home has its own "connect" prompt, so the bar does not repeat it there.
@@ -80,6 +95,37 @@ export function TopNav({
           <span className="hidden xl:inline font-mono text-xs text-ink-muted">{formatShortcut("⌘K", "Ctrl+K")}</span>
           <ChevronDown strokeWidth={1.6} className={cn("h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-base ease-spring", modelPaletteOpen && "rotate-180")} />
         </button>
+
+        {onSelectMediaAction && (
+          <div ref={mediaRef} className="relative hidden sm:block">
+            <button type="button" data-testid="topnav-media-menu" aria-expanded={mediaOpen} aria-haspopup="menu"
+              onClick={() => setMediaOpen((v) => !v)}
+              className={cn(
+                "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-sm duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                PRESS_TRANSITION, mediaOpen ? "bg-subtle text-ink-primary" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
+              )}>
+              <ImageIcon className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.6} aria-hidden="true" />
+              <span>{t("nav.mediaMenu")}</span>
+              <ChevronDown className={cn("h-3.5 w-3.5 text-ink-muted transition-transform duration-fast", mediaOpen && "rotate-180")} strokeWidth={1.6} />
+            </button>
+            {mediaOpen && (
+              <div role="menu" aria-label={t("nav.mediaMenu")} className="absolute left-0 top-full z-40 mt-1 w-48 rounded-xl border border-hairline bg-surface p-1 shadow-popover animate-surface-enter">
+                <button type="button" role="menuitem" onClick={() => { setMediaOpen(false); onSelectMediaAction("image"); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-primary hover:bg-subtle">
+                  <ImageIcon className="h-3.5 w-3.5 text-accent-warm" strokeWidth={1.6} /><span>{t("nav.mediaImage")}</span>
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setMediaOpen(false); onSelectMediaAction("video"); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-primary hover:bg-subtle">
+                  <Film className="h-3.5 w-3.5 text-accent-cool" strokeWidth={1.6} /><span>{t("nav.mediaVideo")}</span>
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setMediaOpen(false); onSelectMediaAction("slides"); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-primary hover:bg-subtle">
+                  <Presentation className="h-3.5 w-3.5 text-accent-emerald" strokeWidth={1.6} /><span>{t("nav.mediaSlides")}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -87,6 +133,25 @@ export function TopNav({
           <Badge variant="warm" data-testid="gray-build-badge" className="shrink-0" aria-label={t("nav.grayAria", { host: gatewayHost })} title={t("nav.grayAria", { host: gatewayHost })}>
             {t("nav.grayBadge")}
           </Badge>
+        )}
+
+        {accountView && accountView.kind === "signed_out" && (
+          <div data-testid="topnav-auth-pill" className="hidden sm:inline-flex items-center h-8 rounded-full border border-hairline bg-surface text-xs overflow-hidden shrink-0">
+            <button type="button" onClick={() => openTool("settings")} className={cn("inline-flex items-center h-full px-3 text-ink-secondary hover:text-ink-primary hover:bg-subtle duration-fast", PRESS_TRANSITION)}>
+              {t("account.signInHero")}
+            </button>
+            {account?.status?.pages.register && (
+              <>
+                <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />
+                {desktop ? (
+                  <button type="button" className={topUpClass}
+                    onClick={() => void ipc.openNoexpPage("register").catch((err) => { logWarn("account", "topnav_open_register_failed", err); openTool("settings"); })}>
+                    {t("account.register")}
+                  </button>
+                ) : <a href={account.status.pages.register} target="_blank" rel="noopener noreferrer" className={topUpClass}>{t("account.register")}</a>}
+              </>
+            )}
+          </div>
         )}
 
         {accountView && (accountView.kind === "balance_ok" || accountView.kind === "balance_low" || accountView.kind === "balance_unavailable") && (

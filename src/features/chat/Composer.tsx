@@ -22,6 +22,7 @@ import { Badge, Button, Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { AtMentionMenu, type MentionItem } from "@/features/chat/AtMentionMenu";
 import { processAttachmentFiles, readFileAsAttachment, workspaceFileAttachment, type FileLike } from "@/features/chat/attachments";
+import { parseBotProfileMeta } from "@/features/chat/groupBotMeta";
 import { ComposerActions, ComposerSubmitControls } from "@/features/chat/ComposerActions";
 import { composerCommands, findDraftCommand } from "@/features/chat/composerCommands";
 import { useWorkspaceMentions, workspaceMentionItems } from "./workspaceMentions";
@@ -195,9 +196,16 @@ export function Composer({
       ];
     }
     const list: MentionItem[] = [
-      ...groupBots.map((bot): MentionItem => ({
-        id: `member:${bot.id}`, group: "members", kind: "member", label: bot.name, subtitle: bot.modelId, badge: t("composer.mentionGroup.members"), roleToken: `@${bot.name}`,
-      })),
+      ...groupBots.map((bot): MentionItem => {
+        const meta = parseBotProfileMeta(bot.role);
+        const subtitle = meta.paused
+          ? `${t("group.pausedBadge")} · ${meta.specialty || bot.modelId}`
+          : (meta.specialty || bot.modelId);
+        return {
+          id: `member:${bot.id}`, group: "members", kind: "member", label: bot.name, subtitle,
+          badge: t("composer.mentionGroup.members"), roleToken: `@${bot.name}`,
+        };
+      }),
       ...M6_ROLE_CARDS.map((card): MentionItem => {
         const name = t(card.nameKey);
         return { id: `role:${card.roleId}`, group: "roles", kind: "role", label: name, subtitle: t(card.descKey), badge: t(card.capsKey), roleToken: formatAtomicRoleToken(name), target: { kind: "role", id: card.roleId } };

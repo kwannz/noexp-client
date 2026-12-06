@@ -40,7 +40,8 @@ impl AppContext {
     ) -> AppResult<Vec<GroupBot>> {
         for bot in &bots {
             self.store.require_offered_model(&bot.model_id)?;
-            if let Some(role) = bot.role.as_deref().filter(|r| !r.trim().is_empty()) {
+            let meta = bot.profile_meta();
+            if let Some(role) = meta.role.as_deref().filter(|r| !r.trim().is_empty()) {
                 core::orchestrate::roles::resolve_agent_role(self.store.as_ref(), role)?;
             }
             if let Some(palace) = bot.palace_id.as_deref().filter(|id| !id.trim().is_empty()) {

@@ -327,19 +327,19 @@ export function WorkspaceHomeActions({
           </div>
         </div>
       )}
-      <div className="mt-3.5 grid grid-cols-2 gap-3 max-md:grid-cols-1">
+      <div className="mt-3.5 grid grid-cols-2 lg:grid-cols-4 gap-3 max-sm:grid-cols-1">
         {points.map((point) => (
-          <article key={point.id} data-home-start={point.id} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-hairline bg-surface hover:border-strong transition-colors duration-base">
-            <div aria-hidden="true" className="flex h-16 items-center justify-center gap-2 bg-sidebar-active/70 max-md:h-14">
+          <article key={point.id} data-home-start={point.id} className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-hairline bg-surface hover:border-strong hover:shadow-card-hover transition-[border-color,box-shadow] duration-base">
+            <div aria-hidden="true" className="flex h-20 items-center justify-center gap-2 bg-sidebar-active/65 max-md:h-16">
               {point.steps.map((Step, index) => (
                 <span key={index} className="flex items-center gap-2">
                   {index > 0 && <ArrowRight className="h-3 w-3 text-ink-muted" strokeWidth={1.6} />}
-                  <span className="grid h-8 w-8 place-items-center rounded-md border border-hairline bg-surface text-ink-secondary"><Step className="h-4 w-4" strokeWidth={1.6} /></span>
+                  <span className="grid h-8 w-8 place-items-center rounded-lg border border-hairline bg-surface text-ink-secondary shadow-sm"><Step className="h-4 w-4" strokeWidth={1.6} /></span>
                 </span>
               ))}
             </div>
             <div className="flex flex-1 flex-col p-3.5">
-              <h3 className="text-sm font-medium text-ink-primary">{t(point.title)}</h3>
+              <h3 className="text-[13px] font-semibold text-ink-primary">{t(point.title)}</h3>
               <p className="mt-1 line-clamp-2 flex-1 text-xs leading-relaxed text-ink-secondary">{t(point.description)}</p>
               <button type="button" onClick={point.onClick} className={cn(DARK_BUTTON, "mt-3 self-start h-7 rounded-full text-xs")}>
                 {t(point.action)}<ArrowRight className="h-3 w-3" strokeWidth={1.8} aria-hidden="true" />

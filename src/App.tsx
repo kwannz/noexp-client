@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useNoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { Attachment, Conversation, ConversationTreeView, GlobalConfig, Skill } from "@/core/bindings";
+import type { Attachment, Conversation, ConversationTreeView, GlobalConfig, GroupBot, Skill } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { canSwapPanels, isCenterApprovalCovered } from "@/core/layoutModel";
@@ -51,6 +51,8 @@ import { AskLoadError } from "@/features/ask/AskLoadError";
 import { usePendingAsks } from "@/features/ask/store";
 import { keepAttachmentCountsOf } from "@/features/chat/attachmentsAtReload";
 import { GroupMembersBar } from "@/features/chat/GroupMembersBar";
+import { GroupRoomModal } from "@/features/chat/GroupRoomModal";
+import { parseBotProfileMeta } from "@/features/chat/groupBotMeta";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { mainConversations, selectChatDraft, useChatStore } from "@/features/chat/store";
 import { ComputerControlIndicator } from "@/features/computer/ComputerControlIndicator";
@@ -135,6 +137,7 @@ export function App() {
   const localPreviewUrl = localPreview && (localPreview.owner === null || localPreview.owner === activeConvId) ? localPreview.url : null;
   const [fanoutLauncherOpen, setFanoutLauncherOpen] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [groupCreateOpen, setGroupCreateOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const focusComposer = useCallback(() => { requestAnimationFrame(() => composerInputRef.current?.focus()); }, []);
   const showToast = useShowToast();
@@ -409,7 +412,57 @@ export function App() {
     toolsOpen: dockOpen, hasTurnError: hasActiveTurnError,
   });
 
-  const sidebarNode = !isCompactViewport && !sidebarOpen ? <SidebarRail onExpand={() => setSidebarOpen(true)} onNewChat={() => { closeTool(); void actions.handleNewChat(); }} /> : (
+  const handleCreateGroupRoom = useCallback(async (title: string, bots: GroupBot[]) => {
+    const primaryModel = bots[0]?.modelId || activeModelId || undefined;
+    const conv = await ipc.createConversation({ title, model: primaryModel });
+    const saved = await ipc.saveGroupBots(conv.id, bots);
+    useGroupStore.getState().patch(conv.id, { bots: saved, loaded: true, editing: false });
+    useLayoutStore.getState().setActivePage(null);
+    await actions.refreshConversations();
+    await actions.loadConversationTree(conv.id);
+  }, [activeModelId, actions]);
+
+  const handleOpenBotHomeChat = useCallback(async (bot: GroupBot) => {
+    const meta = parseBotProfileMeta(bot.role);
+    const conv = await ipc.createConversation({
+      title: `${bot.name} · Home`,
+      model: bot.modelId || activeModelId || undefined,
+    });
+    useLayoutStore.getState().setActivePage(null);
+    await actions.refreshConversations();
+    await actions.loadConversationTree(conv.id);
+    if (meta.specialty) {
+      updateDraft(conv.id, (d) => ({ text: d.text || "" }));
+    }
+  }, [activeModelId, actions, updateDraft]);
+
+  const handleSelectMediaAction = useCallback((action: "image" | "video" | "slides") => {
+    useLayoutStore.getState().setActivePage(null);
+    if (action === "image") {
+      const firstImage = models.find((m) => m.kind === "image");
+      if (firstImage) void handleSelectModel(firstImage.id);
+      else toggleModelPalette();
+      focusComposer();
+      return;
+    }
+    if (action === "video") {
+      setSplitTab("preview");
+      setSplitOpen(true);
+      updateDraft(activeConvId, (d) => ({ text: d.text.trim() ? d.text : "/video " }));
+      focusComposer();
+      return;
+    }
+    updateDraft(activeConvId, (d) => ({ text: d.text.trim() ? d.text : "/slide " }));
+    focusComposer();
+  }, [activeConvId, focusComposer, handleSelectModel, models, setSplitOpen, setSplitTab, toggleModelPalette, updateDraft]);
+
+  const sidebarNode = !isCompactViewport && !sidebarOpen ? (
+    <SidebarRail
+      onExpand={() => setSidebarOpen(true)}
+      onNewChat={() => { closeTool(); void actions.handleNewChat(); }}
+      onCreateGroupRoom={() => { closeTool(); setGroupCreateOpen(true); }}
+    />
+  ) : (
     <Sidebar
       open={sidebarOpen} side={sidebarSide} isOverlay={isCompactViewport}
       onCloseOverlay={() => setSidebarOpen(false)} onCollapse={toggleSidebar}
@@ -425,6 +478,7 @@ export function App() {
       searchQuery={searchQuery} onOpenSearch={openSearch}
       onSelectConversation={(id) => { useLayoutStore.getState().setActivePage(null); void actions.loadConversationTree(id); }}
       onNewChat={() => void actions.handleNewChat()}
+      onCreateGroupRoom={() => setGroupCreateOpen(true)}
       onNewChatInWorkspace={(root) => void actions.handleNewChat(null, false, root)}
       onDeleteConversation={(id) => void actions.handleDeleteConversation(id)}
       onRenameConversation={(id, title) => void actions.handleRenameConversation(id, title)}
@@ -462,7 +516,22 @@ export function App() {
         <FanoutComparisonBar conversationId={activeConvId} className="mx-3 mt-2"
           onWorkspaceMutated={() => { if (activeConvId) void actions.loadConversationTree(activeConvId, false); }} />
       )}
-      {mainSelection.phase === "ready" && <GroupMembersBar key={activeConvId ?? ""} conversationId={activeConvId} models={models} className="mx-3 mt-2" />}
+      {mainSelection.phase === "ready" && (
+        <GroupMembersBar
+          key={`group-${activeConvId ?? ""}`}
+          conversationId={activeConvId}
+          roomTitle={treeView?.conversation.title}
+          models={models}
+          className="mx-3 mt-2"
+          onMentionBot={(name) => {
+            updateDraft(activeConvId, (d) => ({ text: d.text ? `${d.text} @${name} ` : `@${name} ` }));
+            focusComposer();
+          }}
+          onDeleteGroupRoom={(id) => void actions.handleDeleteConversation(id)}
+          onOpenBotHomeChat={(bot) => void handleOpenBotHomeChat(bot)}
+          onBotsSaved={() => void actions.refreshConversations()}
+        />
+      )}
       {mainSelection.phase === "loading" ? (
         <div role="status" className="flex flex-1 items-center justify-center text-sm text-ink-secondary">{t("common.loading")}</div>
       ) : bootstrapError ? (
@@ -475,7 +544,7 @@ export function App() {
           }}>{t("common.retry")}</button>
         </div>
       ) : (
-        <ChatWorkspace key={activeConvId ?? ""} {...commonChat} conversationId={activeConvId}
+        <ChatWorkspace key={`chat-${activeConvId ?? ""}`} {...commonChat} conversationId={activeConvId}
           onRunWorkflow={(id) => void actions.handleRunApprovedPlan(id).then((next) => { if (next === "review") commonChat.onOpenWorkflows(); })}
           welcomeActions={welcome ? () => (
             <WorkspaceHomeActions conversationId={activeConvId} bound={Boolean(actions.activeWorkspaceCwd)}
@@ -580,6 +649,7 @@ export function App() {
               config={config} gatewayConnected={actions.gatewayConnected} resolvedTheme={resolvedTheme}
               onToggleQuickTheme={toggleQuickTheme} pendingApprovalCount={pendingApprovals.length} account={account}
               usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
+              onSelectMediaAction={handleSelectMediaAction}
               onShowAsk={(id) => { closeTool(); void actions.loadConversationTree(id); setSplitOpen(true); }} />
             <div className={entityPageOpen ? "min-h-0 flex-1 overflow-hidden" : "hidden"}><EntityPages /></div>
             <div className={entityPageOpen ? "hidden" : "flex-1 min-h-0 flex overflow-hidden relative"}>
@@ -629,6 +699,14 @@ export function App() {
           models={models} conversationModelId={treeView?.conversation.activeModel ?? null}
           onClose={() => setFanoutLauncherOpen(false)}
           onStarted={() => { setSplitTab(FANOUT_LAUNCH_TAB); setSplitOpen(true); }} />
+        <GroupRoomModal
+          open={groupCreateOpen}
+          mode="create"
+          models={models}
+          defaultModelId={activeModelId}
+          onClose={() => setGroupCreateOpen(false)}
+          onCreateRoom={handleCreateGroupRoom}
+        />
       </div>
     </ToolServicesContext.Provider>
   );

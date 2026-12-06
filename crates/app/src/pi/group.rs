@@ -103,8 +103,19 @@ impl PiRuntime {
             }
             GroupMode::Moderator { moderator } => {
                 find_member(&bots, moderator)?;
+                if !bots.iter().any(|b| !b.profile_meta().paused) {
+                    return Err(AppError::InvalidInput(
+                        "All group members are paused".into(),
+                    ));
+                }
             }
-            GroupMode::RoundRobin | GroupMode::Parallel => {}
+            GroupMode::RoundRobin | GroupMode::Parallel => {
+                if !bots.iter().any(|b| !b.profile_meta().paused) {
+                    return Err(AppError::InvalidInput(
+                        "All group members are paused".into(),
+                    ));
+                }
+            }
         }
         if self.inner.group.has_active_round(&req.conversation_id) {
             return Err(AppError::InvalidInput(
@@ -283,22 +294,7 @@ impl GroupBotCtx {
             Err(e) => return fail(&e),
         };
 
-        let peers: Vec<String> = self
-            .roster
-            .iter()
-            .filter(|m| m.id != bot.id)
-            .map(|m| format!("{} ({})", m.name, m.model_id))
-            .collect();
-        let mut identity = format!(
-            "You are {} ({}) participating in a multi-assistant group conversation.",
-            bot.name, bot.model_id
-        );
-        if !peers.is_empty() {
-            identity.push_str(&format!(" Other members: {}.", peers.join(", ")));
-        }
-        if let Some(ref role_hint) = bot.role {
-            identity.push_str(&format!(" Your role perspective: {role_hint}."));
-        }
+        let identity = build_group_bot_identity(&conv.title, bot, &self.roster);
 
         let spec = GroupMemberTurnSpec {
             run_id: run_id.to_owned(),
@@ -379,7 +375,13 @@ impl GroupRoundRunner {
             Ok(dir) => match mode {
                 GroupMode::Mention { bots } => self.run_in_order(&bots, &dir).await,
                 GroupMode::RoundRobin => {
-                    let ids: Vec<String> = self.ctx.roster.iter().map(|b| b.id.clone()).collect();
+                    let ids: Vec<String> = self
+                        .ctx
+                        .roster
+                        .iter()
+                        .filter(|b| !b.profile_meta().paused)
+                        .map(|b| b.id.clone())
+                        .collect();
                     self.run_in_order(&ids, &dir).await
                 }
                 GroupMode::Parallel => self.run_parallel(&dir).await,
@@ -402,7 +404,9 @@ impl GroupRoundRunner {
     }
 
     fn check_available(&mut self, bot: &GroupBot, directory: &[ModelSpec]) -> bool {
-        let reason = if !directory.iter().any(|spec| spec.id == bot.model_id) {
+        let reason = if bot.profile_meta().paused {
+            "paused".to_owned()
+        } else if !directory.iter().any(|spec| spec.id == bot.model_id) {
             format!(
                 "{} is not in the NOEXP model directory for this key",
                 bot.model_id
@@ -548,7 +552,14 @@ impl GroupRoundRunner {
     async fn run_parallel(&mut self, directory: &[ModelSpec]) -> GroupStop {
         let (mut prepared, mut chain_parent, mut hit_stop) =
             (Vec::new(), self.user_message_id.clone(), None);
-        for bot in self.ctx.roster.clone() {
+        for bot in self
+            .ctx
+            .roster
+            .iter()
+            .filter(|b| !b.profile_meta().paused)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
             if !self.check_available(&bot, directory) {
                 continue;
             }
@@ -601,15 +612,21 @@ impl GroupRoundRunner {
     }
 
     async fn run_moderated(&mut self, moderator_id: &str, directory: &[ModelSpec]) -> GroupStop {
-        let Some(moderator) = self
+        let active_roster: Vec<GroupBot> = self
             .ctx
             .roster
             .iter()
+            .filter(|b| !b.profile_meta().paused)
+            .cloned()
+            .collect();
+        let Some(moderator) = active_roster
+            .iter()
             .find(|b| b.id == moderator_id)
+            .or_else(|| active_roster.first())
             .cloned()
         else {
             return GroupStop::ModeratorError {
-                message: format!("{moderator_id} is not a member of this group"),
+                message: format!("{moderator_id} is not an active member of this group"),
             };
         };
         if !self.check_available(&moderator, directory) {
@@ -636,7 +653,7 @@ impl GroupRoundRunner {
                     }
                 }
             };
-            let decision = match parse_moderator_decision(&raw, &self.ctx.roster) {
+            let decision = match parse_moderator_decision(&raw, &active_roster) {
                 Ok(d) => d,
                 Err(message) => {
                     tracing::warn!(code = "PI-083", round_id = %self.round_id, %message, "Moderator reply rejected");
@@ -722,7 +739,19 @@ impl GroupRoundRunner {
             .ctx
             .roster
             .iter()
-            .map(|b| format!("- id {}: {} ({})", b.id, b.name, b.model_id))
+            .filter(|b| !b.profile_meta().paused)
+            .map(|b| {
+                let meta = b.profile_meta();
+                match meta
+                    .specialty
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(spec) => format!("- id {}: {} ({}) — {}", b.id, b.name, b.model_id, spec),
+                    None => format!("- id {}: {} ({})", b.id, b.name, b.model_id),
+                }
+            })
             .collect();
         let instructions = format!(
             "You moderate a group chat between the user and these members:\n{}\n\
@@ -755,5 +784,108 @@ impl GroupRoundRunner {
             return Err(AppError::Cancelled("Group round stopped".into()));
         }
         Ok((out.content, reported_to_token_usage(&out.reported_usage)))
+    }
+}
+
+fn build_group_bot_identity(room_title: &str, bot: &GroupBot, roster: &[GroupBot]) -> String {
+    let meta = bot.profile_meta();
+    let title = if room_title.trim().is_empty() {
+        "Group"
+    } else {
+        room_title.trim()
+    };
+    let mut identity = format!(
+        "You are {} ({}) responding in the shared group \"{title}\". Your Home transcript is separate.",
+        bot.name, bot.model_id
+    );
+    let peers: Vec<String> = roster
+        .iter()
+        .filter(|m| m.id != bot.id)
+        .map(|m| {
+            let paused_tag = if m.profile_meta().paused {
+                " [paused]"
+            } else {
+                ""
+            };
+            format!("{} ({}){paused_tag}", m.name, m.model_id)
+        })
+        .collect();
+    if !peers.is_empty() {
+        identity.push_str(&format!(" Other members: {}.", peers.join(", ")));
+    }
+    if let Some(specialty) = meta
+        .specialty
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        identity.push_str(&format!(" Your specialty: {specialty}."));
+    }
+    if let Some(role_hint) = meta
+        .role
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        identity.push_str(&format!(" Your role perspective: {role_hint}."));
+    }
+    identity
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::{encode_bot_profile_meta, BotProfileMeta, ReasoningEffort};
+
+    #[test]
+    fn orca_identity_prompt_includes_room_specialty_and_paused_peers() {
+        let leo = GroupBot {
+            id: "leo".into(),
+            name: "leo".into(),
+            model_id: "gpt-6.1-terra".into(),
+            role: encode_bot_profile_meta(&BotProfileMeta {
+                role: Some("researcher".into()),
+                specialty: Some("Growth marketing for China/HK/Macau".into()),
+                avatar_color: Some("terracotta".into()),
+                paused: false,
+            }),
+            reasoning_effort: ReasoningEffort::Default,
+            palace_id: None,
+        };
+        let leon = GroupBot {
+            id: "leon".into(),
+            name: "leon".into(),
+            model_id: "gpt-6.2-astra".into(),
+            role: encode_bot_profile_meta(&BotProfileMeta {
+                role: None,
+                specialty: Some("SEO and Ops".into()),
+                avatar_color: Some("cobalt".into()),
+                paused: true,
+            }),
+            reasoning_effort: ReasoningEffort::Default,
+            palace_id: None,
+        };
+        let prompt = build_group_bot_identity("ai.noexp.net营销增长", &leo, &[leo.clone(), leon]);
+        assert!(prompt.contains(
+            "You are leo (gpt-6.1-terra) responding in the shared group \"ai.noexp.net营销增长\""
+        ));
+        assert!(prompt.contains("Your Home transcript is separate."));
+        assert!(prompt.contains("Your specialty: Growth marketing for China/HK/Macau."));
+        assert!(prompt.contains("Your role perspective: researcher."));
+        assert!(prompt.contains("leon (gpt-6.2-astra) [paused]"));
+    }
+
+    #[test]
+    fn moderator_decision_rejects_paused_member_when_excluded_from_active_roster() {
+        let active = vec![GroupBot {
+            id: "leo".into(),
+            name: "leo".into(),
+            model_id: "gpt-6.1-terra".into(),
+            role: None,
+            reasoning_effort: ReasoningEffort::Default,
+            palace_id: None,
+        }];
+        assert!(parse_moderator_decision(r#"{"next":"leo"}"#, &active).is_ok());
+        assert!(parse_moderator_decision(r#"{"next":"paused-leon"}"#, &active).is_err());
     }
 }

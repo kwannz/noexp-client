@@ -261,7 +261,8 @@ export type ComputerTreeDiffEntry = { kind: ComputerTreeDiffKind, path: string, 
 export type ComputerTreeDiffKind = "added" | "removed" | "modified";
 export type ComputerWindowInfo = { id: string, appName: string, title: string, pid: number, visible: boolean, isFocused: boolean, accessible: boolean, bounds?: ComputerBounds | null, };
 export type Conversation = { id: string, title: string, activeModel: string, skillId: string | null, rootMessageId: string | null, parentConversationId?: string | null, forkMessageId?: string | null, contextEndMessageId?: string | null, workspaceOwnerId?: string | null, browserProfileId?: string | null, browserControlState: BrowserControlState, browserSpaceId?: string | null, tags: Array<string>, permissionMode: PermissionMode, reasoningEffort: ReasoningEffort, workspaceRoot?: string | null, worktreePath?: string | null, worktreeBranch?: string | null,
-sshProfileId?: string | null, createdAt: string, updatedAt: string, };
+sshProfileId?: string | null,
+groupBotCount: number, createdAt: string, updatedAt: string, };
 export type ConversationCapability = { conversationId: string, capability: CapabilityKind, grantedAt: string, };
 export type ConversationPalaceMount = { conversationId: string, palaceId: string, mountedAt: string, };
 export type ConversationTitleUpdatedPayload = { conversationId: string, title: string, needsRefinement: boolean, };
@@ -404,7 +405,8 @@ export type WorkflowPlanStep = { id: string, title: string, done: boolean, verif
 export type WorkflowStage = "plan" | "awaiting_approval" | "execute" | "dispatched" | "verify" | "completed" | "cancelled";
 export type WorkflowState = { conversationId: string, stage: WorkflowStage, summary: string, steps: Array<WorkflowPlanStep>, verification: Array<string>, openQuestions: Array<string>, groundingWarnings: Array<string>, readFiles: Array<string>, verifiedCommands: Array<string>, updatedAt: string, };
 export type WorkspaceBinding = { cleanupError?: AppErrorPayload | null, id: string, title: string, activeModel: string, skillId: string | null, rootMessageId: string | null, parentConversationId?: string | null, forkMessageId?: string | null, contextEndMessageId?: string | null, workspaceOwnerId?: string | null, browserProfileId?: string | null, browserControlState: BrowserControlState, browserSpaceId?: string | null, tags: Array<string>, permissionMode: PermissionMode, reasoningEffort: ReasoningEffort, workspaceRoot?: string | null, worktreePath?: string | null, worktreeBranch?: string | null,
-sshProfileId?: string | null, createdAt: string, updatedAt: string, };
+sshProfileId?: string | null,
+groupBotCount: number, createdAt: string, updatedAt: string, };
 export type WorkspaceEntryOp = "create_file" | "create_dir" | "rename" | "delete";
 export type WorkspaceFileContent = { relPath: string, content: string, sizeBytes: number, isBinary: boolean, truncated: boolean, revision: string | null, };
 export type WorkspaceFileEntry = { name: string, relPath: string, isDir: boolean, sizeBytes: number, gitStatus?: string | null, };

@@ -423,7 +423,7 @@ export function ChatStream({
               return (
                 <div key={msg.id} className="space-y-2">
                   <ChatMessageItem msg={msg}
-                    botName={msg.botId ? groupBots?.find((bot) => bot.id === msg.botId)?.name : undefined}
+                    bot={msg.botId ? groupBots?.find((bot) => bot.id === msg.botId) : undefined}
                     parentId={parent ? parent.id : null} siblings={siblings} siblingIndex={siblings.indexOf(msg.id)}
                     hasSiblings={parent !== null && siblings.length > 1}
                     branchDir={parent ? branchDirByParent[parent.id] : undefined}

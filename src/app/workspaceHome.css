@@ -2,7 +2,7 @@
    serif greeting, the composer card, one callout and the "what noexp can do" cards, in one
    680px column. Sizes and families come from the Tailwind theme tokens. */
 main[data-workspace-home] {
-  --workspace-home-width: min(calc(100% - 32px), theme(maxWidth.thread));
+  --workspace-home-width: min(calc(100% - 32px), 760px);
   overflow-y: auto;
   background: var(--bg-canvas);
   color: var(--text-primary);
@@ -43,6 +43,10 @@ main[data-workspace-home] > .workspace-composer {
   padding: 0;
   background: transparent;
 }
+main[data-workspace-home] .workspace-composer-card {
+  border-radius: 24px;
+  box-shadow: var(--shadow-composer);
+}
 main[data-workspace-home] .workspace-composer-card:focus-within {
   outline: 2px solid var(--border-strong);
   outline-offset: 2px;
@@ -55,7 +59,7 @@ main[data-workspace-home] .workspace-composer textarea:focus {
   main[data-workspace-home] .workspace-composer-card:focus-within:not(:has(textarea:focus-visible)) { outline: none; }
 }
 main[data-workspace-home] .workspace-composer textarea {
-  min-height: 60px;
+  min-height: 76px;
   font-size: theme(fontSize.base);
 }
 .workspace-home-shortcuts {
