@@ -356,6 +356,16 @@ async fn member_memory_scenarios() {
         tool_names(&h.request_for("gpt-6.2-astra")).contains(&"remember".to_owned()),
         "a role does not take memory away"
     );
+    h.ctx
+        .dispatch(
+            Command::SaveGroupBots {
+                conversation_id: conversation.clone(),
+                bots: again.clone(),
+            },
+            Arc::clone(&h.sink),
+        )
+        .await
+        .expect("restore member tools before workspace write");
 
     // A named member writes a file in the conversation's workspace only after the user approves.
     let workspace = dir.path().join("project");
@@ -379,6 +389,7 @@ async fn member_memory_scenarios() {
         mode: GroupMode::Mention {
             bots: vec!["a".into()],
         },
+        attachments: Vec::new(),
     };
     h.gateway.requests.lock().unwrap().clear();
     h.ctx
@@ -441,6 +452,7 @@ async fn member_memory_scenarios() {
         mode: GroupMode::Mention {
             bots: vec!["l".into()],
         },
+        attachments: Vec::new(),
     };
     h.ctx
         .dispatch(
@@ -455,6 +467,7 @@ async fn member_memory_scenarios() {
         mode: GroupMode::Mention {
             bots: vec!["a".into()],
         },
+        attachments: Vec::new(),
     };
     assert!(
         h.ctx

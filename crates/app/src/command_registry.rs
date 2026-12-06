@@ -265,6 +265,7 @@ define_commands! {
     } => |ctx, sink| ctx.pi.compact_conversation(&conversation_id, instructions.as_deref(), Some(ctx.build_ssh_bridge_callback()), sink).await?;
     #[serde(rename_all = "camelCase")] direct "cancel_compaction", CancelCompaction { conversation_id: String } => |ctx| ctx.pi.cancel_compaction(&conversation_id);
     #[serde(rename_all = "camelCase")] direct "delete_conversation", DeleteConversation { conversation_id: String } => |ctx| ctx.delete_conversation(&conversation_id).await?;
+    #[serde(rename_all = "camelCase")] direct "delete_message_node", DeleteMessageNode { conversation_id: String, message_id: String } => |ctx| ctx.delete_message_node(&conversation_id, &message_id)?;
     #[serde(rename_all = "camelCase")] blocking "get_conversation_tree", GetConversationTree { conversation_id: String } => |ctx| ctx.get_conversation_tree(&conversation_id)?;
     #[serde(rename_all = "camelCase")] blocking "save_conversation_draft", SaveConversationDraft { conversation_id: String, text: String, expected_revision: u32 } => |ctx| ctx.store.save_conversation_draft(&conversation_id, &text, expected_revision)?;
     #[serde(rename_all = "camelCase")] blocking "switch_branch", SwitchBranch { conversation_id: String, parent_id: String, child_id: String } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?;
@@ -404,6 +405,7 @@ define_commands! {
         #[serde(default)] #[ts(optional = nullable)] limit: Option<u32>,
     } => |ctx| ctx.list_feedback(status, tag.as_deref(), limit)?;
     #[serde(rename_all = "camelCase")] direct "update_feedback_status", UpdateFeedbackStatus { feedback_id: String, status: FeedbackStatus } => |ctx| ctx.update_feedback_status(&feedback_id, status)?;
+    #[serde(rename_all = "camelCase")] direct "delete_feedback_report", DeleteFeedbackReport { id: String } => |ctx| ctx.delete_feedback_report(&id)?;
     #[serde(rename_all = "camelCase")] direct "get_monitor_dashboard", GetMonitorDashboard {
         #[serde(default)] #[ts(optional = nullable)] window_hours: Option<u32>,
     } => |ctx| ctx.get_monitor_dashboard(window_hours)?;

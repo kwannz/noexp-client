@@ -496,8 +496,14 @@ pub(crate) fn write_bot_session_history(
                 "stop",
                 now_ms,
             )
-        } else {
+        } else if node.attachments.is_empty() {
             json!({ "role": "user", "content": [{ "type": "text", "text": text }], "timestamp": now_ms })
+        } else {
+            let (u_text, u_imgs) =
+                super::projector::encode_prompt_and_attachments(text, &node.attachments);
+            let mut blocks = vec![json!({ "type": "text", "text": u_text })];
+            blocks.extend(u_imgs);
+            json!({ "role": "user", "content": blocks, "timestamp": now_ms })
         };
         push_msg(node.id.clone(), &node.created_at, message_obj);
     }

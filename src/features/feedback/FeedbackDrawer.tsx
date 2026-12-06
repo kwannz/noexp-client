@@ -4,12 +4,12 @@
  * 核心不变量/约束：所有输入回车均经 `isImeComposing` 保护；收件箱支持按状态与标签筛选并原地流转状态。
  */
 import { useMemo, useState } from "react";
-import { Bug, Check, ChevronDown, ChevronRight, Copy, FileCode2, Loader2, RefreshCw, Send, ShieldCheck } from "lucide-react";
-import type { FeedbackStatus } from "@/core/bindings";
+import { Bug, Check, ChevronDown, ChevronRight, Copy, FileCode2, Loader2, RefreshCw, Send, ShieldCheck, Trash2 } from "lucide-react";
+import type { FeedbackReport, FeedbackStatus } from "@/core/bindings";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { EntityDrawer, FilterSearchBar, TagListInput } from "@/ui/EntityDrawer";
+import { ConfirmDeleteModal, EntityDrawer, FilterSearchBar, TagListInput } from "@/ui/EntityDrawer";
 import { Badge, Button, InlineNotice } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
 import { buildRedactedDiagnosticPreview, formatErrorSourceLocation, formatIssueFixBundle, normalizeFeedbackTag, useFeedbackStore } from "@/features/feedback/store";
@@ -27,15 +27,16 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
   const { t } = useI18n();
   const {
     activeTab, draft, submitting, submitError, lastSubmittedReport, reports,
-    loadingReports, listError, statusFilter, tagFilter, updatingId, retryingId,
+    loadingReports, listError, statusFilter, tagFilter, updatingId, retryingId, deletingId,
     setActiveTab, updateDraft, clearErrorContext, setStatusFilter,
-    setTagFilter, loadReports, submit, retryUpload, setReportStatus,
+    setTagFilter, loadReports, submit, retryUpload, setReportStatus, removeReport,
   } = useFeedbackStore();
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const [expandedDiagId, setExpandedDiagId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<FeedbackReport | null>(null);
 
   const sourceLocation = formatErrorSourceLocation(draft.sourceFile, draft.sourceLine);
   const hasErrorContext = Boolean(draft.errorCode || sourceLocation || draft.modulePath || draft.runId);
@@ -271,6 +272,16 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
                           {copiedId === rep.id ? <Check className="h-3 w-3 text-accent-emerald" /> : <Copy className="h-3 w-3" />}
                           {t(copiedId === rep.id ? "common.copied" : "feedback.copyDiagnostics")}
                         </button>
+                        <button
+                          type="button"
+                          data-testid={`feedback-delete-${rep.id}`}
+                          disabled={deletingId === rep.id}
+                          onClick={() => setPendingDeleteReport(rep)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-accent-rose hover:bg-[var(--accent-rose-soft)] disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          {t("common.delete")}
+                        </button>
                       </div>
                     </div>
                     {isExpanded && <pre className="max-h-40 overflow-auto rounded-lg border border-hairline bg-elevated p-2 font-mono text-[10.5px] text-ink-secondary">{rep.diagnosticsJson}</pre>}
@@ -281,6 +292,21 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
           )}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={pendingDeleteReport !== null}
+        title={t("feedback.deleteConfirmTitle")}
+        description={pendingDeleteReport?.title}
+        busy={deletingId !== null}
+        onCancel={() => setPendingDeleteReport(null)}
+        onConfirm={() => {
+          const target = pendingDeleteReport;
+          if (!target) return;
+          void removeReport(target.id).then((ok) => {
+            if (ok) setPendingDeleteReport(null);
+          });
+        }}
+      />
     </EntityDrawer>
   );
 }

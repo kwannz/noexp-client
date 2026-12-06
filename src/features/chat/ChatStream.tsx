@@ -24,7 +24,7 @@ import { DelegateCard } from "@/features/chat/DelegateCard";
 import { extractDelegateCardsFromContent, extractDelegateCardsFromTraceEvents, type ParsedDelegateResult } from "@/features/chat/delegateEvidence";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { buildContinueInterruptedPrompt, indexInterruptedRunsByMessage } from "@/features/chat/interruptedRun";
-import { resolveQuickPromptClick, selectChatDraft, useChatStore } from "@/features/chat/store";
+import { resolveQuickPromptClick, selectChatDraft, useChatStore, useStreamingBufferStore } from "@/features/chat/store";
 import {
   computeItemScrollOffset, computeVirtualWindow, DEFAULT_MESSAGE_GAP_PX, DEFAULT_OVERSCAN_ITEMS, estimateMessageHeight,
 } from "@/features/chat/virtualList";
@@ -47,6 +47,7 @@ interface ChatStreamProps {
   onReturnToParent?: (text: string) => void;
   contextEndMessageId?: string | null;
   onToggleMute: (messageId: string, muted: boolean) => void;
+  onDeleteMessage?: (messageId: string) => void | Promise<void>;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onQuickPrompt: (prompt: string) => void;
   interruptedRuns?: InterruptedRunInfo[];
@@ -71,12 +72,19 @@ const STARTER_CARDS: Array<{ icon: typeof Box; badgeKey: TranslationKey; titleKe
 export function ChatStream({
   emptyView, conversationId, activePath, nodes, activePreset, streamingMessageId,
   harnessPhase, hasApiKey, gatewayLabel, scrollSignal, onOpenSettings, onSwitchBranch,
-  onRetryWithModel, onForkFromMessage, onReturnToParent, contextEndMessageId, onToggleMute,
+  onRetryWithModel, onForkFromMessage, onReturnToParent, contextEndMessageId, onToggleMute, onDeleteMessage,
   onPreviewArtifact, onQuickPrompt, interruptedRuns, onContinueInterruptedRun, groundingWarningsByMessage, workflowPlanSlot,
   turnError = null, purchaseUrl = null, onDismissTurnError, onRecoverySignIn, onRetryTurn,
 }: ChatStreamProps) {
   const { t, locale } = useI18n();
   const groupBots = useGroupStore((state) => (conversationId ? state.groups[conversationId]?.bots : undefined));
+  const activeBufferedKey = useStreamingBufferStore((s) => Object.keys(s.byMessageId).sort().join("\0"));
+  const activeBufferedIds = useMemo(
+    () => new Set(activeBufferedKey ? activeBufferedKey.split("\0") : []),
+    [activeBufferedKey],
+  );
+  const activeBufferedIdsRef = useRef(activeBufferedIds);
+  activeBufferedIdsRef.current = activeBufferedIds;
   const { referenceIds, referenceEnd } = useMemo(() => {
     const ids = new Set<string>();
     let node = contextEndMessageId ? nodes[contextEndMessageId] : undefined;
@@ -114,10 +122,10 @@ export function ChatStream({
   }
 
   const callbacksRef = useRef({
-    onSwitchBranch, onRetryWithModel, onForkFromMessage, onToggleMute, onPreviewArtifact, onContinueInterruptedRun,
+    onSwitchBranch, onRetryWithModel, onForkFromMessage, onToggleMute, onDeleteMessage, onPreviewArtifact, onContinueInterruptedRun,
   });
   callbacksRef.current = {
-    onSwitchBranch, onRetryWithModel, onForkFromMessage, onToggleMute, onPreviewArtifact, onContinueInterruptedRun,
+    onSwitchBranch, onRetryWithModel, onForkFromMessage, onToggleMute, onDeleteMessage, onPreviewArtifact, onContinueInterruptedRun,
   };
 
   const interruptedByMessage = useMemo(() => indexInterruptedRunsByMessage(interruptedRuns), [interruptedRuns]);
@@ -131,13 +139,14 @@ export function ChatStream({
   const handleRetryWithModel = useCallback((id: string) => callbacksRef.current.onRetryWithModel(id), []);
   const handleForkFromMessage = useCallback((id: string) => callbacksRef.current.onForkFromMessage?.(id), []);
   const handleToggleMute = useCallback((id: string, muted: boolean) => callbacksRef.current.onToggleMute(id, muted), []);
+  const handleDeleteMessage = useCallback((id: string) => callbacksRef.current.onDeleteMessage?.(id), []);
   const handlePreviewArtifact = useCallback((artifact: ArtifactPreview) => callbacksRef.current.onPreviewArtifact(artifact), []);
 
   const handleMeasureHeight = useCallback((messageId: string, height: number) => {
     const prev = measuredHeightsRef.current.get(messageId);
     if (prev !== undefined && Math.abs(prev - height) < 2) return;
     measuredHeightsRef.current.set(messageId, height);
-    if (messageId === streamingMessageIdRef.current && scrollControllerRef.current?.isAutoFollowing()) {
+    if ((messageId === streamingMessageIdRef.current || activeBufferedIdsRef.current.has(messageId)) && scrollControllerRef.current?.isAutoFollowing()) {
       scrollControllerRef.current.followIfActive(scrollContainerRef.current);
       return;
     }
@@ -189,13 +198,13 @@ export function ChatStream({
     const ids = new Set<string>();
     if (traceDelegateCards.length === 0) return ids;
     for (const msg of activePath) {
-      if (msg.role === "user" || msg.id === streamingMessageId) continue;
+      if (msg.role === "user" || msg.id === streamingMessageId || activeBufferedIds.has(msg.id)) continue;
       for (const c of extractDelegateCardsFromContent(msg.content, msg.id).cards) {
         if (c.runId) ids.add(c.runId);
       }
     }
     return ids;
-  }, [activePath, streamingMessageId, traceDelegateCards.length]);
+  }, [activePath, streamingMessageId, activeBufferedIds, traceDelegateCards.length]);
   const visibleTraceDelegates = useMemo(
     () => traceDelegateCards.filter((card) => !card.runId || !inlineDelegateRunIds.has(card.runId)),
     [traceDelegateCards, inlineDelegateRunIds],
@@ -417,7 +426,13 @@ export function ChatStream({
               if (!msg) return null;
               const parent = msg.parentId ? nodes[msg.parentId] : null;
               const siblings = parent ? parent.childrenIds : NO_SIBLINGS;
-              const isStreamingThis = streamingMessageId === msg.id && isPhaseActive;
+              const isBufferedStreaming = activeBufferedIds.has(msg.id);
+              const isStreamingThis = (streamingMessageId === msg.id && isPhaseActive) || isBufferedStreaming;
+              const effectivePhase: RunPhase = streamingMessageId === msg.id && isPhaseActive
+                ? harnessPhase
+                : isBufferedStreaming
+                  ? (isPhaseActive ? harnessPhase : "streaming")
+                  : "idle";
               const msgWarnings = groundingWarningsByMessage?.[msg.id] ?? [];
 
               return (
@@ -427,14 +442,17 @@ export function ChatStream({
                     parentId={parent ? parent.id : null} siblings={siblings} siblingIndex={siblings.indexOf(msg.id)}
                     hasSiblings={parent !== null && siblings.length > 1}
                     branchDir={parent ? branchDirByParent[parent.id] : undefined}
-                    isStreamingThis={isStreamingThis} harnessPhase={isStreamingThis ? harnessPhase : "idle"}
+                    isStreamingThis={isStreamingThis} harnessPhase={effectivePhase}
                     highlighted={highlightedMessageId === msg.id} locatableMessageIds={locatableMessageIds}
                     interruptedRun={interruptedByMessage[msg.id] ?? null}
                     onContinueInterruptedRun={onContinueInterruptedRun ? handleContinueInterruptedRun : undefined}
                     onSwitchBranch={handleSwitchBranch} onRetryWithModel={handleRetryWithModel}
                     onForkFromMessage={onForkFromMessage && handleForkFromMessage}
                     referenceOnly={referenceIds.has(msg.id)} onReturnToParent={onReturnToParent}
-                    onToggleMute={handleToggleMute} onPreviewArtifact={handlePreviewArtifact}
+                    onToggleMute={handleToggleMute}
+                    onDeleteMessage={onDeleteMessage ? handleDeleteMessage : undefined}
+                    isLeaf={msg.childrenIds.length === 0}
+                    onPreviewArtifact={handlePreviewArtifact}
                     onLocateMessage={handleLocateMessage} onMeasureHeight={handleMeasureHeight} />
                   {msg.id === referenceEnd && (
                     <p className="mt-2 border-t border-hairline pt-2 text-xs text-ink-secondary">{t("side.referenceEnd")}</p>

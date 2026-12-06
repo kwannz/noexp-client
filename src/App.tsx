@@ -52,8 +52,9 @@ import { usePendingAsks } from "@/features/ask/store";
 import { keepAttachmentCountsOf } from "@/features/chat/attachmentsAtReload";
 import { GroupMembersBar } from "@/features/chat/GroupMembersBar";
 import { GroupRoomModal } from "@/features/chat/GroupRoomModal";
-import { parseBotProfileMeta } from "@/features/chat/groupBotMeta";
+import { encodeBotProfileMeta, parseBotProfileMeta } from "@/features/chat/groupBotMeta";
 import { useGroupStore } from "@/features/chat/groupStore";
+import { videoStudioArtifact } from "@/features/preview/localVideo";
 import { mainConversations, selectChatDraft, useChatStore } from "@/features/chat/store";
 import { ComputerControlIndicator } from "@/features/computer/ComputerControlIndicator";
 import { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";
@@ -405,12 +406,23 @@ export function App() {
     onOpenSkillsDrawer: openSkillsFor,
     onOpenWorkflows: () => { useLayoutStore.getState().setTasksTab("workflows"); openTool("tasks"); },
   };
+  const activeGroupBots = useGroupStore((s) => (activeConvId ? s.groups[activeConvId]?.bots : undefined));
+  const activeGroupBotCount = Math.max(activeGroupBots?.length ?? 0, treeView?.conversation.groupBotCount ?? 0);
+  const isGroupRoom = activeGroupBotCount > 0;
   const welcome = showMainWelcome({
     tree: treeView, owner: activeConvId, ready: mainSelection.phase === "ready",
     running: activeConvId !== null && runningConversationIds.has(activeConvId),
     pendingApprovals, activeWorkflow: actions.activeWorkflow,
     toolsOpen: dockOpen, hasTurnError: hasActiveTurnError,
+    isGroupRoom, groupBotCount: activeGroupBotCount,
   });
+  const sidebarAccountSummary = useMemo(() => {
+    const status = account.status;
+    if (!status?.signedIn) return { signedIn: false, email: null, balanceLabel: null };
+    const usd = account.summary?.balance;
+    const balanceLabel = typeof usd === "number" && Number.isFinite(usd) ? `$${usd.toFixed(2)}` : null;
+    return { signedIn: true, email: status.suggestedDeviceName ?? null, balanceLabel };
+  }, [account.status, account.summary]);
 
   const handleCreateGroupRoom = useCallback(async (title: string, bots: GroupBot[]) => {
     const primaryModel = bots[0]?.modelId || activeModelId || undefined;
@@ -424,17 +436,45 @@ export function App() {
 
   const handleOpenBotHomeChat = useCallback(async (bot: GroupBot) => {
     const meta = parseBotProfileMeta(bot.role);
+    const existingHomeId = meta.homeConversationId?.trim();
+    if (existingHomeId) {
+      const known = conversations.some((item) => item.id === existingHomeId);
+      if (known) {
+        useLayoutStore.getState().setActivePage(null);
+        await actions.loadConversationTree(existingHomeId);
+        return;
+      }
+      try {
+        await ipc.getConversationTree(existingHomeId);
+        useLayoutStore.getState().setActivePage(null);
+        await actions.loadConversationTree(existingHomeId);
+        return;
+      } catch (err) {
+        logError("group", "bot_home_chat_missing", err);
+      }
+    }
     const conv = await ipc.createConversation({
       title: `${bot.name} · Home`,
       model: bot.modelId || activeModelId || undefined,
     });
+    if (activeConvId) {
+      const currentBots = useGroupStore.getState().groups[activeConvId]?.bots ?? [];
+      if (currentBots.some((item) => item.id === bot.id)) {
+        const nextBots = currentBots.map((item) => item.id === bot.id
+          ? { ...item, role: encodeBotProfileMeta({ ...parseBotProfileMeta(item.role), homeConversationId: conv.id }) }
+          : item);
+        try {
+          const saved = await ipc.saveGroupBots(activeConvId, nextBots);
+          useGroupStore.getState().patch(activeConvId, { bots: saved, loaded: true });
+        } catch (err) {
+          logError("group", "persist_bot_home_chat_failed", err);
+        }
+      }
+    }
     useLayoutStore.getState().setActivePage(null);
     await actions.refreshConversations();
     await actions.loadConversationTree(conv.id);
-    if (meta.specialty) {
-      updateDraft(conv.id, (d) => ({ text: d.text || "" }));
-    }
-  }, [activeModelId, actions, updateDraft]);
+  }, [activeConvId, activeModelId, actions, conversations]);
 
   const handleSelectMediaAction = useCallback((action: "image" | "video" | "slides") => {
     useLayoutStore.getState().setActivePage(null);
@@ -446,21 +486,27 @@ export function App() {
       return;
     }
     if (action === "video") {
-      setSplitTab("preview");
-      setSplitOpen(true);
-      updateDraft(activeConvId, (d) => ({ text: d.text.trim() ? d.text : "/video " }));
-      focusComposer();
+      void (async () => {
+        const targetId = activeConvId ?? await actions.handleNewChat();
+        if (!targetId) return;
+        setLocalPreview(null);
+        actions.handlePreviewArtifact(videoStudioArtifact(targetId, t("video.title")));
+      })();
       return;
     }
-    updateDraft(activeConvId, (d) => ({ text: d.text.trim() ? d.text : "/slide " }));
+    updateDraft(activeConvId, (d) => ({
+      text: d.text.trim() ? d.text : t("composer.commandSlides"),
+    }));
     focusComposer();
-  }, [activeConvId, focusComposer, handleSelectModel, models, setSplitOpen, setSplitTab, toggleModelPalette, updateDraft]);
+  }, [activeConvId, actions, focusComposer, handleSelectModel, models, t, toggleModelPalette, updateDraft]);
 
   const sidebarNode = !isCompactViewport && !sidebarOpen ? (
     <SidebarRail
       onExpand={() => setSidebarOpen(true)}
       onNewChat={() => { closeTool(); void actions.handleNewChat(); }}
+      onOpenSearch={openSearch}
       onCreateGroupRoom={() => { closeTool(); setGroupCreateOpen(true); }}
+      accountSummary={sidebarAccountSummary}
     />
   ) : (
     <Sidebar
@@ -472,7 +518,7 @@ export function App() {
           onFlipSide={isCompactViewport ? undefined : flipSidebarSide}
           onResetLayout={isCompactViewport ? undefined : resetLayout} />
       </>}
-      footer={<SidebarFooter beforeOpen={handOffSidebarFocus} />}
+      footer={<SidebarFooter beforeOpen={handOffSidebarFocus} accountSummary={sidebarAccountSummary} />}
       conversations={conversations} activeConversationId={activeConvId}
       runningConversationIds={runningConversationIds} approvalConversationIds={approvalConversationIds}
       searchQuery={searchQuery} onOpenSearch={openSearch}
@@ -505,17 +551,6 @@ export function App() {
           {treeView?.conversation.title || t("layout.chatPaneTitle")}
         </span>
       </WorkspacePanelHeader>}
-      <WorkspaceEnvironment welcome={welcome} onWorkspaceCreated={actions.handleWorkspaceCreated}
-        conversationId={activeConvId} workspaceRoot={actions.activeWorkspaceCwd}
-        folderPickerOpen={folderPickerOpen} onFolderPickerChange={setFolderPickerOpen}
-        onRequireConversation={async (forceNew = false) => forceNew ? await actions.handleNewChat(null, true) : activeConvId || await actions.handleNewChat()}
-        onWorkspaceChanged={(id) => void actions.loadConversationTree(id, false)}
-        onOpenPane={(tab) => { setSplitTab(tab); setSplitOpen(true); }}
-        onOpenFanout={() => setFanoutLauncherOpen(true)} onOpenForwardPreview={openForwardPreview} />
-      {!splitOpen && (
-        <FanoutComparisonBar conversationId={activeConvId} className="mx-3 mt-2"
-          onWorkspaceMutated={() => { if (activeConvId) void actions.loadConversationTree(activeConvId, false); }} />
-      )}
       {mainSelection.phase === "ready" && (
         <GroupMembersBar
           key={`group-${activeConvId ?? ""}`}
@@ -527,10 +562,24 @@ export function App() {
             updateDraft(activeConvId, (d) => ({ text: d.text ? `${d.text} @${name} ` : `@${name} ` }));
             focusComposer();
           }}
+          onRenameRoom={(title) => {
+            if (activeConvId) void actions.handleRenameConversation(activeConvId, title);
+          }}
           onDeleteGroupRoom={(id) => void actions.handleDeleteConversation(id)}
           onOpenBotHomeChat={(bot) => void handleOpenBotHomeChat(bot)}
           onBotsSaved={() => void actions.refreshConversations()}
         />
+      )}
+      <WorkspaceEnvironment welcome={welcome} onWorkspaceCreated={actions.handleWorkspaceCreated}
+        conversationId={activeConvId} workspaceRoot={actions.activeWorkspaceCwd}
+        folderPickerOpen={folderPickerOpen} onFolderPickerChange={setFolderPickerOpen}
+        onRequireConversation={async (forceNew = false) => forceNew ? await actions.handleNewChat(null, true) : activeConvId || await actions.handleNewChat()}
+        onWorkspaceChanged={(id) => void actions.loadConversationTree(id, false)}
+        onOpenPane={(tab) => { setSplitTab(tab); setSplitOpen(true); }}
+        onOpenFanout={() => setFanoutLauncherOpen(true)} onOpenForwardPreview={openForwardPreview} />
+      {!splitOpen && (
+        <FanoutComparisonBar conversationId={activeConvId} className="mx-3 mt-2"
+          onWorkspaceMutated={() => { if (activeConvId) void actions.loadConversationTree(activeConvId, false); }} />
       )}
       {mainSelection.phase === "loading" ? (
         <div role="status" className="flex flex-1 items-center justify-center text-sm text-ink-secondary">{t("common.loading")}</div>
@@ -546,9 +595,16 @@ export function App() {
       ) : (
         <ChatWorkspace key={`chat-${activeConvId ?? ""}`} {...commonChat} conversationId={activeConvId}
           onRunWorkflow={(id) => void actions.handleRunApprovedPlan(id).then((next) => { if (next === "review") commonChat.onOpenWorkflows(); })}
+          onMentionBot={(name) => {
+            updateDraft(activeConvId, (d) => ({ text: d.text ? `${d.text} @${name} ` : `@${name} ` }));
+            focusComposer();
+          }}
+          onOpenBotHomeChat={(bot) => void handleOpenBotHomeChat(bot)}
+          onManageGroupRoom={() => { if (activeConvId) useGroupStore.getState().patch(activeConvId, { editing: true }); }}
           welcomeActions={welcome ? () => (
             <WorkspaceHomeActions conversationId={activeConvId} bound={Boolean(actions.activeWorkspaceCwd)}
               account={account} config={config}
+              isGroupRoom={isGroupRoom} groupBotCount={activeGroupBotCount}
               activeSkill={presets.find((p) => p.id === (treeView?.conversation.skillId ?? selectedPresetId)) ?? null}
               onSaveConfig={actions.handleSaveConfig}
               onApplySkill={(skill) => void actions.handleSelectPreset(skill, activeConvId)}
@@ -649,6 +705,7 @@ export function App() {
               config={config} gatewayConnected={actions.gatewayConnected} resolvedTheme={resolvedTheme}
               onToggleQuickTheme={toggleQuickTheme} pendingApprovalCount={pendingApprovals.length} account={account}
               usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
+              isWelcomeHome={welcome} isGroupRoom={isGroupRoom}
               onSelectMediaAction={handleSelectMediaAction}
               onShowAsk={(id) => { closeTool(); void actions.loadConversationTree(id); setSplitOpen(true); }} />
             <div className={entityPageOpen ? "min-h-0 flex-1 overflow-hidden" : "hidden"}><EntityPages /></div>

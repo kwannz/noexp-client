@@ -65,30 +65,51 @@ test("[CREAO-ORCA-E2E] sidebar rooms, Orca group create/mention/delete, and 2-co
   await clickElement(page, "[data-testid=group-room-submit]");
   await until(() => js('!!document.querySelector("[data-testid=group-members-bar]")'), "group room opens with Orca header bar");
   assert.equal(await js('document.querySelectorAll("[data-testid=group-members-bar]").length'), 1, "exactly one GroupMembersBar renders without duplicate sibling-key zombies");
+  await until(() => js('!!document.querySelector("[data-testid=group-room-empty-state]")'), "empty group room renders dedicated Orca empty state");
+  assert.equal(await js('!!document.querySelector("main[data-workspace-home]")'), false, "empty group room hides Welcome Home");
   await until(() => js('document.querySelector("aside")?.textContent.includes("ai.noexp.net营销增长") && document.querySelector("aside")?.textContent.includes("2 位成员")'),
     "new group room appears in Sidebar Rooms section with 2 members");
 
-  // 3. Click member chip to insert @Leo into composer.
+  // 3. Click member chip to insert @Leo into composer, and verify "+ 新对话" works from an empty group room (no deadlock).
   await clickElement(page, '[data-testid="group-members-bar"] [data-testid^="group-member-"]');
   await until(() => js('document.querySelector(".workspace-composer textarea")?.value.includes("@Leo")'),
     "clicking member avatar chip inserts @Leo mention into composer");
+  await clickElement(page, 'aside button[aria-label="新对话"]');
+  await until(() => js('!document.querySelector("[data-testid=group-members-bar]") && !!document.querySelector("main[data-workspace-home]")'),
+    "clicking + New chat inside an empty group room opens a fresh direct chat instead of deadlocking");
+
+  // Re-open the group room and verify persistent Bot Home chat reuse.
+  await clickElement(page, '[data-testid^="sidebar-room-"]');
+  await until(() => js('!!document.querySelector("[data-testid=group-members-bar]")'), "group room re-opens");
+  await js(`(() => {
+    const btn = [...document.querySelectorAll('[data-testid="group-room-empty-state"] button')].find((b) => b.textContent?.includes("私聊"));
+    btn?.click();
+  })()`);
+  await until(() => js('document.querySelector("aside")?.textContent.includes("Leo · Home") && !document.querySelector("[data-testid=group-members-bar]")'),
+    "clicking Bot Home creates and opens Leo · Home");
+  const countAfterFirstHome = (await client.command("list_conversations", { query: null })).length;
+  await clickElement(page, '[data-testid^="sidebar-room-"]');
+  await until(() => js('!!document.querySelector("[data-testid=group-room-empty-state]")'), "group room re-opens again");
+  await js(`(() => {
+    const btn = [...document.querySelectorAll('[data-testid="group-room-empty-state"] button')].find((b) => b.textContent?.includes("私聊"));
+    btn?.click();
+  })()`);
+  await until(() => js('!document.querySelector("[data-testid=group-members-bar]")'), "Bot Home chat opens on second click");
+  const countAfterSecondHome = (await client.command("list_conversations", { query: null })).length;
+  assert.equal(countAfterSecondHome, countAfterFirstHome, "second Bot Home click reuses persistent homeConversationId without creating a duplicate");
 
   // 4. Delete group room from GroupMembersBar.
+  await clickElement(page, '[data-testid^="sidebar-room-"]');
+  await until(() => js('!!document.querySelector("[data-testid=group-delete-trigger]")'), "group room ready for delete");
   await clickElement(page, "[data-testid=group-delete-trigger]");
   await clickElement(page, "[data-testid=group-delete-confirm]");
   await until(() => js('!document.querySelector(\'[data-testid^="sidebar-room-"]\')'),
     "deleted group room disappears from Sidebar Rooms");
 
-  // 5. Open CREAO 2-column Skills Library, install starter template, then delete it via confirm modal.
+  // 5. Open CREAO 2-column Skills Library (trilingual auto-select, idempotent install, confirm delete).
   await clickElement(page, 'aside [data-tool-entry="skills"]');
-  await until(() => js('location.pathname === "/skills" && document.querySelector("[data-testid=entity-view]")?.textContent.includes("选择一个技能")'),
-    "2-column Skills Library renders CREAO empty detail prompt");
-  await js(`(() => {
-    const btn = [...document.querySelectorAll('[data-testid="entity-view"] button')].find((b) => b.textContent?.includes("Code Review & Risk Audit"));
-    btn?.click();
-  })()`);
-  await until(() => js('document.querySelector("[data-testid=entity-view]")?.textContent.includes("保存到我的技能")'),
-    "selecting a starter template shows detail preview and install button");
+  await until(() => js('location.pathname === "/skills" && document.querySelector("[data-testid=entity-view]")?.textContent.includes("代码审查与风险审计") && document.querySelector("[data-testid=entity-view]")?.textContent.includes("保存到我的技能")'),
+    "2-column Skills Library auto-selects first Chinese starter template on open");
   await js(`(() => {
     const btn = [...document.querySelectorAll('[data-testid="entity-view"] button')].find((b) => b.textContent?.includes("保存到我的技能"));
     btn?.click();

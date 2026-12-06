@@ -264,6 +264,10 @@ impl SqliteStore {
         self.with_read(|c| FEEDBACK_REPO.get(c, feedback_id))
     }
 
+    pub fn delete_feedback_report(&self, id: &str) -> AppResult<bool> {
+        self.with_conn(|c| FEEDBACK_REPO.delete(c, id))
+    }
+
     pub fn update_feedback_diagnostics(
         &self,
         feedback_id: &str,

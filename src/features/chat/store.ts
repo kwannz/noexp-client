@@ -66,6 +66,7 @@ export function shouldReuseEmptyConversation(
   requestedPresetId: string | null,
 ): boolean {
   if (!treeView) return false;
+  if (treeView.conversation.groupBotCount > 0) return false;
   if (treeView.conversation.workspaceRoot || treeView.conversation.worktreePath) return false;
   if (treeView.activePath.length > 0) return false;
   if (Object.keys(treeView.nodes).length > 0) return false;

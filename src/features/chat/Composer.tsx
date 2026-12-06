@@ -196,16 +196,15 @@ export function Composer({
       ];
     }
     const list: MentionItem[] = [
-      ...groupBots.map((bot): MentionItem => {
-        const meta = parseBotProfileMeta(bot.role);
-        const subtitle = meta.paused
-          ? `${t("group.pausedBadge")} · ${meta.specialty || bot.modelId}`
-          : (meta.specialty || bot.modelId);
-        return {
-          id: `member:${bot.id}`, group: "members", kind: "member", label: bot.name, subtitle,
-          badge: t("composer.mentionGroup.members"), roleToken: `@${bot.name}`,
-        };
-      }),
+      ...groupBots
+        .filter((bot) => !parseBotProfileMeta(bot.role).paused)
+        .map((bot): MentionItem => {
+          const meta = parseBotProfileMeta(bot.role);
+          return {
+            id: `member:${bot.id}`, group: "members", kind: "member", label: bot.name, subtitle: meta.specialty || bot.modelId,
+            badge: t("composer.mentionGroup.members"), roleToken: `@${bot.name}`,
+          };
+        }),
       ...M6_ROLE_CARDS.map((card): MentionItem => {
         const name = t(card.nameKey);
         return { id: `role:${card.roleId}`, group: "roles", kind: "role", label: name, subtitle: t(card.descKey), badge: t(card.capsKey), roleToken: formatAtomicRoleToken(name), target: { kind: "role", id: card.roleId } };
@@ -431,7 +430,7 @@ export function Composer({
             "workspace-composer-card relative rounded-composer bg-surface border shadow-composer dark:shadow-[0_14px_34px_-14px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(243,236,216,0.06)] transition-colors duration-fast",
             isDragOver
               ? "border-accent-warm ring-2 ring-accent-warm/25"
-              : "border-hairline focus-within:border-strong",
+              : "border-hairline focus-within:border-[#c8c3ba]",
           )}
         >
           {isDragOver && (
@@ -488,7 +487,7 @@ export function Composer({
             }}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
-            placeholder={t("chat.placeholder")}
+            placeholder={groupBots.length > 0 ? t("group.composerPlaceholder") : t("chat.placeholder")}
             className="w-full max-h-48 min-h-[3.25rem] overflow-y-auto bg-transparent px-4 pt-3.5 pb-1.5 text-sm leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none resize-none"
           />
 
@@ -557,7 +556,9 @@ export function Composer({
 
               <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-hairline shrink-0" />
 
-              <PermissionModePill mode={permissionMode} onChange={onChangePermissionMode} dismissSignal={dismissPopovers} />
+              <span className="[&_[data-permission-mode='yolo']]:bg-stone-100 [&_[data-permission-mode='yolo']]:text-stone-700 [&_[data-permission-mode='yolo']]:dark:bg-stone-800 [&_[data-permission-mode='yolo']]:dark:text-stone-200">
+                <PermissionModePill mode={permissionMode} onChange={onChangePermissionMode} dismissSignal={dismissPopovers} />
+              </span>
               {model?.kind === "image" ? (
                 <span data-testid="composer-image-mode-badge" className="inline-flex h-7 items-center rounded-lg bg-[var(--accent-cool-soft)] px-2 text-xs font-medium text-accent-cool">
                   {t("composer.imageModeBadge")}

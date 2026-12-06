@@ -58,12 +58,14 @@ pub(crate) struct GroupMemberTurnSpec {
     pub(crate) bot: GroupBot,
     pub(crate) session_path: PathBuf,
     pub(crate) prompt_text: String,
+    pub(crate) prompt_images: Vec<Value>,
     pub(crate) recall_query: String,
     pub(crate) append_system_prompts: Vec<String>,
     pub(crate) workspace_cwd: PathBuf,
     pub(crate) has_bound_workspace: bool,
     pub(crate) mode_override: Option<PermissionMode>,
     pub(crate) exclude_tools: Vec<String>,
+    pub(crate) allow_mcp: bool,
     pub(crate) cancel_rx: watch::Receiver<bool>,
 }
 
@@ -216,6 +218,10 @@ impl PiRuntime {
             PiSessionTarget::Ephemeral => None,
         };
         let has_bound_ws = ws_root.is_some();
+        let allow_mcp = match mode {
+            SubTurnMode::Ephemeral(_) => true,
+            SubTurnMode::Group(g, _) => g.allow_mcp,
+        };
         let (profile, launch) = self.build_pi_launch(PiLaunchOpts {
             cfg: &cfg,
             proxy,
@@ -228,15 +234,20 @@ impl PiRuntime {
             append_system_prompts: prompts.clone(),
             exclude_tools: exclude.clone(),
             skills: Vec::new(),
-            allow_mcp: true,
+            allow_mcp,
         })?;
 
+        let enabled_mcp = if allow_mcp {
+            profile.enabled_mcp_tools.as_slice()
+        } else {
+            &[]
+        };
         let (grant, proxy_lease, sideband_rx) = proxy.issue_scoped_run_grant(
             PiProxyRunSpec {
                 run_id: run_id.clone(),
                 conversation_id: conv_id.clone(),
                 prompt_cache_key: Some(conv_id.clone()),
-                declared_tools: active_declared_tools(&profile.enabled_mcp_tools, exclude),
+                declared_tools: active_declared_tools(enabled_mcp, exclude),
                 cancel_rx: Some(merged_cancel.clone()),
             },
             lane,
@@ -346,7 +357,12 @@ impl PiRuntime {
         acq.sequencer.emit_phase(RunPhase::Streaming, None);
         acq.lease
             .process()
-            .prompt(&spec.prompt_text, &[], None, Duration::from_secs(15))
+            .prompt(
+                &spec.prompt_text,
+                &spec.prompt_images,
+                None,
+                Duration::from_secs(15),
+            )
             .await?;
 
         let (cancelled, end_err) = acq.drive_loop(spec.cancel_rx, None, true).await?;

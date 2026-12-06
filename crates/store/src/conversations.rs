@@ -509,6 +509,18 @@ impl SqliteStore {
         })
     }
 
+    pub fn list_all_group_bot_palace_ids(&self) -> AppResult<std::collections::HashSet<String>> {
+        let ids = self.with_read(|c| {
+            query_vec(
+                c,
+                "SELECT DISTINCT palace_id FROM conversation_bots WHERE palace_id IS NOT NULL AND TRIM(palace_id) != ''",
+                [],
+                |r| r.col::<String>(0),
+            )
+        })?;
+        Ok(ids.into_iter().map(|id| id.trim().to_owned()).collect())
+    }
+
     pub fn save_group_bots(&self, conversation_id: &str, bots: &[GroupBot]) -> AppResult<()> {
         validate_group_bots(bots)?;
         self.in_tx(|tx| {

@@ -2,6 +2,12 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-07 CREAO-ORCA-UI-02
+
+- **P0 群聊与交互缺陷彻底清零**：空群聊房间隐藏 Welcome Home 并展示专属 Orca `GroupRoomEmptyState`（含成员卡、`@` 提及与 `私聊` 入口）；修复空群聊内点击 `+ 新对话` 死锁；Bot `私聊 (Home)` 持久化并复用 `homeConversationId` 避免重复建会话；顶栏「媒体」快捷动作改接真实 `videoStudioArtifact` 与非斜杠提示词；新建/删除成员或删除群聊自动清理孤儿 `EmbeddedSqlite` 记忆宫殿并清理前端群聊缓存。
+- **Orca 群聊能力与全实体删除闭环**：后端 `crates/app/src/pi/{group,turn_sub}.rs` 接入真实角色 `l3_prompt` 与 `allowed_tools`、成员自定义 `system_prompt`、单成员 `allow_mcp` 开关与群聊附件（图片/文本）透传；前端新增可复用 Bot 资料库、`Leo`/`Nova` 唯一缩写默认成员、房间重命名与 0 成员保存拦截、暂停成员 `@` 过滤与默认发言人过滤、多 Bot 并行流式渲染、消息叶节点删除（`delete_message_node`）及反馈/定时任务/规则统一确认删除闭环（`delete_feedback_report`）。
+- **CREAO 1:1 视觉与技能库精修**：统一炭黑主 CTA、单边框 24px 首页输入框并与下方卡片等宽对齐、精简单行账号条与可折叠本机能力状态条、移除未登录态与绿点连接态冲突、50px 窄栏反白品牌徽标与搜索/账号入口、侧栏底栏展示真实 NOEXP 账号摘要；技能库支持三语内置模板、打开自动选中首项、幂等安装与隐藏/恢复开关。
+
 ## [v0.1.0] - 2026-12-06 CREAO-ORCA-UI-01
 
 - **CREAO 1:1 界面与双栏技能库对齐**：侧栏新增「更多」浮层菜单与固定底部栏避免裁切，50px 图标栏与顶栏补齐「媒体」快捷入口及未登录态胶囊；欢迎页升级为 24px 圆角白卡输入框与 4 列 CREAO 能力展示卡；`/skills` 升级为双栏主从布局，内置 6 套内存模板支持一键预览、安装与在对话中试用，`/apps` 角色页补齐来源标签与搜索筛选。

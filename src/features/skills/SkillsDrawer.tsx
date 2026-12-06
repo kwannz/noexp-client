@@ -1,18 +1,20 @@
 /**
- * 职责：CREAO 1:1 双栏主从式技能库管理页面（左侧分组检索与快捷删除，右侧详情预览、在对话中试用、模板一键安装、编辑与确认删除）。
+ * 职责：CREAO 1:1 双栏主从式技能库管理页面（三语内置模板、进入自动选中首项、幂等安装判重、模板隐藏与恢复、木炭黑主 CTA、编辑与确认删除）。
  * 边界与依赖：复用 `@/ui/EntityDrawer`、`@/ui/EntityView`，数据源自 `@/core/skillsCatalog`、`./store` 与 `./skillTemplates`，零跨 `features/` 依赖。
- * 核心不变量/约束：零 `as` 类型断言；内置模板不写入初始 SQLite，安装后才持久化且支持自由编辑与确认删除。
+ * 核心不变量/约束：零 `as` 类型断言；内置模板不写入初始 SQLite，安装后才持久化且同模板绝不重复创建副本。
  */
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Copy, Download, FileText, ListChecks, Pencil, Play, Plus, Search, Sparkles, Trash2, Upload } from "lucide-react";
+import { BookOpen, Check, Copy, Download, Eye, EyeOff, FileText, ListChecks, Pencil, Play, Plus, RotateCcw, Search, Sparkles, Trash2, Upload } from "lucide-react";
 import type { Skill } from "@/core/bindings";
 import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
 import { useI18n } from "@/core/i18n";
+import { logWarn } from "@/core/log";
 import { normalizeEntityTag } from "@/core/skillHelpers";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { triggerTextDownload } from "@/ui/download";
 import { ConfirmDeleteModal, TagListInput } from "@/ui/EntityDrawer";
 import { EntityView } from "@/ui/EntityView";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
@@ -20,7 +22,10 @@ import {
   EDITABLE_SKILL_CATEGORIES, exportSkillsToJson, exportSkillsToMarkdown,
   filterSkills, isSkillCategory, SKILL_CATEGORIES, validateSkillDraft,
 } from "@/features/skills/skillLogic";
-import { STARTER_SKILL_TEMPLATES, templateToSkill, type SkillTemplate } from "@/features/skills/skillTemplates";
+import {
+  findInstalledSkillForTemplate, getStarterSkillTemplates, STARTER_SKILL_TEMPLATES,
+  templateToSkill, type SkillTemplate,
+} from "@/features/skills/skillTemplates";
 import { useSkillsStore } from "@/features/skills/store";
 
 export interface SkillsDrawerProps {
@@ -33,10 +38,48 @@ export interface SkillsDrawerProps {
 type SourceTab = "all" | "mine" | "templates";
 type SelectedItem = { kind: "skill"; id: string } | { kind: "template"; id: string } | null;
 
-const INPUT = "h-8 w-full rounded-lg border border-hairline bg-elevated px-2.5 text-xs text-ink-primary focus:border-accent-warm focus:outline-none";
+const HIDDEN_TEMPLATES_KEY = "noexp-hidden-starter-templates";
+const INPUT = "h-8 w-full rounded-lg border border-[#e5e2dc] dark:border-hairline bg-canvas px-2.5 text-xs text-ink-primary focus:border-strong focus:outline-none";
+const CHARCOAL_XS = cn(
+  "inline-flex items-center justify-center gap-1.5 h-6 px-2.5 rounded-md bg-[#1f1f1f] text-white text-[11px] font-medium hover:bg-[#333333] active:scale-[0.98] duration-fast disabled:pointer-events-none disabled:opacity-45 select-none dark:bg-primary dark:text-primary-ink",
+  PRESS_TRANSITION,
+);
+const CHARCOAL_SM = cn(
+  "inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-md bg-[#1f1f1f] text-white text-xs font-medium hover:bg-[#333333] active:scale-[0.98] duration-fast disabled:pointer-events-none disabled:opacity-45 select-none dark:bg-primary dark:text-primary-ink",
+  PRESS_TRANSITION,
+);
+
+function readHiddenTemplateIds(): string[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(HIDDEN_TEMPLATES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function writeHiddenTemplateIds(ids: readonly string[]): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(HIDDEN_TEMPLATES_KEY, JSON.stringify(ids));
+    }
+  } catch (err) {
+    logWarn("skills", "hidden_templates_save_failed", err);
+  }
+}
+
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
+}
 
 export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill }: SkillsDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const skills = useSkillsCatalog((s) => s.skills);
   const {
     loading, saving, error, notice, categoryFilter, tagFilter, searchQuery,
@@ -53,8 +96,20 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
   const [formError, setFormError] = useState<string | null>(null);
   const [showImportExport, setShowImportExport] = useState(false);
   const [importText, setImportText] = useState("");
+  const [hiddenTemplateIds, setHiddenTemplateIds] = useState<string[]>(() => readHiddenTemplateIds());
 
   useEffect(() => { if (open) clearFeedback(); }, [open, clearFeedback]);
+
+  const localizedTemplates = useMemo(() => {
+    const list = getStarterSkillTemplates(locale);
+    return list.length > 0 ? list : STARTER_SKILL_TEMPLATES;
+  }, [locale]);
+
+  const hiddenSet = useMemo(() => new Set(hiddenTemplateIds), [hiddenTemplateIds]);
+  const visibleTemplates = useMemo(
+    () => localizedTemplates.filter((tpl) => !hiddenSet.has(tpl.templateId)),
+    [localizedTemplates, hiddenSet],
+  );
 
   const allTags = useMemo(() => collectAllSkillTags(skills), [skills]);
   const filteredSkills = useMemo(
@@ -63,19 +118,67 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
   );
   const filteredTemplates = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return STARTER_SKILL_TEMPLATES.filter((tpl) => {
+    return visibleTemplates.filter((tpl) => {
       if (categoryFilter !== "all" && tpl.category !== categoryFilter) return false;
       if (!q) return true;
       return tpl.title.toLowerCase().includes(q)
         || tpl.subtitle.toLowerCase().includes(q)
         || tpl.tags.some((tag) => tag.toLowerCase().includes(q));
     });
-  }, [categoryFilter, searchQuery]);
+  }, [visibleTemplates, categoryFilter, searchQuery]);
 
   const selectedSkill = selected?.kind === "skill" ? skills.find((s) => s.id === selected.id) ?? null : null;
   const selectedTemplate = selected?.kind === "template"
-    ? STARTER_SKILL_TEMPLATES.find((tpl) => tpl.templateId === selected.id) ?? null
+    ? visibleTemplates.find((tpl) => tpl.templateId === selected.id) ?? null
     : null;
+  const selectedTemplateInstalledSkill = selectedTemplate
+    ? findInstalledSkillForTemplate(skills, selectedTemplate.templateId)
+    : null;
+
+  // Auto-select the first available skill or starter template on open so the right detail pane is never blank.
+  useEffect(() => {
+    if (!open || editingDraft !== null) return;
+    if (selected?.kind === "skill" && skills.some((s) => s.id === selected.id)) return;
+    if (selected?.kind === "template" && visibleTemplates.some((tpl) => tpl.templateId === selected.id)) return;
+    if (activeSkillId && skills.some((s) => s.id === activeSkillId)) {
+      setSelected({ kind: "skill", id: activeSkillId });
+      return;
+    }
+    if (filteredSkills.length > 0) {
+      setSelected({ kind: "skill", id: filteredSkills[0].id });
+      return;
+    }
+    if (filteredTemplates.length > 0) {
+      setSelected({ kind: "template", id: filteredTemplates[0].templateId });
+      return;
+    }
+    if (skills.length > 0) {
+      setSelected({ kind: "skill", id: skills[0].id });
+      return;
+    }
+    if (visibleTemplates.length > 0) {
+      setSelected({ kind: "template", id: visibleTemplates[0].templateId });
+      return;
+    }
+    setSelected(null);
+  }, [open, editingDraft, selected, activeSkillId, skills, visibleTemplates, filteredSkills, filteredTemplates]);
+
+  const hideTemplate = (templateId: string) => {
+    setHiddenTemplateIds((prev) => {
+      if (prev.includes(templateId)) return prev;
+      const next = [...prev, templateId];
+      writeHiddenTemplateIds(next);
+      return next;
+    });
+    if (selected?.kind === "template" && selected.id === templateId) {
+      setSelected(null);
+    }
+  };
+
+  const restoreAllTemplates = () => {
+    setHiddenTemplateIds([]);
+    writeHiddenTemplateIds([]);
+  };
 
   const openEditor = (preset: Skill, creating: boolean) => {
     setEditingDraft({ ...preset, tags: [...preset.tags] });
@@ -104,6 +207,15 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
   };
 
   const handleInstallTemplate = async (tpl: SkillTemplate, alsoApply: boolean) => {
+    const existing = findInstalledSkillForTemplate(skills, tpl.templateId);
+    if (existing) {
+      setSelected({ kind: "skill", id: existing.id });
+      if (alsoApply && onApplySkill) {
+        onApplySkill(existing);
+        onClose();
+      }
+      return;
+    }
     const next = templateToSkill(tpl);
     if (await saveSkill(next)) {
       setSelected({ kind: "skill", id: next.id });
@@ -133,6 +245,21 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
 
   const showMine = sourceTab === "all" || sourceTab === "mine";
   const showTemplates = sourceTab === "all" || sourceTab === "templates";
+  const sourceTabs: ReadonlyArray<readonly [SourceTab, string]> = [
+    ["all", t("skills.tabAll")],
+    ["mine", t("skills.tabMine", { count: skills.length })],
+    ["templates", t("skills.tabTemplates", { count: visibleTemplates.length })],
+  ];
+
+  const installedLabel = tr(locale, "Installed", "已安装", "已安裝");
+  const viewLabel = tr(locale, "View", "查看", "檢視");
+  const hideTemplateLabel = tr(locale, "Hide template", "隐藏模板", "隱藏範本");
+  const restoreTemplatesLabel = tr(
+    locale,
+    `Restore hidden (${hiddenTemplateIds.length})`,
+    `恢复已隐藏 (${hiddenTemplateIds.length})`,
+    `恢復已隱藏 (${hiddenTemplateIds.length})`,
+  );
 
   return (
     <EntityView open={open} onClose={onClose} title={t("skills.title")} subtitle={t("skills.subtitle")}
@@ -142,13 +269,13 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
           <Button size="xs" variant="outline" onClick={() => setShowImportExport((v) => !v)}>
             <Upload className="h-3 w-3" />{t("skills.importExport")}
           </Button>
-          <Button size="xs" variant="accent" onClick={() => openEditor(createBlankSkillDraft(), true)}>
+          <button type="button" className={CHARCOAL_XS} onClick={() => openEditor(createBlankSkillDraft(), true)}>
             <Plus className="h-3 w-3" />{t("skills.newSkill")}
-          </Button>
+          </button>
         </>
       }>
       {showImportExport && (
-        <div className="rounded-xl border border-hairline bg-surface p-3 space-y-2.5 text-xs">
+        <div className="rounded-2xl border border-[#e8e5df] dark:border-hairline bg-surface p-3.5 space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="xs" variant="outline" disabled={skills.length === 0}
               onClick={() => triggerTextDownload(exportSkillsToJson(skills), "noexp-skills.json", "application/json;charset=utf-8")}>
@@ -163,19 +290,19 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
             <label htmlFor="skills-import-textarea" className="font-medium text-ink-primary">{t("skills.importLabel")}</label>
             <textarea id="skills-import-textarea" rows={4} value={importText} onChange={(e) => setImportText(e.target.value)}
               placeholder={t("skills.importPlaceholder")}
-              className="w-full rounded-lg border border-hairline bg-canvas p-2 font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none" />
+              className="w-full rounded-lg border border-[#e5e2dc] dark:border-hairline bg-canvas p-2 font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none" />
             <div className="flex justify-end gap-1.5">
               <Button size="xs" variant="ghost" onClick={() => setShowImportExport(false)}>{t("common.cancel")}</Button>
-              <Button size="xs" variant="accent" disabled={saving || !importText.trim()} onClick={() => void handleImport()}>{t("skills.importAction")}</Button>
+              <button type="button" className={CHARCOAL_XS} disabled={saving || !importText.trim()} onClick={() => void handleImport()}>{t("skills.importAction")}</button>
             </div>
           </div>
         </div>
       )}
 
       {editingDraft ? (
-        <div className="rounded-xl border border-accent-warm/35 bg-surface p-4 space-y-3 text-xs">
+        <div className="rounded-2xl border border-[#e8e5df] dark:border-hairline bg-surface p-5 space-y-3.5 text-xs">
           <div className="font-semibold text-sm text-ink-primary">{t(isNewDraft ? "skills.editorNewTitle" : "skills.editorEditTitle")}</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="space-y-1"><span className="text-ink-secondary">{t("skills.fieldTitle")}</span><input type="text" value={editingDraft.title} onChange={(e) => setEditingDraft({ ...editingDraft, title: e.target.value })} className={INPUT} /></label>
             <label className="space-y-1"><span className="text-ink-secondary">{t("skills.fieldSubtitle")}</span><input type="text" value={editingDraft.subtitle} onChange={(e) => setEditingDraft({ ...editingDraft, subtitle: e.target.value })} className={INPUT} /></label>
             <label className="space-y-1">
@@ -200,31 +327,27 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
           <label className="block space-y-1">
             <span className="text-ink-secondary">{t("skills.fieldChecklist")}</span>
             <textarea rows={3} value={checklistText} onChange={(e) => setChecklistText(e.target.value)}
-              className="w-full rounded-lg border border-hairline bg-elevated p-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none" />
+              className="w-full rounded-lg border border-[#e5e2dc] dark:border-hairline bg-canvas p-2.5 text-xs text-ink-primary focus:border-strong focus:outline-none" />
           </label>
           <label className="block space-y-1">
             <span className="text-ink-secondary">{t("skills.fieldPrompt")}</span>
             <textarea rows={6} value={editingDraft.systemPrompt} onChange={(e) => setEditingDraft({ ...editingDraft, systemPrompt: e.target.value })}
-              className="w-full rounded-lg border border-hairline bg-elevated p-2 font-mono text-[11.5px] text-ink-primary focus:border-accent-warm focus:outline-none" />
+              className="w-full rounded-lg border border-[#e5e2dc] dark:border-hairline bg-canvas p-2.5 font-mono text-[11.5px] text-ink-primary focus:border-strong focus:outline-none" />
           </label>
-          <div className="flex justify-end gap-1.5 pt-1">
+          <div className="flex justify-end gap-2 pt-1">
             <Button size="sm" variant="ghost" onClick={() => { setEditingDraft(null); setFormError(null); }}>{t("common.cancel")}</Button>
-            <Button size="sm" variant="accent" disabled={saving} onClick={() => void handleSaveDraft()}>{t("skills.saveButton")}</Button>
+            <button type="button" className={CHARCOAL_SM} disabled={saving} onClick={() => void handleSaveDraft()}>{t("skills.saveButton")}</button>
           </div>
         </div>
       ) : (
-        <div className="space-y-3">
-          {/* CREAO-style source tabs + category pills */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
+        <div className="flex flex-col gap-3.5">
+          {/* CREAO-style source tabs + monochrome category pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
             <div role="tablist" aria-label={t("skills.title")} className="flex items-center gap-1">
-              {([
-                ["all", t("skills.tabAll")],
-                ["mine", t("skills.tabMine", { count: skills.length })],
-                ["templates", t("skills.tabTemplates", { count: STARTER_SKILL_TEMPLATES.length })],
-              ] as const).map(([id, label]) => (
+              {sourceTabs.map(([id, label]) => (
                 <button key={id} type="button" role="tab" aria-selected={sourceTab === id} onClick={() => setSourceTab(id)}
                   className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    "rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
                     sourceTab === id ? "bg-sidebar-active text-ink-primary" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
                   )}>
                   {label}
@@ -235,8 +358,10 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
               {SKILL_CATEGORIES.map((cat) => (
                 <button key={cat} type="button" onClick={() => setCategoryFilter(cat)}
                   className={cn(
-                    "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
-                    categoryFilter === cat ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-accent-warm font-medium" : "border-hairline bg-surface text-ink-secondary hover:text-ink-primary",
+                    "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                    categoryFilter === cat
+                      ? "border-[#1f1f1f] bg-[#1f1f1f] text-white font-medium dark:border-primary dark:bg-primary dark:text-primary-ink"
+                      : "border-[#e8e5df] dark:border-hairline bg-surface text-ink-secondary hover:text-ink-primary",
                   )}>
                   {t(`skills.category.${cat}`)}
                 </button>
@@ -244,22 +369,24 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
             </div>
           </div>
 
-          {/* CREAO 2-column Master-Detail Layout */}
-          <div className="grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] gap-4 min-h-[420px]">
-            <div className="rounded-xl border border-hairline bg-surface p-2.5 flex flex-col gap-2.5">
-              <div className="relative">
+          {/* CREAO 2-column full-height Master-Detail Layout */}
+          <div className="grid grid-cols-1 md:grid-cols-[272px_minmax(0,1fr)] gap-4 md:h-[calc(100dvh-236px)] md:min-h-[460px]">
+            <div className="rounded-2xl border border-[#e8e5df] dark:border-hairline bg-surface p-3 flex flex-col gap-2.5 min-h-0 overflow-hidden">
+              <div className="relative shrink-0">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-muted" />
                 <input type="search" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t("skills.searchPlaceholder")}
-                  className="h-8 w-full rounded-lg border border-hairline bg-canvas pl-8 pr-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none" />
+                  className="h-8 w-full rounded-lg border border-[#e5e2dc] dark:border-hairline bg-canvas pl-8 pr-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none" />
               </div>
               {allTags.length > 0 && (
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1 shrink-0">
                   {allTags.map((tag) => (
                     <button key={tag} type="button" onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
                       className={cn(
                         "rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
-                        tagFilter === tag ? "border-accent-cool/50 bg-[var(--accent-cool-soft)] text-accent-cool" : "border-hairline bg-canvas text-ink-muted hover:text-ink-primary",
+                        tagFilter === tag
+                          ? "border-[#1f1f1f] bg-[#1f1f1f] text-white dark:border-primary dark:bg-primary dark:text-primary-ink"
+                          : "border-hairline bg-canvas text-ink-muted hover:text-ink-primary",
                       )}>
                       #{tag}
                     </button>
@@ -267,7 +394,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
+              <div className="min-h-0 flex-1 overflow-y-auto space-y-3 pr-0.5">
                 {showMine && (
                   <div className="space-y-1">
                     <div className="px-1.5 text-[11px] font-medium text-ink-muted">{t("skills.groupMine", { count: filteredSkills.length })}</div>
@@ -285,7 +412,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                             )}>
                             <button type="button" onClick={() => setSelected({ kind: "skill", id: skill.id })}
                               className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                              <Sparkles className={cn("h-3.5 w-3.5 shrink-0", isApplied ? "text-accent-warm" : "text-ink-muted")} />
+                              <Sparkles className={cn("h-3.5 w-3.5 shrink-0", isApplied ? "text-ink-primary" : "text-ink-muted")} />
                               <span className="truncate">{skill.title}</span>
                             </button>
                             <button type="button" disabled={saving} aria-label={t("common.delete")} title={t("common.delete")}
@@ -302,18 +429,47 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
 
                 {showTemplates && (
                   <div className="space-y-1">
-                    <div className="px-1.5 text-[11px] font-medium text-ink-muted">{t("skills.groupTemplates", { count: filteredTemplates.length })}</div>
+                    <div className="flex items-center justify-between gap-1 px-1.5">
+                      <span className="text-[11px] font-medium text-ink-muted">{t("skills.groupTemplates", { count: filteredTemplates.length })}</span>
+                      {hiddenTemplateIds.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="skills-restore-templates"
+                          onClick={restoreAllTemplates}
+                          className="inline-flex items-center gap-1 text-[10.5px] text-ink-muted hover:text-ink-primary"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>{restoreTemplatesLabel}</span>
+                        </button>
+                      )}
+                    </div>
                     {filteredTemplates.map((tpl) => {
                       const isSel = selected?.kind === "template" && selected.id === tpl.templateId;
+                      const isInstalled = findInstalledSkillForTemplate(skills, tpl.templateId) !== null;
                       return (
-                        <button key={tpl.templateId} type="button" onClick={() => setSelected({ kind: "template", id: tpl.templateId })}
+                        <div key={tpl.templateId} data-template-id={tpl.templateId}
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                            "group flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors",
                             isSel ? "bg-sidebar-active text-ink-primary font-medium" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
                           )}>
-                          <BookOpen className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-                          <span className="truncate">{tpl.title}</span>
-                        </button>
+                          <button type="button" onClick={() => setSelected({ kind: "template", id: tpl.templateId })}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                            <BookOpen className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                            <span className="truncate flex-1">{tpl.title}</span>
+                            {isInstalled && (
+                              <span className="shrink-0 rounded bg-subtle px-1.5 py-0.5 text-[10px] font-normal text-ink-muted">{installedLabel}</span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={hideTemplateLabel}
+                            title={hideTemplateLabel}
+                            onClick={(e) => { e.stopPropagation(); hideTemplate(tpl.templateId); }}
+                            className="p-1 rounded opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-subtle text-ink-muted hover:text-ink-primary transition-opacity"
+                          >
+                            <EyeOff className="h-3 w-3" />
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -321,25 +477,25 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
               </div>
             </div>
 
-            <div className="rounded-xl border border-hairline bg-surface p-5 flex flex-col">
+            <div className="rounded-2xl border border-[#e8e5df] dark:border-hairline bg-surface p-5 flex flex-col min-h-0 overflow-y-auto">
               {selectedSkill ? (
                 <div className="space-y-4 text-xs">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3.5">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Sparkles className="h-4 w-4 text-accent-warm shrink-0" />
+                        <Sparkles className="h-4 w-4 text-neutral-700 dark:text-ink-secondary shrink-0" />
                         <h3 className="text-base font-semibold text-ink-primary">{selectedSkill.title}</h3>
-                        <Badge variant="cool">{t(`skills.category.${selectedSkill.category}`)}</Badge>
+                        <Badge variant="neutral">{t(`skills.category.${selectedSkill.category}`)}</Badge>
                         <Badge variant="neutral">v{selectedSkill.version}</Badge>
                         {selectedSkill.recommendedRole && <Badge variant="emerald">{t("skills.recommendedRole", { role: selectedSkill.recommendedRole })}</Badge>}
                       </div>
-                      {selectedSkill.subtitle && <p className="text-ink-secondary">{selectedSkill.subtitle}</p>}
+                      {selectedSkill.subtitle && <p className="text-ink-secondary leading-relaxed">{selectedSkill.subtitle}</p>}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {onApplySkill && (
-                        <Button size="xs" variant="accent" onClick={() => { onApplySkill(selectedSkill); onClose(); }}>
+                        <button type="button" className={CHARCOAL_XS} onClick={() => { onApplySkill(selectedSkill); onClose(); }}>
                           <Play className="h-3 w-3" />{t("skills.tryInChat")}
-                        </Button>
+                        </button>
                       )}
                       <Button size="xs" variant="outline" onClick={() => openEditor(selectedSkill, false)}><Pencil className="h-3 w-3" />{t("common.edit")}</Button>
                       <Button size="xs" variant="ghost" onClick={() => openEditor(duplicateSkillAsCustom(selectedSkill), true)}><Copy className="h-3 w-3" />{t("skills.duplicateButton")}</Button>
@@ -350,8 +506,8 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                   </div>
                   {selectedSkill.tags.length > 0 && <div className="flex flex-wrap gap-1">{selectedSkill.tags.map((tag) => <Badge key={tag} variant="neutral">#{tag}</Badge>)}</div>}
                   {selectedSkill.checklist.length > 0 && (
-                    <div className="rounded-lg border border-hairline bg-canvas/70 p-3 space-y-1">
-                      <div className="flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+                    <div className="rounded-xl border border-[#e8e5df] dark:border-hairline bg-[#faf9f7] dark:bg-canvas/70 p-3.5 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
                         <ListChecks className="h-3.5 w-3.5" /><span>{t("skills.checklistTitle", { count: selectedSkill.checklist.length })}</span>
                       </div>
                       <ul className="list-disc pl-4 text-xs text-ink-secondary space-y-1">
@@ -361,33 +517,52 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                   )}
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">SKILL.md</div>
-                    <pre className="whitespace-pre-wrap rounded-lg border border-hairline bg-canvas p-3 font-mono text-[11.5px] leading-relaxed text-ink-primary">{selectedSkill.systemPrompt}</pre>
+                    <pre className="whitespace-pre-wrap rounded-xl border border-[#e8e5df] dark:border-hairline bg-[#faf9f7] dark:bg-canvas p-3.5 font-mono text-[11.5px] leading-relaxed text-ink-primary">{selectedSkill.systemPrompt}</pre>
                   </div>
                 </div>
               ) : selectedTemplate ? (
                 <div className="space-y-4 text-xs">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3.5">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <BookOpen className="h-4 w-4 text-accent-cool shrink-0" />
+                        <BookOpen className="h-4 w-4 text-neutral-600 dark:text-ink-muted shrink-0" />
                         <h3 className="text-base font-semibold text-ink-primary">{selectedTemplate.title}</h3>
-                        <Badge variant="cool">{t(`skills.category.${selectedTemplate.category}`)}</Badge>
+                        <Badge variant="neutral">{t(`skills.category.${selectedTemplate.category}`)}</Badge>
                         <Badge variant="neutral">v{selectedTemplate.version}</Badge>
+                        {selectedTemplateInstalledSkill && (
+                          <Badge variant="emerald" data-testid="skills-template-installed-badge">
+                            <Check className="h-2.5 w-2.5" />{installedLabel}
+                          </Badge>
+                        )}
                       </div>
-                      <p className="text-ink-secondary">{selectedTemplate.subtitle}</p>
+                      <p className="text-ink-secondary leading-relaxed">{selectedTemplate.subtitle}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Button size="xs" variant="accent" disabled={saving} onClick={() => void handleInstallTemplate(selectedTemplate, true)}>
+                      <button type="button" className={CHARCOAL_XS} disabled={saving} onClick={() => void handleInstallTemplate(selectedTemplate, true)}>
                         <Play className="h-3 w-3" />{t("skills.tryInChat")}
-                      </Button>
-                      <Button size="xs" variant="outline" disabled={saving} onClick={() => void handleInstallTemplate(selectedTemplate, false)}>
-                        <Plus className="h-3 w-3" />{t("skills.installTemplate")}
+                      </button>
+                      {selectedTemplateInstalledSkill ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          data-testid="skills-template-view-installed"
+                          onClick={() => setSelected({ kind: "skill", id: selectedTemplateInstalledSkill.id })}
+                        >
+                          <Eye className="h-3 w-3" />{viewLabel}
+                        </Button>
+                      ) : (
+                        <Button size="xs" variant="outline" disabled={saving} onClick={() => void handleInstallTemplate(selectedTemplate, false)}>
+                          <Plus className="h-3 w-3" />{t("skills.installTemplate")}
+                        </Button>
+                      )}
+                      <Button size="xs" variant="ghost" onClick={() => hideTemplate(selectedTemplate.templateId)} title={hideTemplateLabel}>
+                        <EyeOff className="h-3 w-3" />
                       </Button>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1">{selectedTemplate.tags.map((tag) => <Badge key={tag} variant="neutral">#{tag}</Badge>)}</div>
-                  <div className="rounded-lg border border-hairline bg-canvas/70 p-3 space-y-1">
-                    <div className="flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+                  <div className="rounded-xl border border-[#e8e5df] dark:border-hairline bg-[#faf9f7] dark:bg-canvas/70 p-3.5 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
                       <ListChecks className="h-3.5 w-3.5" /><span>{t("skills.checklistTitle", { count: selectedTemplate.checklist.length })}</span>
                     </div>
                     <ul className="list-disc pl-4 text-xs text-ink-secondary space-y-1">
@@ -396,7 +571,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                   </div>
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">SKILL.md</div>
-                    <pre className="whitespace-pre-wrap rounded-lg border border-hairline bg-canvas p-3 font-mono text-[11.5px] leading-relaxed text-ink-primary">{selectedTemplate.systemPrompt}</pre>
+                    <pre className="whitespace-pre-wrap rounded-xl border border-[#e8e5df] dark:border-hairline bg-[#faf9f7] dark:bg-canvas p-3.5 font-mono text-[11.5px] leading-relaxed text-ink-primary">{selectedTemplate.systemPrompt}</pre>
                   </div>
                 </div>
               ) : (
@@ -406,6 +581,11 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                   </div>
                   <h3 className="text-sm font-medium text-ink-primary">{t("skills.selectPromptTitle")}</h3>
                   <p className="text-xs text-ink-secondary">{t("skills.selectPromptDesc")}</p>
+                  {hiddenTemplateIds.length > 0 && (
+                    <Button size="xs" variant="outline" onClick={restoreAllTemplates} className="mt-1">
+                      <RotateCcw className="h-3 w-3" />{restoreTemplatesLabel}
+                    </Button>
+                  )}
                 </div>
               )}
             </div>

@@ -13,7 +13,7 @@ import { logWarn } from "@/core/log";
 import { normalizeEntityTag } from "@/core/skillHelpers";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
-import { EntityDrawer, TagListInput } from "@/ui/EntityDrawer";
+import { ConfirmDeleteModal, EntityDrawer, TagListInput } from "@/ui/EntityDrawer";
 import { Badge, Button, Switch } from "@/ui/primitives";
 import {
   createBlankScheduleJob, createScheduleFromRequest, CRON_PRESETS, exportScheduleDefinition,
@@ -60,6 +60,7 @@ export function SchedulesDrawer({
   const [onceAt, setOnceAt] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [expandedHistoryJobId, setExpandedHistoryJobId] = useState<string | null>(null);
+  const [pendingDeleteJob, setPendingDeleteJob] = useState<ScheduleJob | null>(null);
 
   const cronValidation = useMemo(() => validateCronExpr(cronExpr), [cronExpr]);
   const requests = useMemo(() => listReusableRequests(activeTree, activeConversationId), [activeTree, activeConversationId]);
@@ -355,7 +356,7 @@ export function SchedulesDrawer({
                       <History className="h-3 w-3" />
                     </Button>
                     <Button size="xs" variant="ghost" onClick={() => openEditor(job)}><Pencil className="h-3 w-3" />{t("common.edit")}</Button>
-                    <Button size="xs" variant="ghost" disabled={saving} onClick={() => void deleteJob(job.id)}>
+                    <Button size="xs" variant="ghost" disabled={saving} onClick={() => setPendingDeleteJob(job)}>
                       <Trash2 className="h-3 w-3 text-accent-rose" />{t("common.delete")}
                     </Button>
                   </div>
@@ -390,6 +391,19 @@ export function SchedulesDrawer({
           })}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={pendingDeleteJob !== null}
+        title={t("common.delete")}
+        description={pendingDeleteJob?.name}
+        busy={saving}
+        onCancel={() => setPendingDeleteJob(null)}
+        onConfirm={() => {
+          const target = pendingDeleteJob;
+          if (!target) return;
+          void deleteJob(target.id).finally(() => setPendingDeleteJob(null));
+        }}
+      />
     </EntityDrawer>
   );
 }

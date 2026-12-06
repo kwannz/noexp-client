@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::types::{ReasoningEffort, TokenUsage};
+use crate::types::{Attachment, ReasoningEffort, TokenUsage};
 
 const BOT_META_PREFIX: &str = "{\"$bot\":1,";
 
@@ -20,6 +20,27 @@ pub struct BotProfileMeta {
     pub avatar_color: Option<String>,
     #[serde(default)]
     pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_mcp: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_key: Option<String>,
+}
+
+impl BotProfileMeta {
+    /// Returns true when no extended Orca metadata fields are set beyond an optional plain `role`.
+    pub fn is_plain(&self) -> bool {
+        self.specialty.is_none()
+            && self.avatar_color.is_none()
+            && !self.paused
+            && self.system_prompt.is_none()
+            && self.allow_mcp.is_none()
+            && self.home_conversation_id.is_none()
+            && self.bot_key.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +56,14 @@ struct BotProfileEnvelope {
     avatar_color: Option<String>,
     #[serde(default)]
     paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allow_mcp: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    home_conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bot_key: Option<String>,
 }
 
 /// Decodes Orca bot metadata from `GroupBot.role`, treating legacy plain strings as `role` only.
@@ -50,23 +79,23 @@ pub fn parse_bot_profile_meta(raw: Option<&str>) -> BotProfileMeta {
                     specialty: env.specialty,
                     avatar_color: env.avatar_color,
                     paused: env.paused,
+                    system_prompt: env.system_prompt,
+                    allow_mcp: env.allow_mcp,
+                    home_conversation_id: env.home_conversation_id,
+                    bot_key: env.bot_key,
                 };
             }
         }
     }
     BotProfileMeta {
         role: Some(text.to_owned()),
-        specialty: None,
-        avatar_color: None,
-        paused: false,
+        ..BotProfileMeta::default()
     }
 }
 
 /// Encodes Orca bot metadata into `GroupBot.role` without altering SQLite schema or plain role strings.
 pub fn encode_bot_profile_meta(meta: &BotProfileMeta) -> Option<String> {
-    let needs_envelope = meta.specialty.is_some()
-        || meta.avatar_color.is_some()
-        || meta.paused
+    let needs_envelope = !meta.is_plain()
         || meta
             .role
             .as_deref()
@@ -80,6 +109,10 @@ pub fn encode_bot_profile_meta(meta: &BotProfileMeta) -> Option<String> {
         specialty: meta.specialty.clone(),
         avatar_color: meta.avatar_color.clone(),
         paused: meta.paused,
+        system_prompt: meta.system_prompt.clone(),
+        allow_mcp: meta.allow_mcp,
+        home_conversation_id: meta.home_conversation_id.clone(),
+        bot_key: meta.bot_key.clone(),
     };
     serde_json::to_string(&env).ok()
 }
@@ -120,6 +153,8 @@ pub struct GroupMessageRequest {
     pub conversation_id: String,
     pub content: String,
     pub mode: GroupMode,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -197,12 +232,20 @@ mod tests {
             specialty in opt_str(),
             avatar_color in opt_str(),
             paused in any::<bool>(),
+            system_prompt in opt_str(),
+            allow_mcp in proptest::option::of(any::<bool>()),
+            home_conversation_id in opt_str(),
+            bot_key in opt_str(),
         ) {
             let meta = BotProfileMeta {
                 role,
                 specialty,
                 avatar_color,
                 paused,
+                system_prompt,
+                allow_mcp,
+                home_conversation_id,
+                bot_key,
             };
             let encoded = encode_bot_profile_meta(&meta);
             let decoded = parse_bot_profile_meta(encoded.as_deref());
@@ -214,10 +257,9 @@ mod tests {
     fn legacy_plain_role_stays_plain_string() {
         let meta = BotProfileMeta {
             role: Some("Systems architect".into()),
-            specialty: None,
-            avatar_color: None,
-            paused: false,
+            ..BotProfileMeta::default()
         };
+        assert!(meta.is_plain());
         assert_eq!(
             encode_bot_profile_meta(&meta).as_deref(),
             Some("Systems architect")

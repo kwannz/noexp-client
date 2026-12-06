@@ -64,6 +64,7 @@ async fn round_scenarios() {
         conversation_id: conversation.clone(),
         content: "hi".into(),
         mode: GroupMode::RoundRobin,
+        attachments: Vec::new(),
     };
     assert!(h
         .ctx
@@ -361,6 +362,7 @@ async fn round_scenarios() {
         conversation_id: conversation.clone(),
         content: "Stop me".into(),
         mode: GroupMode::RoundRobin,
+        attachments: Vec::new(),
     };
     let started: GroupRoundStarted = serde_json::from_value(
         h.ctx

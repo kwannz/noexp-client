@@ -16,12 +16,14 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::delegate::build_exclude_tools;
+use super::projector::encode_prompt_and_attachments;
 use super::runner::{
     distill_single_user_turn, reported_to_token_usage, resolve_workspace_cwd, run_bounded_indexed,
     stream_aux_turn,
 };
 use super::runtime::{lock_std, GroupMemberTurnSpec, PiRuntime};
 use super::side_chat::write_bot_session_history;
+use super::turn_exec::active_declared_tools;
 
 const MAX_GROUP_TURNS: usize = 8;
 const PARALLEL_LIMIT: usize = 3;
@@ -79,11 +81,12 @@ impl PiRuntime {
         let _lifecycle = lock_std(&self.inner.lifecycle_gate);
         self.require_history_ready(&req.conversation_id)?;
         let store = self.store();
-        if req.content.trim().is_empty() {
+        if req.content.trim().is_empty() && req.attachments.is_empty() {
             return Err(AppError::InvalidInput(
-                "Message content must be provided".into(),
+                "Message content or attachments must be provided".into(),
             ));
         }
+        kernel::validate_message_attachments(&req.attachments)?;
         let bots = store.list_group_bots(&req.conversation_id)?;
         if bots.is_empty() {
             return Err(AppError::InvalidInput(
@@ -138,7 +141,7 @@ impl PiRuntime {
             None,
             req.content.clone(),
             None,
-            Vec::new(),
+            req.attachments.clone(),
             None,
         )?;
         let round_id = Uuid::new_v4().to_string();
@@ -282,7 +285,7 @@ impl GroupBotCtx {
             .paths()
             .group_bot_session_path(&self.conversation_id, &bot.id);
         let (cwd, bound_ws) = resolve_workspace_cwd(&conv, self.runtime.paths());
-        let prompt_text = match write_bot_session_history(
+        let raw_prompt = match write_bot_session_history(
             store,
             &session_path,
             &cwd,
@@ -293,8 +296,20 @@ impl GroupBotCtx {
             Ok(p) => p,
             Err(e) => return fail(&e),
         };
+        let last_attachments = slice
+            .last()
+            .map(|n| n.attachments.as_slice())
+            .unwrap_or(&[]);
+        let (prompt_text, prompt_images) =
+            encode_prompt_and_attachments(&raw_prompt, last_attachments);
 
-        let identity = build_group_bot_identity(&conv.title, bot, &self.roster);
+        let (append_system_prompts, exclude_tools, allow_mcp) = resolve_group_bot_turn_policy(
+            store.as_ref(),
+            &conv.title,
+            bot,
+            &self.roster,
+            read_only,
+        );
 
         let spec = GroupMemberTurnSpec {
             run_id: run_id.to_owned(),
@@ -303,12 +318,14 @@ impl GroupBotCtx {
             bot: bot.clone(),
             session_path,
             prompt_text,
+            prompt_images,
             recall_query: self.user_question.clone(),
-            append_system_prompts: vec![identity],
+            append_system_prompts,
             workspace_cwd: cwd,
             has_bound_workspace: bound_ws.is_some(),
             mode_override: read_only.then_some(PermissionMode::Plan),
-            exclude_tools: build_exclude_tools(read_only),
+            exclude_tools,
+            allow_mcp,
             cancel_rx: self.cancel.clone(),
         };
 
@@ -787,6 +804,59 @@ impl GroupRoundRunner {
     }
 }
 
+fn merge_role_exclude_tools(mut base: Vec<String>, allowed_tools: &[String]) -> Vec<String> {
+    if allowed_tools.is_empty() {
+        return base;
+    }
+    let remember = super::bridge::bridged_tool_names().remember;
+    for tool in active_declared_tools(&[], &[]) {
+        // Group members keep their private memory palace (`remember`) unless `read_only` already excluded it.
+        if tool == remember {
+            continue;
+        }
+        if !allowed_tools.iter().any(|allowed| allowed == &tool) && !base.contains(&tool) {
+            base.push(tool);
+        }
+    }
+    base
+}
+
+fn resolve_group_bot_turn_policy(
+    store: &dyn Store,
+    room_title: &str,
+    bot: &GroupBot,
+    roster: &[GroupBot],
+    read_only: bool,
+) -> (Vec<String>, Vec<String>, bool) {
+    let meta = bot.profile_meta();
+    let resolved_role = meta
+        .role
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .and_then(|role_id| core::orchestrate::roles::resolve_agent_role(store, role_id).ok());
+    let mut prompts = Vec::new();
+    if let Some(ref role) = resolved_role {
+        if !role.l3_prompt.trim().is_empty() {
+            prompts.push(role.l3_prompt.clone());
+        }
+    }
+    prompts.push(build_group_bot_identity(room_title, bot, roster));
+    if let Some(custom_prompt) = meta
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        prompts.push(custom_prompt.to_owned());
+    }
+    let exclude = match resolved_role.as_ref() {
+        Some(role) => merge_role_exclude_tools(build_exclude_tools(read_only), &role.allowed_tools),
+        None => build_exclude_tools(read_only),
+    };
+    (prompts, exclude, meta.allow_mcp.unwrap_or(true))
+}
+
 fn build_group_bot_identity(room_title: &str, bot: &GroupBot, roster: &[GroupBot]) -> String {
     let meta = bot.profile_meta();
     let title = if room_title.trim().is_empty() {
@@ -848,6 +918,7 @@ mod tests {
                 specialty: Some("Growth marketing for China/HK/Macau".into()),
                 avatar_color: Some("terracotta".into()),
                 paused: false,
+                ..BotProfileMeta::default()
             }),
             reasoning_effort: ReasoningEffort::Default,
             palace_id: None,
@@ -861,6 +932,7 @@ mod tests {
                 specialty: Some("SEO and Ops".into()),
                 avatar_color: Some("cobalt".into()),
                 paused: true,
+                ..BotProfileMeta::default()
             }),
             reasoning_effort: ReasoningEffort::Default,
             palace_id: None,
@@ -887,5 +959,37 @@ mod tests {
         }];
         assert!(parse_moderator_decision(r#"{"next":"leo"}"#, &active).is_ok());
         assert!(parse_moderator_decision(r#"{"next":"paused-leon"}"#, &active).is_err());
+    }
+
+    #[test]
+    fn group_bot_turn_policy_applies_role_custom_prompt_and_allow_mcp() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = store::SqliteStore::open_with_secret_mode(
+            tmp.path().join("policy.db"),
+            store::SecretBackendMode::File,
+        )
+        .expect("store");
+        let bot = GroupBot {
+            id: "r1".into(),
+            name: "Scout".into(),
+            model_id: kernel::DEFAULT_MODEL_ID.into(),
+            role: encode_bot_profile_meta(&BotProfileMeta {
+                role: Some("researcher".into()),
+                system_prompt: Some("Always cite file paths.".into()),
+                allow_mcp: Some(false),
+                ..BotProfileMeta::default()
+            }),
+            reasoning_effort: ReasoningEffort::Default,
+            palace_id: None,
+        };
+        let (prompts, exclude, allow_mcp) =
+            resolve_group_bot_turn_policy(&store, "Room", &bot, std::slice::from_ref(&bot), false);
+        assert!(!allow_mcp);
+        assert!(prompts
+            .iter()
+            .any(|p| p.contains("Always cite file paths.")));
+        assert!(exclude.contains(&"write".to_string()));
+        assert!(exclude.contains(&"bash".to_string()));
+        assert!(!exclude.contains(&"read".to_string()));
     }
 }

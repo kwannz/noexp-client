@@ -123,6 +123,7 @@ export function createIpc(call: CommandInvoker) {
     switchBranch: (args: A<"switch_branch">) => call({ cmd: "switch_branch", args }),
     forkConversation: (args: A<"fork_conversation">) => call({ cmd: "fork_conversation", args }),
     setMessageMuted: (args: A<"set_message_muted">) => call({ cmd: "set_message_muted", args }),
+    deleteMessageNode: (conversationId: string, messageId: string) => call({ cmd: "delete_message_node", args: { conversationId, messageId } }),
     getTokenBudget: (conversationId: string) => call({ cmd: "get_token_budget", args: { conversationId } }),
     listCompactionSegments: (conversationId: string) => call({ cmd: "list_compaction_segments", args: { conversationId } }),
     restoreCompactedSegment: (args: A<"restore_compacted_segment">) => call({ cmd: "restore_compacted_segment", args }),
@@ -226,6 +227,7 @@ export function createIpc(call: CommandInvoker) {
       call({ cmd: "list_feedback", args: { status: p?.status ?? null, tag: p?.tag ?? null, limit: p?.limit ?? null } }),
     updateFeedbackStatus: (feedbackId: string, status: A<"update_feedback_status">["status"]) =>
       call({ cmd: "update_feedback_status", args: { feedbackId, status } }),
+    deleteFeedbackReport: (id: string) => call({ cmd: "delete_feedback_report", args: { id } }),
     getMonitorDashboard: (windowHours: number | null = null) => call({ cmd: "get_monitor_dashboard", args: { windowHours } }),
     listVersionMilestones: () => call({ cmd: "list_version_milestones" }),
     listScheduleJobs: () => call({ cmd: "list_schedule_jobs" }),

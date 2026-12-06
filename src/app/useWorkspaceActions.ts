@@ -295,6 +295,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       onCommit: async () => {
         try {
           await ipc.deleteConversation(id);
+          useGroupStore.getState().clearGroup(id);
           forgetPreview(id);
           try { forgetConversationSlideDrafts(id); }
           catch (err) { logError("slides", "forget_drafts_failed", err); showToast(err, "error"); }
@@ -415,14 +416,24 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     }
 
     if (owner && group.bots.length > 0 && !options?.returnToParent) {
-      if (sentAttachments.length > 0) { showToast(t("group.attachmentsUnsupported"), "error"); return; }
       if (sending.current.has(owner) || group.activeRoundId) return;
       sending.current.add(owner);
       try {
         updateDraft(owner, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
-        const started = await ipc.sendGroupMessage({ conversationId: owner, content, mode: resolveGroupMode(content, group) });
+        const started = await ipc.sendGroupMessage({
+          conversationId: owner,
+          content,
+          mode: resolveGroupMode(content, group),
+          attachments: sentAttachments,
+        });
         useGroupStore.getState().patch(owner, { activeRoundId: started.roundId, lastRound: null });
-        if (!isOverrideSend) updateDraft(owner, (cur) => ({ text: cur.text.trim() === content && cur.text === draft.text ? "" : cur.text, enhancedSnapshot: null }));
+        if (!isOverrideSend) {
+          updateDraft(owner, (cur) => ({
+            text: cur.text.trim() === content && cur.text === draft.text ? "" : cur.text,
+            attachments: cur.attachments.filter((item) => !sentAttachments.some((sent) => sent.id === item.id)),
+            enhancedSnapshot: null,
+          }));
+        }
         await refreshOpenChatTree(owner);
         void refreshConversations();
       } catch (err) { showToast(err, "error"); }
@@ -743,6 +754,17 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     } catch (err) { showToast(err, "error"); }
   }, [activeConvId, refreshConversationAndList, showToast, t]);
 
+  const handleDeleteMessage = useCallback(async (messageId: string, owner = activeConvId) => {
+    if (!owner) return;
+    try {
+      const deleted = await ipc.deleteMessageNode(owner, messageId);
+      if (deleted) {
+        await refreshOpenChatTree(owner);
+        void refreshConversations();
+      }
+    } catch (err) { showToast(err, "error"); }
+  }, [activeConvId, refreshConversations, refreshOpenChatTree, showToast]);
+
   const handleToggleSplit = useCallback((requestedTab?: SplitPaneTab) => {
     const openSplit = (tabToOpen: SplitPaneTab) => {
       setSplitTab(tabToOpen);
@@ -778,7 +800,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     handleCompactHistory, handleCancelCompaction, handleListCompactionSegments, handleRestoreCompactedSegment,
     handleDeleteConversation, handleRenameConversation, handleExportConversation,
     handleAskFixError, handleAppendToDraft, handleAttachWorkspaceFile, handleSend, handleRetryWithModel, handleCancel,
-    handleSwitchBranch, handleToggleMute, handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
+    handleSwitchBranch, handleToggleMute, handleDeleteMessage, handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
     handleReleaseSpace, handleRunBrowserActions, handlePickBrowserElement, handleResolveApproval,
     handleWorkspaceCreated, activePermissionMode, activeWorkspaceCwd, activeWorkspaceBranch,
     activeWorkflow, workflowMutating, groundingWarningsByMessage, gatewayConnected, gatewayHostLabel,

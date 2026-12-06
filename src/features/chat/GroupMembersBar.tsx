@@ -1,14 +1,15 @@
 /**
- * 职责：Orca 风格群聊房间顶栏与回合状态条（彩色 Bot 头像点击 `@` 提及、暂停态标识、轮询/并行/主持人模式切换、成员管理弹窗与删除群聊）。
+ * 职责：Orca 风格群聊房间顶栏、空房间成员卡片欢迎态（`GroupRoomEmptyState`）与回合状态条（彩色 Bot 头像点击 `@` 提及、暂停态标识、发言模式切换与成员管理弹窗）。
  * 边界与依赖：归属 `src/features/chat/`，依赖 `@/core/transport`、`./groupStore`、`./groupBotMeta` 与 `./GroupRoomModal`。
- * 核心不变量/约束：保留 `group-members-bar`、`group-member-*`、`group-round-result` 测试锚点；已删除记忆宫殿自动解绑；零 `as` 断言。
+ * 核心不变量/约束：保留 `group-members-bar`、`group-member-*`、`group-round-result` 测试锚点；所有下拉采用自定义箭头；零 `as` 断言。
  */
 import { useEffect, useState } from "react";
-import { AlertCircle, Pause, Settings2, Trash2, Users } from "lucide-react";
+import { AlertCircle, AtSign, ChevronDown, MessageSquare, Pause, Plus, Settings2, Trash2, Users } from "lucide-react";
 import type { GroupBot, GroupRoundPayload, GroupTurnEnd, ModelSpec } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
+import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { botInitials, parseBotProfileMeta, resolveBotAvatarColor } from "@/features/chat/groupBotMeta";
 import { GroupRoomModal } from "@/features/chat/GroupRoomModal";
@@ -20,6 +21,7 @@ interface GroupMembersBarProps {
   models: ModelSpec[];
   className?: string;
   onMentionBot?: (name: string) => void;
+  onRenameRoom?: (title: string) => Promise<void> | void;
   onDeleteGroupRoom?: (conversationId: string) => void;
   onOpenBotHomeChat?: (bot: GroupBot) => void;
   onBotsSaved?: () => void;
@@ -27,7 +29,7 @@ interface GroupMembersBarProps {
 
 const MODES: readonly GroupModeChoice[] = ["round_robin", "parallel", "moderator"];
 const isGroupMode = (val: string): val is GroupModeChoice => MODES.some((m) => m === val);
-const field = "rounded-md border border-hairline bg-canvas px-1.5 py-1 text-[11.5px] text-ink-primary";
+const field = "appearance-none rounded-md border border-hairline bg-canvas pl-2 pr-6 py-1 text-[11.5px] text-ink-primary focus:border-strong focus:outline-none cursor-pointer";
 
 function endLabel(end: GroupTurnEnd, t: ReturnType<typeof useI18n>["t"]): string {
   switch (end.kind) {
@@ -49,7 +51,7 @@ function stopLabel(round: GroupRoundPayload, t: ReturnType<typeof useI18n>["t"])
 }
 
 export function GroupMembersBar({
-  conversationId, roomTitle, models, className, onMentionBot, onDeleteGroupRoom, onOpenBotHomeChat, onBotsSaved,
+  conversationId, roomTitle, models, className, onMentionBot, onRenameRoom, onDeleteGroupRoom, onOpenBotHomeChat, onBotsSaved,
 }: GroupMembersBarProps) {
   const { t } = useI18n();
   const group = useGroupStore((state) => (conversationId ? state.groups[conversationId] : undefined));
@@ -120,17 +122,23 @@ export function GroupMembersBar({
           })}
           {bots.length > 0 && (
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <select aria-label={t("group.modeLabel")} className={field} value={group?.mode ?? "moderator"}
-                onChange={(e) => { if (isGroupMode(e.target.value)) patch(conversationId, { mode: e.target.value }); }}>
-                {MODES.map((mode) => <option key={mode} value={mode}>{t(`group.mode.${mode}`)}</option>)}
-              </select>
+              <div className="relative inline-flex items-center">
+                <select aria-label={t("group.modeLabel")} className={field} value={group?.mode ?? "moderator"}
+                  onChange={(e) => { if (isGroupMode(e.target.value)) patch(conversationId, { mode: e.target.value }); }}>
+                  {MODES.map((mode) => <option key={mode} value={mode}>{t(`group.mode.${mode}`)}</option>)}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-ink-muted" />
+              </div>
               {group?.mode === "parallel" && <span className="text-ink-muted text-[11px]">{t("group.parallelReadOnly")}</span>}
               {group?.mode === "moderator" && activeBots.length > 0 && (
-                <select aria-label={t("group.moderatorLabel")} className={field}
-                  value={activeBots.some((b) => b.id === group.moderatorId) ? (group.moderatorId ?? activeBots[0].id) : activeBots[0].id}
-                  onChange={(e) => patch(conversationId, { moderatorId: e.target.value })}>
-                  {activeBots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-                </select>
+                <div className="relative inline-flex items-center">
+                  <select aria-label={t("group.moderatorLabel")} className={field}
+                    value={activeBots.some((b) => b.id === group.moderatorId) ? (group.moderatorId ?? activeBots[0].id) : activeBots[0].id}
+                    onChange={(e) => patch(conversationId, { moderatorId: e.target.value })}>
+                    {activeBots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-ink-muted" />
+                </div>
               )}
               <button type="button" className="inline-flex items-center gap-1 rounded-md border border-hairline px-2 py-0.5 text-ink-secondary hover:bg-subtle hover:text-ink-primary"
                 onClick={() => patch(conversationId, { editing: true })}>
@@ -181,9 +189,97 @@ export function GroupMembersBar({
         models={models}
         onClose={() => patch(conversationId, { editing: false })}
         onSaveBots={handleSaveBots}
+        onRenameRoom={onRenameRoom}
         onDeleteRoom={onDeleteGroupRoom ? () => onDeleteGroupRoom(conversationId) : undefined}
         onOpenBotHomeChat={onOpenBotHomeChat}
       />
     </>
+  );
+}
+
+export interface GroupRoomEmptyStateProps {
+  roomTitle: string;
+  bots: GroupBot[];
+  onMentionBot?: (name: string) => void;
+  onOpenBotHomeChat?: (bot: GroupBot) => void;
+  onManageRoom?: () => void;
+}
+
+export function GroupRoomEmptyState({
+  roomTitle, bots, onMentionBot, onOpenBotHomeChat, onManageRoom,
+}: GroupRoomEmptyStateProps) {
+  const { t } = useI18n();
+  return (
+    <div data-testid="group-room-empty-state" className="mx-auto w-full max-w-[700px] py-8 px-2 space-y-6 animate-surface-enter">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 text-ink-primary">
+            <Users className="h-5 w-5 text-ink-secondary" />
+            <h2 className="text-xl font-semibold tracking-tight">{roomTitle || t("group.defaultRoomTitle")}</h2>
+          </div>
+          <p className="text-xs text-ink-secondary">{t("group.emptyRoomSubtitle", { count: bots.length })}</p>
+        </div>
+        {onManageRoom && (
+          <Button size="sm" variant="outline" onClick={onManageRoom}>
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t("group.manageMembersAction")}</span>
+          </Button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {bots.map((bot) => {
+          const meta = parseBotProfileMeta(bot.role);
+          const palette = resolveBotAvatarColor(bot);
+          return (
+            <div
+              key={bot.id}
+              data-testid={`group-empty-card-${bot.id}`}
+              className={cn(
+                "rounded-2xl border border-hairline bg-surface p-3.5 space-y-3 shadow-sm",
+                meta.paused && "opacity-65",
+              )}
+            >
+              <div className="flex items-start gap-2.5">
+                <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-semibold", palette.bg, palette.text)}>
+                  {botInitials(bot.name)}
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-semibold text-ink-primary truncate">{bot.name}</span>
+                    {meta.paused && <Badge variant="neutral" className="text-[10px]"><Pause className="h-2.5 w-2.5" />{t("group.pausedBadge")}</Badge>}
+                  </div>
+                  <p className="text-xs text-ink-secondary line-clamp-2">
+                    {meta.specialty || meta.role || t("group.noRole")}
+                  </p>
+                  {bot.modelId && (
+                    <Badge variant="neutral" className="font-mono text-[10px] max-w-full truncate">{bot.modelId}</Badge>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 pt-1 border-t border-hairline">
+                {onMentionBot && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={meta.paused}
+                    onClick={() => onMentionBot(bot.name)}
+                  >
+                    <AtSign className="h-3 w-3" />
+                    <span>{bot.name}</span>
+                  </Button>
+                )}
+                {onOpenBotHomeChat && (
+                  <Button size="xs" variant="ghost" onClick={() => onOpenBotHomeChat(bot)}>
+                    <MessageSquare className="h-3 w-3" />
+                    <span>{t("group.homeChatShort")}</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

@@ -1,10 +1,10 @@
 /**
- * 职责：侧边栏工具行、“更多”展开菜单（语言切换、布局翻转/重置与次级工具）以及底部运行环境与设置入口。
+ * 职责：侧边栏工具行、“更多”展开菜单（语言切换、布局翻转/重置与次级工具）以及底部真实 NOEXP 账户摘要与设置入口。
  * 边界与依赖：归属 `src/app/`，由 `./toolRegistry` 单一数据源驱动，不自持有独立工具定义（ADR-019）。
- * 核心不变量/约束：菜单内联展开避免滚动裁剪；支持方向键循环导航与 `Escape` 焦点归还；零 `as` 断言。
+ * 核心不变量/约束：菜单内联展开避免滚动裁剪；支持方向键循环导航与 `Escape` 焦点归还；底部不暴露原始 `127.0.0.1` 调试端口；零 `as` 断言。
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronRight, Languages, Laptop, MoreHorizontal, PanelLeft, PanelRight, RotateCcw } from "lucide-react";
+import { ChevronRight, Languages, MoreHorizontal, PanelLeft, PanelRight, RotateCcw, User } from "lucide-react";
 import { LOCALE_OPTIONS, useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { isTauriRuntime } from "@/core/transport";
@@ -14,6 +14,22 @@ import { SIDEBAR_FOOTER_TOOLS, toggleTool, toolsWithEntry } from "@/app/toolRegi
 
 interface SidebarNavProps {
   beforeOpen: () => void;
+}
+
+export interface SidebarAccountSummary {
+  email?: string | null;
+  balanceLabel?: string | null;
+  signedIn: boolean;
+}
+
+interface SidebarFooterProps extends SidebarNavProps {
+  accountSummary?: SidebarAccountSummary;
+}
+
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
 }
 
 export function SidebarToolRows({ beforeOpen }: SidebarNavProps) {
@@ -149,21 +165,46 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
   );
 }
 
-export function SidebarFooter({ beforeOpen }: SidebarNavProps) {
-  const { t } = useI18n();
+export function SidebarFooter({ beforeOpen, accountSummary }: SidebarFooterProps) {
+  const { t, locale } = useI18n();
   const activeDrawer = useLayoutStore((s) => s.activeDrawer ?? s.activePage);
-  const where = isTauriRuntime()
-    ? t("nav.runsInDesktop")
-    : t("nav.runsInBrowser", { host: typeof window === "undefined" ? "" : window.location.host });
+  const signedIn = Boolean(accountSummary?.signedIn);
+  const email = accountSummary?.email?.trim() || null;
+  const balanceLabel = accountSummary?.balanceLabel?.trim() || null;
+  const initial = signedIn && email ? email.charAt(0).toUpperCase() : null;
+  const primaryLabel = signedIn
+    ? (email ?? "NOEXP")
+    : tr(locale, "Sign in", "登录 NOEXP", "登入 NOEXP");
+  const secondaryLabel = signedIn
+    ? (balanceLabel ?? tr(locale, "NOEXP Account", "NOEXP 账号", "NOEXP 帳號"))
+    : (isTauriRuntime()
+      ? t("nav.runsInDesktop")
+      : tr(locale, "Connect account & balance", "连接账号与实时余额", "連結帳號與即時餘額"));
+
   return (
     <div className="shrink-0 flex items-center gap-2.5 border-t border-hairline/70 px-3 py-2.5 bg-sidebar">
-      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-ink-sidebar-active" aria-hidden="true">
-        <Laptop className="h-3.5 w-3.5" strokeWidth={1.6} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-ink-sidebar-active">{t("nav.localProfile")}</span>
-        <span className="block truncate text-xs text-ink-muted" title={where}>{where}</span>
-      </span>
+      <button
+        type="button"
+        data-testid="sidebar-account-summary"
+        onClick={() => { beforeOpen(); toggleTool("settings"); }}
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-0.5 text-left hover:bg-sidebar-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
+      >
+        <span
+          className={cn(
+            "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold",
+            signedIn
+              ? "bg-[#1f1f1f] text-white dark:bg-primary dark:text-primary-ink"
+              : "border border-[#e5e2dc] dark:border-hairline bg-surface text-neutral-600 dark:text-ink-sidebar-active",
+          )}
+          aria-hidden="true"
+        >
+          {initial ?? <User className="h-3.5 w-3.5" strokeWidth={1.6} />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium text-ink-sidebar-active">{primaryLabel}</span>
+          <span className="block truncate text-[11px] text-ink-muted tabular-nums" title={secondaryLabel}>{secondaryLabel}</span>
+        </span>
+      </button>
       {SIDEBAR_FOOTER_TOOLS.map((tool) => (
         <tool.button key={tool.id} tool={tool} active={activeDrawer === tool.id} tooltipSide="top"
           onClick={() => { beforeOpen(); toggleTool(tool.id); }} />

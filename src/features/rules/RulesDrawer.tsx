@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Lock, Plus, RotateCcw, Shield, ShieldAlert, Trash2 } from "lucide-react";
 import type { UserRuleAction } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { EntityDrawer } from "@/ui/EntityDrawer";
+import { ConfirmDeleteModal, EntityDrawer } from "@/ui/EntityDrawer";
 import { Badge, Button } from "@/ui/primitives";
 import { useRulesStore } from "@/features/rules/store";
 
@@ -34,6 +34,7 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
   const [ruleTarget, setRuleTarget] = useState<RuleTarget>("all");
   const [rulePattern, setRulePattern] = useState("");
   const [ruleAction, setRuleAction] = useState<UserRuleAction>("ask");
+  const [pendingDelete, setPendingDelete] = useState<{ kind: "exception" | "rule"; id: string; label: string } | null>(null);
 
   const handleAddException = async () => {
     const selectedRule = exRuleId || snapshot?.defaultRules[0]?.id || "";
@@ -90,7 +91,7 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
                   <div className="font-mono text-ink-primary truncate">{ex.ruleId} → {ex.scope}</div>
                   {ex.note && <div className="text-ink-muted truncate">{ex.note}</div>}
                 </div>
-                <Button size="xs" variant="ghost" onClick={() => void deleteException(ex.id)}><Trash2 className="h-3 w-3 text-accent-rose" /></Button>
+                <Button size="xs" variant="ghost" onClick={() => setPendingDelete({ kind: "exception", id: ex.id, label: `${ex.ruleId} → ${ex.scope}` })}><Trash2 className="h-3 w-3 text-accent-rose" /></Button>
               </li>
             ))}
           </ul>
@@ -128,7 +129,7 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
                   </div>
                   <div className="font-mono text-[11px] text-ink-muted truncate">{r.pattern}</div>
                 </div>
-                <Button size="xs" variant="ghost" onClick={() => void deleteUserRule(r.id)}><Trash2 className="h-3 w-3 text-accent-rose" /></Button>
+                <Button size="xs" variant="ghost" onClick={() => setPendingDelete({ kind: "rule", id: r.id, label: r.name })}><Trash2 className="h-3 w-3 text-accent-rose" /></Button>
               </li>
             ))}
           </ul>
@@ -141,6 +142,20 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>{t("common.close")}</Button>
       </div>
+
+      <ConfirmDeleteModal
+        open={pendingDelete !== null}
+        title={t("common.delete")}
+        description={pendingDelete?.label}
+        busy={saving}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const target = pendingDelete;
+          if (!target) return;
+          const run = target.kind === "exception" ? deleteException(target.id) : deleteUserRule(target.id);
+          void run.finally(() => setPendingDelete(null));
+        }}
+      />
     </EntityDrawer>
   );
 }

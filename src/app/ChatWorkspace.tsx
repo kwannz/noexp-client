@@ -6,7 +6,7 @@
 import { useMemo, type ReactNode, type RefObject } from "react";
 import type { NoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { AskRequest, BrowserSpaceState, GlobalConfig, ModelSpec, PermissionMode, RunUsagePayload, Skill } from "@/core/bindings";
+import type { AskRequest, BrowserSpaceState, GlobalConfig, GroupBot, ModelSpec, PermissionMode, RunUsagePayload, Skill } from "@/core/bindings";
 import { selectConversationRunView, useRunStore } from "@/core/runStore";
 import { useI18n } from "@/core/i18n";
 import { ChatStream } from "@/features/chat/ChatStream";
@@ -20,13 +20,14 @@ import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
 import { useAttachmentsAtReload } from "@/features/chat/attachmentsAtReload";
 import { CompactionIndicator } from "@/features/context/CompactionIndicator";
+import { GroupRoomEmptyState } from "@/features/chat/GroupMembersBar";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { AskBanner } from "@/features/ask/AskBanner";
 import { useQueueState } from "@/app/useQueueState";
 import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
 
 type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
-  "handleSend" | "handleCancel" | "handleRetryWithModel" | "handleToggleMute" | "handleEnhancePrompt" |
+  "handleSend" | "handleCancel" | "handleRetryWithModel" | "handleToggleMute" | "handleDeleteMessage" | "handleEnhancePrompt" |
   "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleAppendToDraft" | "handleCancelCompaction">;
 
 interface ChatWorkspaceProps {
@@ -58,6 +59,9 @@ interface ChatWorkspaceProps {
   onRunWorkflow?: (conversationId: string) => void;
   onSelectSpace?: (id: string) => void;
   onChangePermissionMode?: (mode: PermissionMode) => void;
+  onMentionBot?: (name: string) => void;
+  onOpenBotHomeChat?: (bot: GroupBot) => void;
+  onManageGroupRoom?: () => void;
   showToast: Parameters<typeof useQueueState>[0]["showToast"];
 }
 
@@ -67,7 +71,8 @@ export function ChatWorkspace({
   welcomeSecondary,
   conversationId, actions, account, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
-  onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode, showToast,
+  onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode,
+  onMentionBot, onOpenBotHomeChat, onManageGroupRoom, showToast,
 }: ChatWorkspaceProps) {
   const tree = useChatStore((state) => conversationId ? state.trees[conversationId] : null);
   const turnError = useChatStore((state) => (conversationId ? state.turnErrors[conversationId] ?? null : null));
@@ -152,13 +157,25 @@ export function ChatWorkspace({
       onSwitchBranch={(parent, child) => void actions.handleSwitchBranch(parent, child, conversationId)}
       onRetryWithModel={(id) => void actions.handleRetryWithModel(id, conversationId)} onForkFromMessage={onForkFromMessage}
       onReturnToParent={onReturnToParent} onToggleMute={(id, muted) => void actions.handleToggleMute(id, muted, conversationId)}
+      onDeleteMessage={(id) => void actions.handleDeleteMessage(id, conversationId)}
       onPreviewArtifact={(artifact) => onPreviewArtifact({ ...artifact, conversationId: conversationId ?? undefined })} onQuickPrompt={(text) => {
         if (!gatewayConnected) setText(text);
         void send(text, !gatewayConnected);
         inputRef?.current?.focus();
       }} />;
+  const showGroupEmpty = isGroup && (tree?.activePath.length ?? 0) === 0 && !roundRunning && !ownerApprovals.length && turnError == null;
   return <>
-    {welcomeActions ? <h1 className="workspace-home-title">{t("home.question")}</h1> : stream}
+    {welcomeActions ? <h1 className="workspace-home-title">{t("home.question")}</h1> : showGroupEmpty ? (
+      <div className="flex-1 min-h-0 overflow-y-auto px-4">
+        <GroupRoomEmptyState
+          roomTitle={tree?.conversation.title ?? ""}
+          bots={group?.bots ?? []}
+          onMentionBot={onMentionBot}
+          onOpenBotHomeChat={onOpenBotHomeChat}
+          onManageRoom={onManageGroupRoom}
+        />
+      </div>
+    ) : stream}
     <AskBanner approvals={ownerApprovals} docked
       onResolve={actions.handleResolveApproval} />
     <CompactionIndicator conversationId={conversationId} activeRunId={run.activeRunId}

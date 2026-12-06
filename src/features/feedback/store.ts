@@ -92,6 +92,7 @@ interface FeedbackStoreState {
   tagFilter: string;
   updatingId: string | null;
   retryingId: string | null;
+  deletingId: string | null;
   prepareBlank: (conversationId?: string | null) => Promise<void>;
   prepareFromError: (prefill: FeedbackErrorPrefill) => Promise<void>;
   prepareInbox: () => Promise<void>;
@@ -106,6 +107,7 @@ interface FeedbackStoreState {
   submit: () => Promise<FeedbackReport | null>;
   retryUpload: (feedbackId: string) => Promise<void>;
   setReportStatus: (feedbackId: string, status: FeedbackStatus) => Promise<void>;
+  removeReport: (feedbackId: string) => Promise<boolean>;
 }
 
 let listGen = 0;
@@ -123,6 +125,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
   tagFilter: "",
   updatingId: null,
   retryingId: null,
+  deletingId: null,
 
   prepareBlank: async (conversationId = null) => {
     set({ activeTab: "compose", draft: createEmptyFeedbackDraft(conversationId), submitError: null, lastSubmittedReport: null });
@@ -219,6 +222,22 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
       set((s) => ({ updatingId: null, reports: s.reports.map((r) => (r.id === updated.id ? updated : r)) }));
     } catch (err) {
       set({ updatingId: null, listError: err });
+    }
+  },
+
+  removeReport: async (feedbackId) => {
+    set({ deletingId: feedbackId, listError: null });
+    try {
+      const removed = await ipc.deleteFeedbackReport(feedbackId);
+      set((s) => ({
+        deletingId: null,
+        reports: removed ? s.reports.filter((r) => r.id !== feedbackId) : s.reports,
+        lastSubmittedReport: removed && s.lastSubmittedReport?.id === feedbackId ? null : s.lastSubmittedReport,
+      }));
+      return removed;
+    } catch (err) {
+      set({ deletingId: null, listError: err });
+      return false;
     }
   },
 }));

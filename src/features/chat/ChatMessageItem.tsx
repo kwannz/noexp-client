@@ -6,7 +6,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, AudioLines, Check, ChevronLeft, ChevronRight, Copy, Download,
-  Eye, EyeOff, GitBranch, Play, Presentation, RefreshCw,
+  Eye, EyeOff, GitBranch, Play, Presentation, RefreshCw, Trash2,
 } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { GroupBot, InterruptedRunInfo, MessageNode, RunPhase } from "@/core/bindings";
@@ -71,6 +71,8 @@ export interface ChatMessageItemProps {
   referenceOnly?: boolean;
   onReturnToParent?: (text: string) => void;
   onToggleMute: (messageId: string, muted: boolean) => void;
+  onDeleteMessage?: (messageId: string) => void | Promise<void>;
+  isLeaf?: boolean;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onLocateMessage?: (messageId: string) => void;
   onMeasureHeight: (messageId: string, height: number) => void;
@@ -81,10 +83,12 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   msg, parentId, siblings, siblingIndex, hasSiblings, branchDir, isStreamingThis,
   harnessPhase, highlighted = false, locatableMessageIds, interruptedRun = null,
   onContinueInterruptedRun, onSwitchBranch, onRetryWithModel, onForkFromMessage,
-  referenceOnly = false, onReturnToParent, onToggleMute, onPreviewArtifact, onLocateMessage, onMeasureHeight, bot,
+  referenceOnly = false, onReturnToParent, onToggleMute, onDeleteMessage, isLeaf = false,
+  onPreviewArtifact, onLocateMessage, onMeasureHeight, bot,
 }: ChatMessageItemProps) {
   const { t } = useI18n();
   const articleRef = useRef<HTMLElement>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const extractedDelegates = useMemo(
     () => (msg.role === "user" || isStreamingThis ? { cards: [], remainingText: msg.content } : extractDelegateCardsFromContent(msg.content, msg.id)),
     [msg.role, msg.content, msg.id, isStreamingThis],
@@ -298,6 +302,39 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 {msg.mutedFromContext ? <><Eye className="h-3 w-3" /><span>{t("chat.includeInContext")}</span></> : <><EyeOff className="h-3 w-3" /><span>{t("chat.excludeFromContext")}</span></>}
               </button>
             </Tooltip>
+          )}
+          {!referenceOnly && isLeaf && !isStreamingThis && onDeleteMessage && (
+            confirmDelete ? (
+              <span className="inline-flex items-center gap-1 ml-0.5">
+                <button
+                  type="button"
+                  data-testid={`message-delete-confirm-${msg.id}`}
+                  onClick={() => { setConfirmDelete(false); void onDeleteMessage(msg.id); }}
+                  className="inline-flex items-center h-6 px-2 rounded-md bg-[var(--accent-rose-soft)] text-[11px] font-medium text-accent-rose hover:opacity-90"
+                >
+                  {t("chat.confirmDeleteMessage")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="inline-flex items-center h-6 px-1.5 rounded-md text-[11px] text-ink-muted hover:text-ink-primary hover:bg-subtle"
+                >
+                  {t("common.cancel")}
+                </button>
+              </span>
+            ) : (
+              <Tooltip label={t("chat.deleteMessage")} side="top">
+                <button
+                  type="button"
+                  data-testid={`message-delete-trigger-${msg.id}`}
+                  aria-label={t("chat.deleteMessage")}
+                  onClick={() => setConfirmDelete(true)}
+                  className={cn("inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-accent-rose hover:bg-[var(--accent-rose-soft)] duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </Tooltip>
+            )
           )}
         </div>
 

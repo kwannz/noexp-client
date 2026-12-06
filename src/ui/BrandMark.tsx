@@ -3,6 +3,7 @@ import { cn } from "@/ui/utils";
 export interface BrandMarkProps {
   size?: number;
   showWordmark?: boolean;
+  inverted?: boolean;
   className?: string;
 }
 
@@ -13,6 +14,7 @@ export interface BrandMarkProps {
 export function BrandMark({
   size = 18,
   showWordmark = false,
+  inverted = false,
   className,
 }: BrandMarkProps) {
   return (
@@ -32,14 +34,14 @@ export function BrandMark({
           stroke="currentColor"
           strokeWidth="2.1"
           strokeLinecap="square"
-          className="text-ink-primary"
+          className={inverted ? "text-white" : "text-ink-primary"}
         />
         <path
           d="M14.5 18h5.5"
           stroke="currentColor"
           strokeWidth="2.4"
           strokeLinecap="square"
-          className="text-accent-warm"
+          className={inverted ? "text-white/90" : "text-accent-warm"}
         />
       </svg>
       {showWordmark && (

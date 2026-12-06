@@ -44,6 +44,8 @@ mod feedback_monitor_dispatch;
 mod group_chat;
 #[path = "integration_cases/group_chat_memory.rs"]
 mod group_chat_memory;
+#[path = "integration_cases/group_chat_orca_delete.rs"]
+mod group_chat_orca_delete;
 #[path = "integration_cases/isolated_desktop_profile.rs"]
 mod isolated_desktop_profile;
 #[path = "integration_cases/local_folder_dev.rs"]

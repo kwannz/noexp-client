@@ -113,6 +113,19 @@ impl SqliteStore {
         self.with_conn(|c| PALACE_REPO.delete(c, palace_id))
     }
 
+    pub fn is_palace_mounted(&self, palace_id: &str) -> AppResult<bool> {
+        self.with_read(|c| {
+            let count: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM conversation_palace_mounts WHERE palace_id = ?1",
+                    params![palace_id],
+                    |r| r.get(0),
+                )
+                .db()?;
+            Ok(count > 0)
+        })
+    }
+
     pub fn list_conversation_palaces(
         &self,
         conversation_id: &str,

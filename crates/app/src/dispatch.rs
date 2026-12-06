@@ -186,12 +186,43 @@ impl AppContext {
         self.pi.evict_conversation_ws(conversation_id).await;
         self.cleanup_conversation_checkpoints(conversation_id).await;
         let previous = self.store.pending_workspace_root(conversation_id)?;
+        let bot_palace_ids: Vec<String> = match self.store.list_group_bots(conversation_id) {
+            Ok(bots) => bots.into_iter().filter_map(|b| b.palace_id).collect(),
+            Err(err) => {
+                tracing::warn!(conversation_id = %conversation_id, error = %err, "failed to list group bots before conversation delete");
+                Vec::new()
+            }
+        };
         let deleted = self.store.delete_conversation(conversation_id)?;
+        if deleted {
+            self.cleanup_orphan_bot_palaces(&bot_palace_ids);
+        }
         self.store.discard_workspace_receipts(
             previous.as_deref(),
             &core::guard::workspace_files::create_reserved_directory,
         )?;
         Ok(deleted)
+    }
+
+    pub fn delete_message_node(&self, conversation_id: &str, message_id: &str) -> AppResult<bool> {
+        let _identity = self.pi.begin_conversation_change(conversation_id)?;
+        if self.pi.is_conversation_active(conversation_id) || self.pi.is_compacting(conversation_id)
+        {
+            return Err(AppError::InvalidInput(
+                "Cannot delete a message while a turn is running in this conversation".into(),
+            ));
+        }
+        match self.store.get_message_node(message_id) {
+            Ok(node) if node.conversation_id != conversation_id => {
+                return Err(AppError::InvalidInput(format!(
+                    "Message {message_id} does not belong to conversation {conversation_id}"
+                )));
+            }
+            Ok(_) => {}
+            Err(AppError::NotFound(_)) => return Ok(false),
+            Err(err) => return Err(err),
+        }
+        self.store.delete_message_node(message_id)
     }
 
     // integration-test-hook: Phase 5-7 integrator wires SQLite model_directory persistence; tested in crates/app/tests/hotpath_speed_props.rs

@@ -78,11 +78,55 @@ impl AppContext {
                 }
             }
         }
+        let previous_palace_ids: Vec<String> = match self.store.list_group_bots(conversation_id) {
+            Ok(existing) => existing.into_iter().filter_map(|b| b.palace_id).collect(),
+            Err(err) => {
+                tracing::warn!(conversation_id = %conversation_id, error = %err, "failed to list previous group bots before save");
+                Vec::new()
+            }
+        };
         if let Err(err) = self.store.save_group_bots(conversation_id, &bots) {
             self.discard_palaces(&created);
             return Err(err);
         }
+        self.cleanup_orphan_bot_palaces(&previous_palace_ids);
         self.store.list_group_bots(conversation_id)
+    }
+
+    pub(crate) fn cleanup_orphan_bot_palaces(&self, candidate_ids: &[String]) {
+        if candidate_ids.is_empty() {
+            return;
+        }
+        let referenced = match self.store.list_all_group_bot_palace_ids() {
+            Ok(ids) => ids,
+            Err(err) => {
+                tracing::warn!(code = err.code(), error = %err, "Failed to query referenced group bot palaces for orphan cleanup");
+                return;
+            }
+        };
+        let mut seen = std::collections::HashSet::new();
+        for raw in candidate_ids {
+            let pid = raw.trim();
+            if pid.is_empty()
+                || pid == "default"
+                || !seen.insert(pid.to_owned())
+                || referenced.contains(pid)
+            {
+                continue;
+            }
+            let Ok(palace) = self.store.get_palace(pid) else {
+                continue;
+            };
+            if palace.backend != MemoryBackendKind::EmbeddedSqlite {
+                continue;
+            }
+            if self.store.is_palace_mounted(pid).unwrap_or(true) {
+                continue;
+            }
+            if let Err(err) = self.memory.delete_palace(pid) {
+                tracing::warn!(code = err.code(), palace_id = %pid, error = %err, "Failed to clean up orphaned bot memory palace");
+            }
+        }
     }
 
     fn discard_palaces(&self, palaces: &[String]) {

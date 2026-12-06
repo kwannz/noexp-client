@@ -334,6 +334,14 @@ impl AppContext {
         Ok(updated)
     }
 
+    pub fn delete_feedback_report(&self, id: &str) -> AppResult<bool> {
+        let deleted = self.store.delete_feedback_report(id)?;
+        if deleted {
+            tracing::info!(module = "MON", code = "MON-005", feedback_id = %id, "Deleted feedback report");
+        }
+        Ok(deleted)
+    }
+
     pub fn get_monitor_dashboard(
         &self,
         window_hours: Option<u32>,

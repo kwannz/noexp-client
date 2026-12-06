@@ -213,6 +213,7 @@ impl Harness {
             conversation_id: self.conversation.clone(),
             content: content.into(),
             mode,
+            attachments: Vec::new(),
         };
         let started: GroupRoundStarted = serde_json::from_value(
             self.ctx

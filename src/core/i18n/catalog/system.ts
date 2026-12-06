@@ -268,6 +268,7 @@ export const systemCatalog = {
   "feedback.contactEmailPlaceholder": { en: "you@example.com", zhCN: "you@example.com", zhTW: "you@example.com" },
   "feedback.copyDiagnostics": { en: "Copy JSON", zhCN: "复制 JSON", zhTW: "複製 JSON" },
   "feedback.copyIssueBundle": { en: "Copy fix bundle", zhCN: "复制定位包", zhTW: "複製定位包" },
+  "feedback.deleteConfirmTitle": { en: "Delete feedback report?", zhCN: "确认删除该反馈记录？", zhTW: "確認刪除此回饋紀錄？" },
   "feedback.descriptionLabel": { en: "Details & reproduction steps", zhCN: "详细说明与复现步骤", zhTW: "詳細說明與重現步驟" },
   "feedback.descriptionPlaceholder": { en: "Describe what you expected, what happened, and how to reproduce it…", zhCN: "描述预期行为、实际现象以及复现方式…", zhTW: "描述預期行為、實際現象以及重現方式…" },
   "feedback.diagPreviewTitle": { en: "Redacted diagnostic package preview", zhCN: "脱敏诊断包预览", zhTW: "去敏診斷包預覽" },
