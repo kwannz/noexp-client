@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { exitingAttrs, PRESS_TRANSITION, usePresence } from "@/ui/motion";
+import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -269,7 +270,7 @@ export function useDismissPopover(
       if (e.target instanceof Node && !wrapRef.current?.contains(e.target)) closeRef.current();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRef.current(); }
+      if (e.key === "Escape" && !isImeComposing(e)) { e.preventDefault(); e.stopPropagation(); closeRef.current(); }
     };
     document.addEventListener("mousedown", onMouseDown);
     window.addEventListener("keydown", onKeyDown, true);
@@ -337,6 +338,7 @@ function useFocusTrap(open: boolean, containerRef: React.RefObject<HTMLDivElemen
     const onKeyDown = (e: KeyboardEvent) => {
       const container = containerRef.current;
       if (!container) return;
+      if (isImeComposing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

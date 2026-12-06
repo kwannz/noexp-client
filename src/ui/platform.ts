@@ -1,4 +1,4 @@
-export function isMacPlatform(): boolean {
+function isMacPlatform(): boolean {
   if (typeof navigator === "undefined") return false;
   const platform =
     (navigator as { userAgentData?: { platform?: string } }).userAgentData

@@ -106,7 +106,8 @@ impl CompactionSettings {
     }
 
     /// The context size above which `model_id` compacts: the window minus its reserve.
-    pub fn threshold(&self, model_id: &str, context_window: u32) -> u32 {
+    #[cfg(test)]
+    fn threshold(&self, model_id: &str, context_window: u32) -> u32 {
         context_window.saturating_sub(self.reserve_tokens(model_id, context_window))
     }
 

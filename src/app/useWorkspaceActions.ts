@@ -15,7 +15,8 @@ import { isCompactingByHand, parseCompactCommand, queuesForCompaction, useCompac
 import { parseAppError, type ShowToast } from "@/core/errors";
 import { parseHistoryCommand } from "@/core/historyCommands";
 import { useI18n } from "@/core/i18n";
-import { shouldAutoCollapsePeerPane, type SplitPaneTab } from "@/core/layoutModel";
+import { formatGatewayHost } from "@/ui/format";
+import type { SplitPaneTab } from "@/core/layoutModel";
 import { logError, logWarn } from "@/core/log";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { getActiveRunIdForConversation, useRunStore } from "@/core/runStore";
@@ -127,8 +128,8 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     config, setConfig, presets, activeConvId, setMainSelection, treeView, setTreeView,
     selectedPresetId, setSelectedPresetId, setPrompt, setAttachments, spaces, setSpaces,
     loadSpaces, setActiveSpaceId, setLastExecResult, choosePreview, forgetPreview,
-    anyDrawerOpen, isCompactViewport, splitOpen, splitTab, setSplitTab, setSplitOpen,
-    setSidebarOpen, closeAllOverlays, setPendingApprovals, handleSyncModels, resetCatalog,
+    anyDrawerOpen, splitOpen, splitTab, setSplitTab, setSplitOpen,
+    setPendingApprovals, handleSyncModels, resetCatalog,
     focusComposer, showToast,
   } = p;
   const { t } = useI18n();
@@ -731,10 +732,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   const activeWorkspaceCwd = workspaceStatus?.worktreePath || workspaceStatus?.rootPath || workspaceConversation?.worktreePath || workspaceConversation?.workspaceRoot || null;
   const activeWorkspaceBranch = workspaceStatus?.branch ?? null;
   const gatewayConnected = useMemo(() => isGatewayConfigured(config), [config]);
-  const gatewayHostLabel = useMemo(() => {
-    if (!config?.gatewayBaseUrl) return "";
-    try { return new URL(config.gatewayBaseUrl).host; } catch { return config.gatewayBaseUrl; }
-  }, [config?.gatewayBaseUrl]);
+  const gatewayHostLabel = useMemo(() => formatGatewayHost(config?.gatewayBaseUrl), [config?.gatewayBaseUrl]);
 
   const handleChangePermissionMode = useCallback(async (nextMode: PermissionMode) => {
     if (!activeConvId) return;
@@ -749,10 +747,6 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     const openSplit = (tabToOpen: SplitPaneTab) => {
       setSplitTab(tabToOpen);
       setSplitOpen(true);
-      if (isCompactViewport || (typeof window !== "undefined" && shouldAutoCollapsePeerPane(window.innerWidth))) {
-        setSidebarOpen(false);
-        if (isCompactViewport) closeAllOverlays();
-      }
       if (tabToOpen === "browser" && spaces.length === 0) void handleAllocateSpace();
     };
     if (!requestedTab) {
@@ -763,7 +757,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
     } else {
       openSplit(requestedTab);
     }
-  }, [closeAllOverlays, handleAllocateSpace, isCompactViewport, setSidebarOpen, setSplitOpen, setSplitTab, spaces.length, splitOpen, splitTab]);
+  }, [handleAllocateSpace, setSplitOpen, setSplitTab, spaces.length, splitOpen, splitTab]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

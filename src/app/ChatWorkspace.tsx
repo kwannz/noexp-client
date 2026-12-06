@@ -21,7 +21,7 @@ import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
 import { useAttachmentsAtReload } from "@/features/chat/attachmentsAtReload";
 import { CompactionIndicator } from "@/features/context/CompactionIndicator";
 import { useGroupStore } from "@/features/chat/groupStore";
-import { AskBanner } from "@/app/SplitWorkspace";
+import { AskBanner } from "@/features/ask/AskBanner";
 import { useQueueState } from "@/app/useQueueState";
 import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
 
@@ -32,6 +32,7 @@ type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
 interface ChatWorkspaceProps {
   models: ModelSpec[];
   welcomeActions?: () => ReactNode;
+  welcomeSecondary?: ReactNode;
   conversationId: string | null;
   actions: Actions;
   account?: NoexpAccount;
@@ -63,6 +64,7 @@ interface ChatWorkspaceProps {
 export function ChatWorkspace({
   models,
   welcomeActions,
+  welcomeSecondary,
   conversationId, actions, account, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
   onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode, showToast,
@@ -197,6 +199,7 @@ export function ChatWorkspace({
     {welcomeActions && <div className="workspace-home-shortcuts">
       {welcomeActions()}
       <div className="workspace-home-secondary">
+        {welcomeSecondary}
         <details><summary>{t("home.examples")}</summary>{stream}</details>
       </div>
     </div>}

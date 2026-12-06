@@ -10,6 +10,8 @@ import path from "node:path";
 export const SEND_HOTPATH_FILES = [
   "crates/core/src/run/prepare.rs",
   "crates/core/src/run/runner.rs",
+  "crates/core/src/run/agent_loop.rs",
+  "crates/core/src/run/turn_loop.rs",
   "crates/core/src/run/context_gather.rs",
   "crates/core/src/run/memory_recall.rs",
   "crates/core/src/run/workspace_hooks.rs",
@@ -21,6 +23,8 @@ const FORBIDDEN_PATTERNS = [
   { name: "tokio::time::sleep", re: /\btokio::time::sleep(?:_until)?\s*\(/ },
   { name: "std::thread::sleep", re: /\bstd::thread::sleep\s*\(/ },
   { name: "time::sleep", re: /\btime::sleep(?:_until)?\s*\(/ },
+  { name: "use ...::sleep", re: /\buse\s+(?:::)?(?:tokio::time|std::thread)(?:::\{[^}]*\bsleep(?:_until)?\b|::sleep(?:_until)?\b)/ },
+  { name: "sleep()", re: /(?<![.\w])sleep(?:_until)?\s*\(/ },
   { name: "SPAWN_START_DEFER_MS", re: /\bSPAWN_START_DEFER_MS\b/ },
 ];
 

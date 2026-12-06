@@ -8,6 +8,7 @@ import { canSignInHere, formatAccountMoney, resolveAccountDisplayState, type Acc
 import type { GlobalConfig, ModelSpec, RunUsagePayload } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
+import { formatGatewayHost } from "@/ui/format";
 import { logWarn } from "@/core/log";
 import type { ModelCatalogStatus } from "@/core/models";
 import type { ResolvedTheme } from "@/core/theme";
@@ -39,7 +40,8 @@ export function TopNav({
   const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
   const showSidebarToggle = compactViewport;
 
-  const gatewayHost = config?.gatewayBaseUrl ? new URL(config.gatewayBaseUrl).host : t("common.live");
+  const gatewayHost = formatGatewayHost(config?.gatewayBaseUrl) || t("common.live");
+  // U-04: the empty-chat home has its own "connect" prompt, so the bar does not repeat it there.
   const showGateway = gatewayConnected || hasMessages;
   const directoryLabel = modelCatalogStatus === "synced" ? t("nav.modelCount", { count: modelCount })
     : modelCatalogStatus === "loading" ? t("common.loading") : modelCatalogStatus === "error" ? t("models.unavailableTitle") : null;

@@ -330,7 +330,7 @@ export function toggleTool(id: DrawerId | EntityPageId) {
   openTool(id);
 }
 
-export function toolForShortcut(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; key: string }): DrawerTool | null {
-  if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return null;
+export function toolForShortcut(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey?: boolean; key: string }): DrawerTool | null {
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return null;
   return DRAWER_TOOLS.find((tool) => tool.shortcut?.key === e.key) ?? null;
 }

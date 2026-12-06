@@ -73,6 +73,49 @@ const CODE_LITERAL = /"([A-Z]{2,4}-[0-9]{3})"/g;
 const NOT_ERROR_CODES = new Set(["SHA-256"]);
 const TEST_FILE = /^(tests|tests?_.*|.*_tests?)\.rs$/;
 
+/**
+ * Canonical error code module prefixes across all crates and docs/glossary.md.
+ * Every production Rust error code literal must use a registered prefix so ad-hoc
+ * prefixes cannot drift silently.
+ */
+export const CANONICAL_ERROR_PREFIXES = new Set([
+  "ACC",
+  "APP",
+  "BRW",
+  "CAP",
+  "CFG",
+  "CMP",
+  "CTX",
+  "GIT",
+  "GRD",
+  "HOK",
+  "IPC",
+  "MDL",
+  "MEM",
+  "MON",
+  "NET",
+  "PI",
+  "PLG",
+  "PRC",
+  "PRM",
+  "RUN",
+  "SCH",
+  "SPK",
+  "SRV",
+  "SSH",
+  "STO",
+  "STT",
+  "TRC",
+  "TRM",
+  "TSK",
+  "UI",
+  "UPD",
+  "VER",
+  "VID",
+  "WFL",
+  "WKS",
+]);
+
 async function isDir(p) {
   try {
     return (await stat(p)).isDirectory();
@@ -101,9 +144,31 @@ export async function checkErrorCodeMeanings(
   shared = SHARED_ERROR_CODES,
   pending = PENDING_ERROR_CODE_SPLITS,
   snapshot = null,
+  prefixes = CANONICAL_ERROR_PREFIXES,
 ) {
   const findings = [];
   const sites = new Map();
+  const scanLines = (relPath, lines) => {
+    lines.forEach((line, index) => {
+      if (line.trim().startsWith("//")) return;
+      for (const match of line.matchAll(CODE_LITERAL)) {
+        const code = match[1];
+        if (NOT_ERROR_CODES.has(code)) continue;
+        const prefix = code.slice(0, code.indexOf("-"));
+        if (!prefixes.has(prefix)) {
+          findings.push({
+            rule: "error-code-meaning",
+            file: relPath,
+            line: index + 1,
+            message: `unregistered error code prefix '${prefix}' in '${code}'; use a canonical prefix or register it in scripts/check-error-codes.mjs`,
+          });
+        }
+        if (!sites.has(code)) sites.set(code, new Map());
+        const files = sites.get(code);
+        if (!files.has(relPath)) files.set(relPath, index + 1);
+      }
+    });
+  };
   if (snapshot) {
     if (snapshot.hasDir("crates")) {
       const rsFiles = snapshot.filesUnder("crates/", new Set([".rs"]));
@@ -112,17 +177,7 @@ export async function checkErrorCodeMeanings(
         if (parts.length < 4 || parts[2] !== "src") continue;
         const innerParts = parts.slice(3);
         if (innerParts.includes("tests") || TEST_FILE.test(parts[parts.length - 1])) continue;
-        const lines = snapshot.rustStrippedLines(relPath, stripRustTestModules);
-        lines.forEach((line, index) => {
-          if (line.trim().startsWith("//")) return;
-          for (const match of line.matchAll(CODE_LITERAL)) {
-            const code = match[1];
-            if (NOT_ERROR_CODES.has(code)) continue;
-            if (!sites.has(code)) sites.set(code, new Map());
-            const files = sites.get(code);
-            if (!files.has(relPath)) files.set(relPath, index + 1);
-          }
-        });
+        scanLines(relPath, snapshot.rustStrippedLines(relPath, stripRustTestModules));
       }
     }
   } else {
@@ -133,17 +188,7 @@ export async function checkErrorCodeMeanings(
       if (!(await isDir(srcDir))) continue;
       for (const file of (await productionRustFiles(srcDir, [])).sort()) {
         const relPath = path.relative(rootDir, file).split(path.sep).join("/");
-        const lines = stripRustTestModules(await readFile(file, "utf8"));
-        lines.forEach((line, index) => {
-          if (line.trim().startsWith("//")) return;
-          for (const match of line.matchAll(CODE_LITERAL)) {
-            const code = match[1];
-            if (NOT_ERROR_CODES.has(code)) continue;
-            if (!sites.has(code)) sites.set(code, new Map());
-            const files = sites.get(code);
-            if (!files.has(relPath)) files.set(relPath, index + 1);
-          }
-        });
+        scanLines(relPath, stripRustTestModules(await readFile(file, "utf8")));
       }
     }
   }

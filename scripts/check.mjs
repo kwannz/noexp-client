@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * 职责：仓库统一静态检查入口（`pnpm check`），单次构建只读 `RepoSnapshot` 并并发执行全部 22 项阻断规则与 Cargo 外部检查。
+ * 职责：仓库统一静态检查入口（`pnpm check`），单次构建只读 `RepoSnapshot` 并并发执行全部 24 项阻断规则与 Cargo 外部检查。
  * 边界与依赖：编排 `scripts/check-*.mjs` 与 `scripts/check-snapshot.mjs`，不修改仓库文件，对外保留全部导出函数签名兼容测试。
- * 核心不变量/约束：全部 22 项规则零放宽；所有检查共享只读快照且与 `cargo metadata`/`cargo fmt --all -- --check` 并行；输出键序与退出码语义保持完全一致。
+ * 核心不变量/约束：全部 24 项规则零放宽；所有检查共享只读快照且与 `cargo metadata`/`cargo fmt --all -- --check` 并行；输出键序与退出码语义保持完全一致。
  *
- * Stage 2/3 enforces blocking `error` gates for all 22 checks.
+ * Stage 2/3 enforces blocking `error` gates for all 24 checks.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
  */
@@ -12,8 +12,9 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRepoSnapshot } from "./check-snapshot.mjs";
+import { maskRustCode, maskTsNonCode } from "./check-mask.mjs";
 import { checkGlossaryCodeTerms } from "./check-glossary.mjs";
-import { checkTestOnlyPublicExports } from "./check-exports.mjs";
+import { checkTestOnlyPublicExports, isRustTestFile } from "./check-exports.mjs";
 import { checkTestTruthfulness } from "./check-test-truthfulness.mjs";
 import { checkHotpathSleep } from "./check-hotpath-sleep.mjs";
 import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
@@ -30,23 +31,37 @@ import { checkGrayBuildIsolation } from "./check-gray.mjs";
 import { checkEnvRegistry } from "./check-env-registry.mjs";
 import { checkToolNameLiterals } from "./check-tool-names.mjs";
 import { checkPiSidecar } from "./check-pi-sidecar.mjs";
+import { checkHardcodedSecrets } from "./check-secrets.mjs";
+import { checkRepoHygiene } from "./check-repo-hygiene.mjs";
+import {
+  CORE_LAYER_ORDER,
+  checkCoreLayerDirection as checkCoreLayerDirectionWithStrip,
+  checkFrontendFeatureIsolation,
+} from "./check-layers.mjs";
 
 export {
   createRepoSnapshot,
+  CORE_LAYER_ORDER,
+  checkFrontendFeatureIsolation,
   checkGlossaryCodeTerms,
   checkTestOnlyPublicExports,
   checkTestTruthfulness,
   checkHotpathSleep,
   checkMotionTransitions,
   checkI18nCatalog,
+  checkHardcodedSecrets,
+  checkRepoHygiene,
 };
+
+export function checkCoreLayerDirection(rootDir, snapshot = null) {
+  return checkCoreLayerDirectionWithStrip(rootDir, stripRustTestModules, snapshot);
+}
 
 const MAX_FILE_LINES = 1000;
 
 const SOURCE_EXTENSIONS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".css"]);
 const RS_EXT = new Set([".rs"]);
 const TS_EXT = new Set([".ts", ".tsx"]);
-const FEATURE_EXT = new Set([".ts", ".tsx", ".js", ".mjs"]);
 const UI_EXT = new Set([".ts", ".tsx", ".html"]);
 
 /** STO-NO-KEYCHAIN-01 / ADR-017: only the shared 0600 store and per-palace key files may write credentials. */
@@ -55,35 +70,32 @@ const SECRET_FILE_WRITERS = ["crates/store/src/secrets.rs", "crates/store/src/me
 /** INFRA-06: the one file in `drivers` that starts child processes (process group/job, tree kill, caps). */
 const PROCESS_BOUNDARY = "crates/drivers/src/process.rs";
 
-/**
- * Rule 3: `crates/core/src/` downward-only module hierarchy.
- * A module may only import modules with strictly lower rank (or itself).
- */
-export const CORE_LAYER_ORDER = {
-  orchestrate: 3,
-  run: 2,
-  prompt: 1,
-  tools: 1,
-  guard: 0,
-  context: 0,
-};
+function countLines(text) {
+  if (text.length === 0) return 0;
+  const parts = text.split("\n").length;
+  return text.endsWith("\n") ? parts - 1 : parts;
+}
 
 /**
- * Strip `#[cfg(test)]` tail module from Rust source so test-only helpers
- * do not trigger production code warnings.
+ * Strip `#[cfg(test)]` items/modules from Rust source so test-only helpers
+ * do not trigger production code warnings. Uses `maskRustCode` so braces inside
+ * string/char literals or comments never corrupt depth tracking, and supports
+ * multiple attributes between `#[cfg(test)]` and the item body.
  */
 export function stripRustTestModules(content) {
-  const lines = content.split("\n");
+  const rawLines = content.split("\n");
+  const maskedLines = maskRustCode(content).split("\n");
   const kept = [];
-  let inCfgTestAttr = false;
+  let inCfgTestItem = false;
   let skippingDepth = null;
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    const trimmed = line.trim();
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const raw = rawLines[i];
+    const masked = maskedLines[i] ?? "";
+    const trimmedMasked = masked.trim();
 
     if (skippingDepth !== null) {
-      for (const ch of line) {
+      for (const ch of masked) {
         if (ch === "{") skippingDepth += 1;
         else if (ch === "}") skippingDepth -= 1;
       }
@@ -94,30 +106,48 @@ export function stripRustTestModules(content) {
       continue;
     }
 
-    if (/^#\[cfg\(test\)\]/.test(trimmed)) {
-      inCfgTestAttr = true;
+    if (/^#\[cfg\(test\)\]/.test(trimmedMasked)) {
       kept.push("");
-      continue;
-    }
-
-    if (inCfgTestAttr) {
-      inCfgTestAttr = false;
-      if (trimmed.includes("{")) {
+      const rest = trimmedMasked.replace(/^#\[cfg\(test\)\]\s*/, "");
+      if (!rest || rest.startsWith("#[")) {
+        inCfgTestItem = true;
+        continue;
+      }
+      if (rest.includes("{")) {
         let depth = 0;
-        for (const ch of line) {
+        for (const ch of rest) {
           if (ch === "{") depth += 1;
           else if (ch === "}") depth -= 1;
         }
-        kept.push("");
         skippingDepth = depth > 0 ? depth : null;
-        continue;
+      } else if (!rest.includes(";")) {
+        inCfgTestItem = true;
       }
-      // Single-line item like `mod tests;`
-      kept.push("");
       continue;
     }
 
-    kept.push(line);
+    if (inCfgTestItem) {
+      kept.push("");
+      if (!trimmedMasked || trimmedMasked.startsWith("#[")) {
+        continue;
+      }
+      if (masked.includes("{")) {
+        let depth = 0;
+        for (const ch of masked) {
+          if (ch === "{") depth += 1;
+          else if (ch === "}") depth -= 1;
+        }
+        inCfgTestItem = false;
+        skippingDepth = depth > 0 ? depth : null;
+        continue;
+      }
+      if (masked.includes(";")) {
+        inCfgTestItem = false;
+      }
+      continue;
+    }
+
+    kept.push(raw);
   }
   return kept;
 }
@@ -129,14 +159,24 @@ export function stripRustTestModules(content) {
  */
 export async function checkFileLineLimits(rootDir, snapshot = null) {
   const snap = snapshot ?? (await createRepoSnapshot(rootDir));
-  const roots = ["src/", "src-tauri/src/", "src-tauri/tests/", "crates/", "tests/", "scripts/"];
+  const roots = [
+    "src/",
+    "src-tauri/src/",
+    "src-tauri/tests/",
+    "crates/",
+    "tests/",
+    "scripts/",
+    "bench/",
+    "clients/",
+  ];
   const findings = [];
 
   for (const prefix of roots) {
     for (const relPath of snap.filesUnder(prefix, SOURCE_EXTENSIONS)) {
       if (isKernelSourceFile(relPath)) continue;
+      if (relPath.startsWith("bench/results/")) continue;
       const text = snap.readText(relPath) ?? "";
-      const lineCount = text.length === 0 ? 0 : text.split("\n").length;
+      const lineCount = countLines(text);
       if (lineCount > MAX_FILE_LINES) {
         findings.push({
           rule: "file-size",
@@ -169,7 +209,7 @@ export async function checkCrateDependencies(rootDir, snapshot = null, manifestF
   const manifestPromise = manifestFindingsPromise ?? checkCrateManifests(rootDir, snap);
   const sourceFindings = [];
   const processSpawnRe =
-    /\b(?:std|tokio)::process::Command\b|\buse\s+(?:std|tokio)::process(?:::\{[^}]*\bCommand\b|::Command\b|;)/;
+    /\b(?:std|tokio)::process::Command\b|\buse\s+(?:std|tokio)::process(?:::\{[^}]*\bCommand\b|::Command\b|\s+as\s+\w+\s*;|;)/;
 
   for (const crateName of snap.childDirs("crates")) {
     if (!snap.hasFile(`crates/${crateName}/Cargo.toml`)) continue;
@@ -178,7 +218,7 @@ export async function checkCrateDependencies(rootDir, snapshot = null, manifestF
     // Credentials stay in approved file writers; no production crate may use the OS keychain.
     const crateSrcPrefix = `crates/${crateName}/src/`;
     for (const relPath of snap.filesUnder(crateSrcPrefix, RS_EXT)) {
-      if (relPath.includes("/tests/")) continue;
+      if (relPath.includes("/tests/") || isRustTestFile(relPath)) continue;
       const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
       const commandImports = scanProcessCommandImports(lines).lines;
       for (let i = 0; i < lines.length; i += 1) {
@@ -195,6 +235,7 @@ export async function checkCrateDependencies(rootDir, snapshot = null, manifestF
         if (/\bkeyring\s*::/.test(line)) {
           sourceFindings.push({ ...at, message: "production keyring calls are forbidden; credentials use the shared 0600 file store (STO-NO-KEYCHAIN-01)" });
         }
+
       }
     }
 
@@ -241,10 +282,12 @@ function checkDriverProcessBoundary(snap, processSpawnRe) {
   ];
   for (const relPath of snap.filesUnder("crates/drivers/src/", RS_EXT)) {
     if (relPath === PROCESS_BOUNDARY) continue;
-    if (relPath.includes("/tests/") || path.basename(relPath) === "tests.rs") continue;
+    if (relPath.includes("/tests/") || isRustTestFile(relPath)) continue;
     const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
     const imports = scanProcessCommandImports(lines);
-    const aliasNew = [...imports.names].map((name) => new RegExp(`\\b${name}::new\\s*\\(`));
+    const aliasNew = [...imports.names].map(
+      (name) => new RegExp(`\\b${name.replace(/::/g, "\\s*::\\s*")}\\s*::\\s*new\\s*\\(`),
+    );
     for (let i = 0; i < lines.length; i += 1) {
       const trimmed = lines[i].trim();
       if (!trimmed || trimmed.startsWith("//")) continue;
@@ -292,58 +335,7 @@ function checkDriverProcessBoundary(snap, processSpawnRe) {
 }
 
 /**
- * 2b. `crates/core/src/` downward-only module layer check (Rule 3) — enforced from Stage 2.
- */
-export async function checkCoreLayerDirection(rootDir, snapshot = null) {
-  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
-  if (!snap.hasDir("crates/core/src")) {
-    return {
-      status: "reserved",
-      note: "crates/core/src/ not created yet",
-      findings: [],
-    };
-  }
-
-  const findings = [];
-  const prefix = "crates/core/src/";
-  const crateRefRe = /\bcrate::([a-z_][a-z0-9_]*)\b/g;
-
-  for (const relPath of snap.filesUnder(prefix, RS_EXT)) {
-    const relFromCoreSrc = relPath.slice(prefix.length);
-    if (!relFromCoreSrc.includes("/")) continue; // lib.rs
-    const [ownMod] = relFromCoreSrc.split("/");
-    if (ownMod === "tests" || !Object.hasOwn(CORE_LAYER_ORDER, ownMod)) continue;
-
-    const ownRank = CORE_LAYER_ORDER[ownMod];
-    const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
-
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("//")) continue;
-      let match;
-      crateRefRe.lastIndex = 0;
-      while ((match = crateRefRe.exec(line)) !== null) {
-        const targetMod = match[1];
-        if (targetMod === ownMod || !Object.hasOwn(CORE_LAYER_ORDER, targetMod)) continue;
-        const targetRank = CORE_LAYER_ORDER[targetMod];
-        if (targetRank >= ownRank) {
-          findings.push({
-            rule: "core-layers",
-            file: relPath,
-            line: i + 1,
-            message: `core module '${ownMod}' (layer ${ownRank}) must not reference '${targetMod}' (layer ${targetRank}); Rule 3 allows strictly downward calls only`,
-          });
-        }
-      }
-    }
-  }
-
-  return { status: "active", severity: "error", findings };
-}
-
-/**
- * 2c. Hand-written IPC DTO contract guard (A-04) — enforced from Stage 2.
+ * 2c. Hand-written IPC DTO contract guard & zero-bigint binding check (Rule 5 / A-04 / AGENTS.md).
  */
 export async function checkHandwrittenIpcTypes(rootDir, snapshot = null) {
   const snap = snapshot ?? (await createRepoSnapshot(rootDir));
@@ -356,203 +348,22 @@ export async function checkHandwrittenIpcTypes(rootDir, snapshot = null) {
       message: "hand-written src/types/ipc.ts must be replaced by generated src/core/bindings/ (A-04)",
     });
   }
+  for (const relPath of snap.filesUnder("src/core/bindings/", TS_EXT)) {
+    const raw = snap.readText(relPath) ?? "";
+    if (!raw.includes("bigint")) continue;
+    const maskedLines = maskTsNonCode(raw).split("\n");
+    for (let i = 0; i < maskedLines.length; i += 1) {
+      if (/\bbigint\b/.test(maskedLines[i])) {
+        findings.push({
+          rule: "handwritten-ipc-types",
+          file: relPath,
+          line: i + 1,
+          message: `generated binding contains 'bigint'; annotate u64/usize fields in Rust with #[ts(type = "number")] (AGENTS.md)`,
+        });
+      }
+    }
+  }
   return { status: "active", severity: "error", findings };
-}
-
-/**
- * 3. Frontend `features/` cross-import check (Rule 4) — enforced from Stage 3A.
- */
-export async function checkFrontendFeatureIsolation(rootDir, snapshot = null) {
-  const snap = snapshot ?? (await createRepoSnapshot(rootDir));
-  if (!snap.hasDir("src/features")) {
-    return {
-      status: "reserved",
-      note: "src/features/ not created yet (activated in Stage 3)",
-      findings: [],
-    };
-  }
-
-  const featuresDir = path.join(snap.root, "src", "features");
-  const findings = [];
-  const importRe = /(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\))/g;
-
-  for (const ownFeature of snap.childDirs("src/features")) {
-    for (const relPath of snap.filesUnder(`src/features/${ownFeature}/`, FEATURE_EXT)) {
-      const absFile = path.join(snap.root, relPath);
-      const lines = (snap.readText(relPath) ?? "").split("\n");
-      for (let i = 0; i < lines.length; i += 1) {
-        let match;
-        importRe.lastIndex = 0;
-        while ((match = importRe.exec(lines[i])) !== null) {
-          const specifier = match[1] ?? match[2];
-          const targetFeature = resolveImportedFeature(absFile, specifier, featuresDir);
-          if (targetFeature && targetFeature !== ownFeature) {
-            findings.push({
-              rule: "feature-isolation",
-              file: relPath,
-              line: i + 1,
-              message: `feature '${ownFeature}' imports from sibling feature '${targetFeature}' (${specifier})`,
-            });
-          }
-        }
-      }
-    }
-  }
-
-  return { status: "active", severity: "error", findings };
-}
-
-function resolveImportedFeature(fromFile, specifier, featuresDir) {
-  const aliasMatch = /^@\/features\/([^/]+)/.exec(specifier);
-  if (aliasMatch) return aliasMatch[1];
-
-  if (specifier.startsWith(".")) {
-    const resolved = path.resolve(path.dirname(fromFile), specifier);
-    const relativeToFeatures = path.relative(featuresDir, resolved);
-    if (!relativeToFeatures.startsWith("..") && !path.isAbsolute(relativeToFeatures)) {
-      const [featureName] = relativeToFeatures.split(path.sep);
-      return featureName || null;
-    }
-  }
-  return null;
-}
-
-const REGEX_PRECEDING_CHARS = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
-const REGEX_PRECEDING_WORDS = /\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|throw|new)$/;
-
-/**
- * Blanks out comments, string literals, the literal parts of template strings and
- * regex literals in TS/TSX source, keeping `${...}` expressions and every newline,
- * so line-based scans see only executable code.
- */
-function maskTsNonCode(text) {
-  const out = text.split("");
-  const blank = (i) => {
-    if (out[i] !== "\n") out[i] = " ";
-  };
-  const templateDepths = [];
-  let mode = "code";
-  let lastSignificant = "";
-  let lastWordEnd = "";
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (mode === "line-comment") {
-      if (ch === "\n") mode = "code";
-      else blank(i);
-      continue;
-    }
-    if (mode === "block-comment") {
-      if (ch === "*" && next === "/") {
-        blank(i);
-        blank(i + 1);
-        i += 1;
-        mode = "code";
-      } else {
-        blank(i);
-      }
-      continue;
-    }
-    if (mode === "'" || mode === '"') {
-      if (ch === "\n") {
-        mode = "code";
-      } else if (ch === "\\") {
-        blank(i);
-        blank(i + 1);
-        i += 1;
-      } else if (ch === mode) {
-        mode = "code";
-        lastSignificant = ch;
-        lastWordEnd = "";
-      } else {
-        blank(i);
-      }
-      continue;
-    }
-    if (mode === "regex" || mode === "regex-class") {
-      if (ch === "\n") {
-        mode = "code";
-      } else if (ch === "\\") {
-        blank(i);
-        blank(i + 1);
-        i += 1;
-      } else if (mode === "regex" && ch === "/") {
-        mode = "code";
-        lastSignificant = ch;
-        lastWordEnd = "";
-      } else {
-        if (ch === "[") mode = "regex-class";
-        else if (ch === "]" && mode === "regex-class") mode = "regex";
-        blank(i);
-      }
-      continue;
-    }
-    if (mode === "template") {
-      if (ch === "\\") {
-        blank(i);
-        blank(i + 1);
-        i += 1;
-      } else if (ch === "`") {
-        mode = "code";
-        lastSignificant = ch;
-        lastWordEnd = "";
-      } else if (ch === "$" && next === "{") {
-        templateDepths.push(0);
-        i += 1;
-        mode = "code";
-        lastSignificant = "{";
-        lastWordEnd = "";
-      } else {
-        blank(i);
-      }
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      mode = "line-comment";
-      blank(i);
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      mode = "block-comment";
-      blank(i);
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      mode = ch;
-      continue;
-    }
-    if (ch === "`") {
-      mode = "template";
-      continue;
-    }
-    if (ch === "/") {
-      const startsRegex =
-        lastSignificant === "" ||
-        REGEX_PRECEDING_CHARS.has(lastSignificant) ||
-        REGEX_PRECEDING_WORDS.test(lastWordEnd);
-      if (startsRegex) {
-        mode = "regex";
-        continue;
-      }
-    }
-    if (templateDepths.length > 0) {
-      if (ch === "{") {
-        templateDepths[templateDepths.length - 1] += 1;
-      } else if (ch === "}") {
-        if (templateDepths[templateDepths.length - 1] === 0) {
-          templateDepths.pop();
-          mode = "template";
-          continue;
-        }
-        templateDepths[templateDepths.length - 1] -= 1;
-      }
-    }
-    if (!/\s/.test(ch)) {
-      lastSignificant = ch;
-      lastWordEnd = /[A-Za-z0-9_$]/.test(ch) ? lastWordEnd + ch : "";
-    }
-  }
-  return out.join("");
 }
 
 /** The client log interface; the only frontend module allowed to use `console` directly. */
@@ -623,13 +434,15 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir, snapshot = nu
   }
   for (const relFile of snap.filesUnder("src/", TS_EXT)) {
     const text = snap.readText(relFile) ?? "";
-    const lines = text.split("\n");
+    const inClientLog = relFile.startsWith(CLIENT_LOG_DIR);
+    const maskedCode = maskTsNonCode(text);
+    const codeLines = maskedCode.split("\n");
 
-    // Multi-line empty catch detection
-    const emptyCatchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\/[^\n]*\n\s*)*\}/g;
+    // Multi-line empty catch detection on masked code (catches `catch (e) { /* comment */ }`).
+    const emptyCatchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
     let match;
-    while ((match = emptyCatchRe.exec(text)) !== null) {
-      const lineNum = text.slice(0, match.index).split("\n").length;
+    while ((match = emptyCatchRe.exec(maskedCode)) !== null) {
+      const lineNum = maskedCode.slice(0, match.index).split("\n").length;
       findings.push({
         rule: "swallow-or-placeholder",
         file: relFile,
@@ -638,9 +451,6 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir, snapshot = nu
       });
     }
 
-    const inClientLog = relFile.startsWith(CLIENT_LOG_DIR);
-    const maskedCode = maskTsNonCode(text);
-    const codeLines = maskedCode.split("\n");
     for (let i = 0; i < codeLines.length; i += 1) {
       const code = codeLines[i];
       if (inClientLog ? /\bconsole\.(log|debug)\s*\(/.test(code) : /(?<![.\w$])console\b/.test(code)) {
@@ -653,14 +463,7 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir, snapshot = nu
             : `direct console use; log through logWarn/logError from ${CLIENT_LOG_DIR}`,
         });
       }
-    }
-
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-
-      if (/\bdebugger\b/.test(line)) {
+      if (/\bdebugger\b/.test(code)) {
         findings.push({
           rule: "swallow-or-placeholder",
           file: relFile,
@@ -691,32 +494,54 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir, snapshot = nu
 }
 
 /**
- * 5. Production mock implementation scan (Rule 18 / A-05) — enforced (blocking) from Stage 1.
+ * 5. Production mock/stub/fake implementation scan (Rule 18 / A-05 / AGENTS.md) — enforced (blocking).
  */
 export async function checkProdMocks(rootDir, snapshot = null) {
   const snap = snapshot ?? (await createRepoSnapshot(rootDir));
   const findings = [];
+  const rustMockRe = /\b(?:struct|enum|trait|type)\s+(?:Mock|Stub|Fake)[A-Z]\w*/;
+  const tsMockRe =
+    /\b(?:class|interface|type|enum)\s+(?:Mock|Stub|Fake)[A-Z]\w*|\b(?:const|let|function)\s+(?:mock|stub|fake)[A-Z]\w*/;
 
   for (const rustPrefix of ["src-tauri/src/", "crates/"]) {
     for (const relPath of snap.filesUnder(rustPrefix, RS_EXT)) {
-      if (relPath.includes("/tests/")) continue;
+      if (relPath.includes("/tests/") || isRustTestFile(relPath)) continue;
       const raw = snap.readText(relPath) ?? "";
-      if (!raw.includes("Mock")) continue;
-      const lines = snap.rustStrippedLines(relPath, stripRustTestModules);
+      if (!raw.includes("Mock") && !raw.includes("Stub") && !raw.includes("Fake")) continue;
+      const prodLines = snap.rustStrippedLines(relPath, stripRustTestModules);
+      const maskedLines = maskRustCode(prodLines.join("\n")).split("\n");
 
-      for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i];
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("//")) continue;
-
-        if (/\bstruct\s+Mock[A-Z]\w*/.test(line)) {
+      for (let i = 0; i < maskedLines.length; i += 1) {
+        const trimmed = maskedLines[i].trim();
+        if (!trimmed) continue;
+        if (rustMockRe.test(trimmed)) {
           findings.push({
             rule: "prod-mocks",
             file: relPath,
             line: i + 1,
-            message: `mock implementation compiled into production code (${trimmed})`,
+            message: `mock/stub/fake implementation compiled into production code (${prodLines[i].trim()})`,
           });
         }
+      }
+    }
+  }
+
+  for (const relPath of snap.filesUnder("src/", TS_EXT)) {
+    if (relPath.startsWith("src/core/bindings/")) continue;
+    const raw = snap.readText(relPath) ?? "";
+    if (!/(?:Mock|Stub|Fake|mock|stub|fake)[A-Z]/.test(raw)) continue;
+    const rawLines = raw.split("\n");
+    const maskedLines = maskTsNonCode(raw).split("\n");
+    for (let i = 0; i < maskedLines.length; i += 1) {
+      const trimmed = maskedLines[i].trim();
+      if (!trimmed) continue;
+      if (tsMockRe.test(trimmed)) {
+        findings.push({
+          rule: "prod-mocks",
+          file: relPath,
+          line: i + 1,
+          message: `mock/stub/fake implementation in production frontend code (${rawLines[i].trim()})`,
+        });
       }
     }
   }
@@ -751,8 +576,13 @@ export async function checkUiInternalTerms(rootDir, snapshot = null) {
     { term: "HITL", re: /\bHITL\b/i },
     { term: "offload", re: /\boffload(?:ed|ing|s)?\b/i },
     { term: "Prism", re: /\bPrism\b/ },
+    { term: "rolling summary", re: /\brolling summar(?:y|ies)\b/i },
+    { term: "滚动摘要", re: /滚动摘要/ },
+    { term: "滾動摘要", re: /滾動摘要/ },
+    { term: "Live Studio", re: /\bLive Studio\b/i },
   ];
-  const anyTermRe = /\b(?:harness|HITL|offload(?:ed|ing|s)?|Prism)\b/i;
+  const anyTermRe =
+    /\b(?:harness|HITL|offload(?:ed|ing|s)?|Prism|rolling summar(?:y|ies)|Live Studio)\b|滚动摘要|滾動摘要/i;
 
   // Match string literals or JSX text nodes that contain internal jargon
   const stringOrTextRe = /(["'`])((?:\\.|(?!\1).)*)\1|>([^<>{}]+)</g;
@@ -850,10 +680,12 @@ export async function runAllChecks(rootDir) {
     i18nCatalog,
     rustfmt,
     portDefaults,
-    grayBuild,
     envRegistry,
     toolNameLiterals,
     piSidecar,
+    grayBuild,
+    hardcodedSecrets,
+    repoHygiene,
   ] = await Promise.all([
     checkFileLineLimits(rootDir, snapshot),
     checkProdMocks(rootDir, snapshot),
@@ -873,10 +705,12 @@ export async function runAllChecks(rootDir) {
     checkI18nCatalog(rootDir, snapshot),
     rustfmtPromise,
     checkPortDefaults(rootDir, snapshot),
-    checkGrayBuildIsolation(rootDir, snapshot),
     checkEnvRegistry(rootDir, stripRustTestModules, snapshot),
     checkToolNameLiterals(rootDir, stripRustTestModules, snapshot),
     checkPiSidecar(rootDir),
+    checkGrayBuildIsolation(rootDir, snapshot),
+    checkHardcodedSecrets(rootDir, stripRustTestModules, snapshot),
+    checkRepoHygiene(rootDir, snapshot),
   ]);
 
   const results = {
@@ -898,10 +732,12 @@ export async function runAllChecks(rootDir) {
     "i18n-catalog": i18nCatalog,
     rustfmt,
     "port-defaults": portDefaults,
-    "gray-build": grayBuild,
     "env-registry": envRegistry,
     "tool-name-literals": toolNameLiterals,
     "pi-sidecar": piSidecar,
+    "gray-build": grayBuild,
+    "hardcoded-secrets": hardcodedSecrets,
+    "repo-hygiene": repoHygiene,
   };
 
   let totalErrors = 0;
@@ -928,27 +764,29 @@ export async function runAllChecks(rootDir) {
 function printReport(report) {
   const labels = {
     "file-size": "1. File size limit (>1000 lines, Rule 10; crates/kernel/src files use rule 15) [ENFORCED]",
-    "prod-mocks": "2. Production mock implementations (Rule 18 / A-05) [ENFORCED]",
-    "crate-deps": "3. Crate dependency allowlist & capability isolation (Rules 1 & 2) [ENFORCED]",
+    "prod-mocks": "2. Production mock/stub/fake implementations (Rule 18 / A-05) [ENFORCED]",
+    "crate-deps": "3. Crate dependency allowlist, capability, process & keychain isolation (Rules 1 & 2) [ENFORCED]",
     "core-layers": "4. Core internal downward-only module direction (Rule 3) [ENFORCED]",
-    "handwritten-ipc-types": "5. No hand-written src/types/ipc.ts (Rule 5 / A-04) [ENFORCED]",
-    "feature-isolation": "6. Frontend features/ cross-imports (Rule 4) [ENFORCED]",
+    "handwritten-ipc-types": "5. No hand-written src/types/ipc.ts and zero bigint in src/core/bindings/ (Rule 5 / A-04) [ENFORCED]",
+    "feature-isolation": "6. Frontend 4-layer DAG & features/ zero cross-imports (Rule 4) [ENFORCED]",
     "swallow-or-placeholder": "7. Error swallowing, placeholders & debug output (Rules 13/14/18) [ENFORCED]",
-    "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3) [ENFORCED]",
+    "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism, rolling summary, Live Studio (Sec 3) [ENFORCED]",
     "glossary-terms": "9. Glossary code terminology alignment (M12 #2 / docs/glossary.md) [ENFORCED]",
     "test-only-exports": "10. Unused / test-only public exports (Item 2.5 / M12 #5) [ENFORCED]",
     "test-truthfulness": "11. Test truthfulness: no source-file reading in tests/ or Rust test code (Card 2.5 #1 / GOV-044) [ENFORCED]",
     "hotpath-sleep": "12. Zero sleep on Send -> gateway hot path (Card 3 / M13 #6) [ENFORCED]",
-    "error-code-meaning": "13. One meaning per error code across production files (GOV-023) [ENFORCED]",
+    "error-code-meaning": "13. One meaning per error code & canonical prefix allowlist across production files (GOV-023) [ENFORCED]",
     "motion-transitions": "14. No transition-all in src/ and no inlined copy of PRESS_TRANSITION outside src/ui; animate only the properties that change (MOTION-01) [ENFORCED]",
     "kernel-file-size": `15. Each crates/kernel/src file within ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} lines, subdirectories included, no total limit (AGENTS.md / ADR-012) [ENFORCED]`,
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
     rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
     "port-defaults": "18. No kernel port trait method in any .rs file under crates/kernel/src (subdirectories included) has a default body that never uses self, or that returns a literal or literal-wrapped value (Ok(\"p1\".into()), format!(\"p1\"), vec![], false) in any return position (tail, any return, if/else and match arm tails); finding no trait at all fails; let-bound literals and argument-dropping delegation are not traced, review those by hand (INFRA-01, INFRA-01c) [ENFORCED]",
-    "gray-build": "21. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
     "env-registry": "19. No \"NOEXP_ literal in production Rust under crates/*/src outside crates/kernel/src/env.rs (tests/, tests.rs and #[cfg(test)] modules exempt), every registry entry readable, and the README environment variable table equal to the one generated from the registry (XC-10) [ENFORCED]",
     "tool-name-literals": "20. Built-in tool-name string literals appear only in crates/core/src/tools/registry.rs; production Rust elsewhere uses the registry's constants or descriptors (tests and comments are not scanned; no file is exempt) (CORE-02) [ENFORCED]",
-    "pi-sidecar": "22. The pinned pi sidecar manifest, checksums, license and any local install are complete and verify; no binary is committed (PI-CORE-01 / ADR-018) [ENFORCED]",
+    "pi-sidecar": "24. The pinned pi sidecar manifest, checksums, license and any local install are complete and verify; no binary is committed (PI-CORE-01 / ADR-018) [ENFORCED]",
+    "gray-build": "21. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
+    "hardcoded-secrets": "22. Zero hardcoded API keys, cloud tokens or PEM private keys in code, config or docs (AGENTS.md) [ENFORCED]",
+    "repo-hygiene": "23. Application version locked to 0.1.0 across manifests, zero stage/round-named production files, and AGENTS.md root-prose budget (<= 30 lines && <= 3500 bytes) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

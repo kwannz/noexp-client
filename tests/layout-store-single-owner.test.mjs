@@ -50,6 +50,31 @@ test("[2.4] useLayoutStore enforces mutually-exclusive activeDrawer & modelPalet
   assert.equal(useLayoutStore.getState().modelPaletteOpen, false);
 });
 
+test("[UI-ERG-05] opening the split workspace via setSplitOpen collapses the sidebar below 1240px and keeps it at 1440px", async () => {
+  const { useLayoutStore } = await loadTsModule(
+    "src/core/layoutStore.ts",
+    "layoutStore-ui-erg-05.mjs",
+  );
+  const store = useLayoutStore.getState();
+  store.setViewportWidth(1440);
+  store.setSidebarOpen(true);
+  store.setSplitOpen(false);
+  store.setSplitOpen(true);
+  assert.equal(useLayoutStore.getState().layout.sidebar.open, true, "sidebar stays open at 1440px");
+
+  store.setSplitOpen(false);
+  store.setViewportWidth(1180);
+  store.setSidebarOpen(true);
+  assert.equal(useLayoutStore.getState().layout.sidebar.open, true);
+  store.setSplitOpen(true);
+  assert.equal(
+    useLayoutStore.getState().layout.sidebar.open,
+    false,
+    "opening the split pane at 1180px collapses the sidebar automatically",
+  );
+  store.setSplitOpen(false);
+});
+
 test("[2.4] feature stores do not hold duplicate open/drawerOpen booleans", async () => {
   const storePaths = [
     ["src/features/diagnostics/store.ts", "useDiagnosticsStore", "diagStore.mjs"],

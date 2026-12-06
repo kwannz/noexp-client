@@ -286,4 +286,8 @@ export const commonCatalog = {
   "time.hoursAgo": { en: "{count}h ago", zhCN: "{count} 小时前", zhTW: "{count} 小時前" },
   "time.justNow": { en: "just now", zhCN: "刚刚", zhTW: "剛剛" },
   "time.minutesAgo": { en: "{count}m ago", zhCN: "{count} 分钟前", zhTW: "{count} 分鐘前" },
+  "models.searchPlaceholder": { en: "Filter models or jump to a tool…", zhCN: "筛选模型或跳转到工具…", zhTW: "篩選模型或跳轉到工具…" },
+  "models.sectionModels": { en: "Models", zhCN: "模型", zhTW: "模型" },
+  "models.sectionActions": { en: "Quick Actions", zhCN: "快捷操作", zhTW: "快速操作" },
+  "models.filterEmpty": { en: "No matching models or actions.", zhCN: "没有匹配的模型或操作。", zhTW: "沒有符合的模型或操作。" },
 } satisfies Catalog;

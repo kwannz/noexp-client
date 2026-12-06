@@ -423,7 +423,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       await page.call("Page.reload", { ignoreCache: true });
       await ready();
       await selectHistory(parent.title);
-      await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(parent.title)})`), "The parent must be selected before it is renamed");
+      await until(() => page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(parent.title)}`), "The parent must be selected before it is renamed");
       let pendingRename;
       const release = page.on("Fetch.requestPaused", ({ requestId, request }) => {
         if (!pendingRename && JSON.parse(request.postData ?? "{}").cmd === "rename_conversation") pendingRename = requestId;
@@ -439,10 +439,10 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         await key("Enter", "Enter");
         await until(() => pendingRename, "The server should have processed the rename while the browser awaits its response");
         await selectHistory(otherTitle);
-        await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(otherTitle)})`), "The unrelated chat must be visible before the rename response arrives");
+        await until(() => page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(otherTitle)}`), "The unrelated chat must be visible before the rename response arrives");
         await page.call("Fetch.continueResponse", { requestId: pendingRename });
         await until(() => historyPoint("Renamed original parent"), "The original title should update in history");
-        assert.equal(await page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(otherTitle)})`), true);
+        assert.equal(await page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(otherTitle)}`), true);
         assert.equal((await tree(other.id)).conversation.title, otherTitle);
       } finally {
         release();
@@ -456,7 +456,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       await page.call("Page.reload", { ignoreCache: true });
       await ready();
       await selectHistory(owner.title);
-      await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(owner.title)})`), "Select the new version history");
+      await until(() => page.evaluate(`document.querySelector("main")?.getAttribute("aria-label") === ${JSON.stringify(owner.title)}`), "Select the new version history");
       await click(wide, "Open a side chat");
       await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility()`), "The side should fork before the main creates an artifact");
       const markdown = (...titles) => titles.map((title) => "```html\n<h1>" + title + "</h1><p>Rendered content for " + title + "</p>\n```").join("\n\n");
@@ -476,8 +476,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
           await until(async () => (await versions()).includes(expected.at(-1)) && await visiblePreview() === selected,
             "The preview should show " + selected + " from the expected history");
         } catch (error) {
-          error.message += `; actual versions=${JSON.stringify(await versions())}, selected=${await visiblePreview()}`;
-          throw error;
+          throw new Error(`${error.message}; actual versions=${JSON.stringify(await versions())}, selected=${await visiblePreview()}`, { cause: error });
         }
         assert.deepEqual(await versions(), expected);
         const selectedLabel = await page.evaluate(`document.querySelector(${JSON.stringify(versionSelect)}).selectedOptions[0].textContent`);
@@ -615,8 +614,19 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         await click(wide, "Open a side chat");
         await until(async () => await textIn(side) === "Side draft beside its preview", "Reopening after the later stream must restore the side draft");
         await click(side, "Close side chat");
-        await click(wide, "Open Preview");
-        await until(async () => await visiblePreview() === "Main one", "The main preview should open when explicitly selected");
+        // The virtualized transcript returns at its latest reply. Reveal the first artifact's
+        // actual message before clicking its preview, independently of the composer height.
+        const firstArtifactMessage = (await tree(owner.id)).activePath.find((message) => message.content.includes("<h1>Main one</h1>"));
+        assert.ok(firstArtifactMessage);
+        assert.ok(await page.evaluate(`(() => {
+          let node = document.querySelector("main article");
+          while (node && getComputedStyle(node).overflowY !== "auto") node = node.parentElement;
+          if (!node) return false;
+          node.scrollTop = 0;
+          return true;
+        })()`), "The real transcript has a scroll container");
+        await click(`main article[data-message-id="${firstArtifactMessage.id}"]`, "Open Preview");
+        await expectPreview("Main one", ["Main one", "Main two", "Main three", "Main four"]);
         assert.deepEqual(await versions(), ["Main one", "Main two", "Main three", "Main four"]);
 
         await t.test("an older selection offers a direct jump to its latest version", async () => {

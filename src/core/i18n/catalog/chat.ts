@@ -51,7 +51,7 @@ export const chatCatalog = {
   "chat.newChatTitle": { en: "New Chat", zhCN: "新对话", zhTW: "新對話" },
   "chat.nextBranchAria": { en: "Next branch", zhCN: "下一个分支", zhTW: "下一個分支" },
   "chat.noResponse": { en: "No response received. Select Retry to try again.", zhCN: "未收到响应。可点击「重试」重新生成。", zhTW: "未收到回應。可點選「重試」重新產生。" },
-  "chat.placeholder": { en: "Ask noexp to build, analyze, or preview… (Type / for skills and commands, @ to mention, drop files or paste images)", zhCN: "让 noexp 帮你构建、分析或实时预览…（输入 / 选择技能或命令，输入 @ 提及，拖入文件或粘贴图片）", zhTW: "讓 noexp 幫你建構、分析或即時預覽…（輸入 / 選擇技能或指令，輸入 @ 提及，拖入檔案或貼上圖片）" },
+  "chat.placeholder": { en: "Ask noexp anything…", zhCN: "向 noexp 提问…", zhTW: "向 noexp 提問…" },
   "chat.previousBranchAria": { en: "Previous branch", zhCN: "上一个分支", zhTW: "上一個分支" },
   "chat.previousDraftSaved": { en: "Previous draft saved before loading starter prompt.", zhCN: "载入快捷提示前已为你暂存原草稿。", zhTW: "載入快捷提示前已為你暫存原草稿。" },
   "chat.promptEnhancedGateway": { en: "Prompt enhanced via gateway", zhCN: "已通过网关优化提示词", zhTW: "已透過閘道最佳化提示詞" },

@@ -1,15 +1,10 @@
-/**
- * 职责：渲染侧边栏全局搜索对话框（新建对话、匹配工作区与历史会话的键盘可访问列表）。
- * 边界与依赖：归属 `features/sidebar`；仅依赖 `@/core/*`、`@/ui/*` 与 `./store`。
- * 核心不变量：正在延迟撤销删除的会话不出现在搜索结果中；上下键切换始终遵守输入法合成态保护。
- */
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { FolderOpen, MessageSquare, Plus, Search, X } from "lucide-react";
 import type { Conversation } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Dialog } from "@/ui/primitives";
-import { isImeComposing } from "@/ui/ime";
+import { useCommandList } from "@/ui/useCommandList";
 import { cn } from "@/ui/utils";
 import { useSidebarStore } from "@/features/sidebar/store";
 
@@ -57,29 +52,31 @@ export function GlobalSearch({
 }: GlobalSearchProps) {
   const { t } = useI18n();
   const pendingDeleteId = useSidebarStore((s) => s.pendingDelete?.id);
-  const [index, setIndex] = useState(0);
-  const listId = useId();
-  const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const failed = error != null;
 
-  const rows = useMemo(
-    () => globalSearchRows(loading || failed ? [] : conversations.filter((c) => c.id !== pendingDeleteId), query),
-    [conversations, loading, failed, pendingDeleteId, query],
-  );
-  const active = Math.min(index, rows.length - 1);
-
-  useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [active, rows]);
+  const rows = useMemo(() => globalSearchRows(
+    loading || failed ? [] : conversations.filter((c) => c.id !== pendingDeleteId), query,
+  ), [conversations, loading, failed, pendingDeleteId, query]);
 
   const choose = (row: SearchRow) => {
     onClose();
     if (row.kind === "new") onNewChat();
     else onOpenConversation(row.conversationId);
   };
-  const optionId = (pos: number) => `${listId}-${pos}`;
-  const groups: Array<{ label: string | null; kind: SearchRow["kind"] }> = [
+  const {
+    activeIndex: active,
+    setActiveIndex: setIndex,
+    handleKeyDown,
+    activeOptionId,
+    listId,
+    listRef: list,
+    optionId,
+  } = useCommandList({
+    items: rows,
+    onSelect: choose,
+  });
+  const groups: { label: string | null; kind: SearchRow["kind"] }[] = [
     { label: null, kind: "new" },
     { label: t("sidebar.searchWorkspaces"), kind: "workspace" },
     { label: t("sidebar.threads"), kind: "chat" },
@@ -90,23 +87,28 @@ export function GlobalSearch({
     <Dialog open onClose={onClose} ariaLabel={t("sidebar.searchDialogTitle")}>
       <div className="flex items-center gap-2 border-b border-hairline px-3 py-2.5">
         <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-ink-muted" strokeWidth={1.6} />
-        <input ref={input} role="combobox" aria-label={t("sidebar.searchDialogTitle")} aria-expanded="true"
-          aria-autocomplete="list" aria-controls={listId} aria-activedescendant={optionId(active)}
-          placeholder={t("sidebar.searchPlaceholder")} value={query} autoComplete="off" spellCheck={false}
-          onChange={(e) => { onQueryChange(e.target.value); setIndex(0); }}
-          onKeyDown={(e) => {
-            if (isImeComposing(e)) return;
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              setIndex((active + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              choose(rows[active]);
-            }
-          }}
-          className="min-w-0 flex-1 bg-transparent text-sm text-ink-primary placeholder:text-ink-muted outline-none" />
-        <button type="button" onClick={onClose} aria-label={t("sidebar.searchClose")}
-          className="rounded-md p-1.5 text-ink-muted hover:bg-subtle hover:text-ink-primary transition-colors">
+        <input
+          ref={input}
+          role="combobox"
+          aria-label={t("sidebar.searchDialogTitle")}
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls={listId}
+          aria-activedescendant={activeOptionId}
+          placeholder={t("sidebar.searchPlaceholder")}
+          value={query}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => { onQueryChange(event.target.value); setIndex(0); }}
+          onKeyDown={handleKeyDown}
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink-primary placeholder:text-ink-muted outline-none"
+        />
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t("sidebar.searchClose")}
+          className="rounded-md p-1.5 text-ink-muted hover:bg-subtle hover:text-ink-primary transition-colors"
+        >
           <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.6} />
         </button>
       </div>

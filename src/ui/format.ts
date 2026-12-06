@@ -28,3 +28,13 @@ export function formatContextWindow(tokens: number): string {
   return `${Math.round(tokens / 1000)}k`;
 }
 
+export function formatGatewayHost(baseUrl: string | null | undefined): string {
+  const raw = baseUrl?.trim();
+  if (!raw) return "";
+  try {
+    return new URL(raw).host || raw;
+  } catch {
+    return raw;
+  }
+}
+

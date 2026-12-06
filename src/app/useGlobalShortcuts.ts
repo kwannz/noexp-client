@@ -3,6 +3,7 @@
  * 边界与依赖：归属 `src/app/`，读取 `./toolRegistry` 工具快捷键表并驱动顶层布局开关。
  * 核心不变量/约束：通过 `useLayoutEffect` 同步挂载监听器保证入口可见即可响应；全局搜索打开时独占键盘；`Escape` 严格按优先级弹栈。
  */
+import { isImeComposing } from "@/ui/ime";
 import { useLayoutEffect } from "react";
 import type { DrawerId, EntityPageId } from "@/core/layoutStore";
 import { toggleTool, toolForShortcut } from "@/app/toolRegistry";
@@ -55,7 +56,7 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
 export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
   useLayoutEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (p.searchOpen) return;
+      if (p.searchOpen || isImeComposing(e)) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (mod && e.shiftKey && !e.altKey && key === "f") {
@@ -70,9 +71,9 @@ export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
         }
         return;
       }
-      if (mod && key === "k") { e.preventDefault(); p.toggleModelPalette(); return; }
-      if (mod && e.shiftKey && key === "o") { e.preventDefault(); void p.onNewChat(); return; }
-      if (mod && (key === "b" || e.key === "\\")) { e.preventDefault(); p.toggleSidebar(); return; }
+      if (mod && !e.shiftKey && !e.altKey && key === "k") { e.preventDefault(); p.toggleModelPalette(); return; }
+      if (mod && e.shiftKey && !e.altKey && key === "o") { e.preventDefault(); void p.onNewChat(); return; }
+      if (mod && !e.shiftKey && ((!e.altKey && key === "b") || e.key === "\\")) { e.preventDefault(); p.toggleSidebar(); return; }
       const tool = toolForShortcut(e);
       if (tool) { e.preventDefault(); toggleTool(tool.id); return; }
       if (e.key === "Escape") {

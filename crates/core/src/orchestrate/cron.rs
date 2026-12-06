@@ -134,10 +134,6 @@ impl CronSchedule {
         })
     }
 
-    pub fn expression(&self) -> &str {
-        &self.raw
-    }
-
     fn matches_day(&self, year: i32, month: u32, day: u32) -> bool {
         let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
             return false;

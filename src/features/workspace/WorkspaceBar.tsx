@@ -16,15 +16,25 @@ import { isWorkspaceBound, useWorkspaceSnapshot, useWorkspaceStore, validateBran
 export interface WorkspaceBarProps {
   conversationId: string | null;
   onWorkspaceChanged?: () => void;
-  onOpenFolder: () => void;
+  onOpenFolder?: () => void;
+  /** Shows the changes in the right tool area (its Review tab). */
   onOpenReview: () => void;
   onOpenTerminal?: () => void;
   onOpenFanout?: () => void;
+  /** Inline beside EnvironmentSwitcher in non-welcome local chats: omits duplicate folder path controls. */
+  inline?: boolean;
   className?: string;
 }
 
 export function WorkspaceBar({
-  conversationId, onWorkspaceChanged, onOpenFolder, onOpenReview, onOpenTerminal, onOpenFanout, className,
+  conversationId,
+  onWorkspaceChanged,
+  onOpenFolder,
+  onOpenReview,
+  onOpenTerminal,
+  onOpenFanout,
+  inline = false,
+  className,
 }: WorkspaceBarProps) {
   const { t } = useI18n();
   const { status, loadingStatus, mutating, error } = useWorkspaceSnapshot(conversationId);
@@ -37,7 +47,7 @@ export function WorkspaceBar({
   const [barNotice, setBarNotice] = useState<string | null>(null);
   const [barWarning, setBarWarning] = useState<string | null>(null);
 
-  useEffect(() => { void refreshStatus(conversationId || ""); }, [conversationId, refreshStatus]);
+  useEffect(() => { if (conversationId) void refreshStatus(conversationId); }, [conversationId, refreshStatus]);
 
   const handleUnbind = async () => {
     if (!conversationId || mutating) return;
@@ -77,20 +87,46 @@ export function WorkspaceBar({
   const activePath = isBound ? status?.worktreePath || status?.rootPath || null : null;
 
   return (
-    <div data-testid="workspace-bar"
-      className={cn("relative flex flex-col gap-1.5 rounded-xl border border-hairline bg-surface/90 px-3 py-2 overflow-hidden min-w-0 max-w-full", className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+    <div
+      data-testid="workspace-bar"
+      className={cn(
+        "relative flex flex-col gap-1.5 overflow-hidden min-w-0 max-w-full",
+        inline
+          ? "flex-1"
+          : "rounded-xl border border-hairline bg-surface/90 px-3 py-2",
+        className,
+      )}
+    >
+      <div className={cn("flex flex-wrap items-center gap-1.5 min-w-0", inline ? "justify-between" : "justify-between gap-2")}>
         {!isBound || !status ? (
-          <Button variant="outline" size="sm" data-testid="workspace-open-folder" onClick={onOpenFolder}>
-            <FolderGit2 className="h-3.5 w-3.5" />{t("files.openFolder")}
-          </Button>
+          !inline && onOpenFolder && (
+            <Button variant="outline" size="sm" data-testid="workspace-open-folder" onClick={onOpenFolder}>
+              <FolderGit2 className="h-3.5 w-3.5" />{t("files.openFolder")}
+            </Button>
+          )
         ) : (
           <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
-            <Button variant="ghost" size="xs" onClick={onOpenFolder} aria-label={t("files.workspace")} title={activePath ?? undefined}
-              className="font-mono max-w-[180px] xl:max-w-[240px] min-w-0">
-              <FolderGit2 className="h-3 w-3 shrink-0 text-accent-warm" /><span className="truncate">{activePath}</span>
-            </Button>
-            {status.branch && <Badge variant="cool" className="font-mono"><GitBranch className="h-3 w-3 shrink-0" /><span>{status.branch}</span></Badge>}
+            {!inline && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={onOpenFolder}
+                aria-label={t("files.workspace")}
+                title={activePath ?? undefined}
+                className="font-mono max-w-[180px] xl:max-w-[240px] min-w-0"
+              >
+                <FolderGit2 className="h-3 w-3 shrink-0 text-accent-warm" />
+                <span className="truncate">{activePath}</span>
+              </Button>
+            )}
+
+            {status.branch && (
+              <Badge variant="cool" className="font-mono">
+                <GitBranch className="h-3 w-3 shrink-0" />
+                <span>{status.branch}</span>
+              </Badge>
+            )}
+
             {status.isGitRepo && (
               <Badge variant={status.dirtyCount > 0 ? "warm" : "emerald"}>
                 {status.dirtyCount > 0 ? t("workspace.dirtyCount", { count: status.dirtyCount }) : t("workspace.cleanRepo")}
@@ -102,7 +138,7 @@ export function WorkspaceBar({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+        <div className={cn("flex flex-wrap items-center gap-1.5 min-w-0 max-w-full", inline && "ml-auto")}>
           {isBound && status?.isGitRepo && (
             <>
               <Button type="button" variant="outline" size="xs" data-testid="workspace-worktree-toggle" disabled={mutating}

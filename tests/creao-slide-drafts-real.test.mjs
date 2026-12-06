@@ -135,19 +135,14 @@ test("[CREAO-05] the running app removes a slide draft at startup, on a truncati
     await select(deck.title);
     if (!(await js(`!!document.querySelector(${JSON.stringify(TOOLS)})?.checkVisibility()`))) await clickButton(page, "body", "Toggle right workspace");
     await clickButton(page, TOOLS, "Review");
-    await until(() => js(`[...document.querySelectorAll('select[aria-label="Select checkpoint"] option')].some((o) => o.textContent.startsWith("Turn 2 "))`),
-      "Review lists the turn checkpoints");
-    await js(`(() => {
-      const box = document.querySelector('select[aria-label="Select checkpoint"]');
-      const value = [...box.options].find((o) => o.textContent.startsWith("Turn 2 ")).value;
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(box, value);
-      box.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
-    await clickElement(page, '[data-testid="review-rollback-button"]');
+    await clickElement(page, '[data-testid="review-checkpoints-toggle"]');
+    const turnTwoCheckpoint = checkpoints.find((cp) => cp.label === "Turn 2");
+    const checkpointRow = `[data-testid="checkpoint-item-${turnTwoCheckpoint.id}"]`;
+    await clickElement(page, `${checkpointRow} [data-testid="checkpoint-rollback-trigger"]`);
     await until(() => js(`(() => { const box = [...document.querySelectorAll('[data-testid="review-pane"] label')]
       .find((l) => l.textContent.trim() === "Also truncate chat")?.querySelector('input'); if (!box) return false; if (!box.checked) box.click(); return box.checked; })()`),
       "The rollback offers to truncate the chat");
-    await clickElement(page, '[data-testid="review-confirm-rollback"]');
+    await clickElement(page, `${checkpointRow} [data-testid="checkpoint-rollback-confirm"]`);
     await until(() => js(`!document.querySelector('${article(two.assistantMessageId)}') && !!document.querySelector('${article(one.assistantMessageId)}')`),
       "The chat shows only turn 1 after the rollback");
     const tree = await client.command("get_conversation_tree", { conversationId: deck.id });

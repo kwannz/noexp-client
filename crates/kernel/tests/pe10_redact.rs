@@ -6,7 +6,7 @@ use std::{hint::black_box, time::Instant};
 
 #[test]
 fn mixed_secret_kinds_preserve_unicode_and_usage() {
-    let input = "中文👩‍💻 input_tokens=42 sk-abcdefghi AWS=AKIA1234567890123456 password='测试秘密'";
+    let input = "中文👩‍💻 input_tokens=42 sk-abcdefghi AWS=AKIA1234567890123456 password='测试秘密'"; // FAKE credentials for the real redactor
     assert_eq!(
         kernel::redact(input),
         "中文👩‍💻 input_tokens=42 [REDACTED] AWS=[REDACTED] password='[REDACTED]'"

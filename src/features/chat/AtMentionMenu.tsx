@@ -13,7 +13,7 @@ import { cn } from "@/ui/utils";
 export interface MentionItem {
   id: string;
   group: "commands" | "members" | "roles" | "skills" | "tools" | "files";
-  kind: "command" | "member" | "role" | "preset" | "space" | "tool" | "mcp" | "file" | "folder" | "diff";
+  kind: "command" | "member" | "role" | "preset" | "space" | "mcp" | "file" | "folder" | "diff";
   label: string;
   subtitle: string;
   badge: string;
@@ -21,7 +21,6 @@ export interface MentionItem {
   roleToken?: string;
   preset?: Skill;
   spaceId?: string;
-  tool?: "browser";
   insertText?: string;
   run?: () => void;
 }
@@ -47,7 +46,6 @@ const KIND_ICON: Record<MentionItem["kind"], { Icon: typeof Bot; color: string }
   mcp: { Icon: Plug, color: "text-accent-cool" },
   preset: { Icon: Sparkles, color: "text-accent-warm" },
   space: { Icon: Globe, color: "text-accent-emerald" },
-  tool: { Icon: Globe, color: "text-accent-emerald" },
 };
 
 export function AtMentionMenu({ id, title, emptyLabel, items, activeIndex, onHoverIndex, onSelect, status }: AtMentionMenuProps) {

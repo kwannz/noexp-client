@@ -60,7 +60,7 @@ test("security gate detects credential values and complete private keys", async 
   await assert.rejects(auditPackage(dir), error => /credential/i.test(error.message) && !error.message.includes(token));
   await writeFile(file, Buffer.from(token, "utf16le"));
   await assert.rejects(auditPackage(dir), /credential/i);
-  await writeFile(file, `-----BEGIN PRIVATE KEY-----\n${randomBytes(96).toString("base64")}\n-----END PRIVATE KEY-----`);
+  await writeFile(file, `-----BEGIN PRIVATE KEY-----\n${randomBytes(96).toString("base64")}\n-----END PRIVATE KEY-----`); // FAKE private key material
   await assert.rejects(auditPackage(dir), /private key/i);
 });
 

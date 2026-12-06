@@ -140,7 +140,7 @@ test("[CREAO-07] the Files tool attaches the open file to the main draft and cop
     .map((b) => b.parentElement.querySelector('.truncate')?.textContent)`);
 
   await selectHistoryItem(page, "Files chat");
-  await until(() => js(`document.querySelector("main")?.textContent.includes("Files chat")`), "The files chat opens");
+  await until(() => js(`document.querySelector("main")?.getAttribute("aria-label") === "Files chat"`), "The files chat opens");
   if (!(await js(`!!document.querySelector(${JSON.stringify(TOOLS)})?.checkVisibility()`))) await clickButton(page, "body", "Toggle right workspace");
   await clickButton(page, TOOLS, "Files");
   await until(async () => (await paneText()).includes("notes.md"), "The Files tool lists the bound folder");

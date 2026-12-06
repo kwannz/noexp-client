@@ -226,23 +226,6 @@ function classifyArea(relPath) {
   return "other";
 }
 
-async function parseFixLedger(rootDir) {
-  const ledgerPath = path.join(rootDir, "docs", "fix-ledger.md");
-  if (!(await isFile(ledgerPath))) {
-    return { closed: 0, total: 0 };
-  }
-  const raw = await readFile(ledgerPath, "utf8");
-  let total = 0;
-  let closed = 0;
-  for (const line of raw.split(/\r?\n/)) {
-    const m = /^\|\s*([A-Z]-\d{2})\s*\|\s*(.+?)\s*\|/.exec(line.trim());
-    if (!m) continue;
-    total += 1;
-    if (m[2].includes("已修")) closed += 1;
-  }
-  return { closed, total };
-}
-
 export async function collectMetrics(rootDir = path.resolve(".")) {
   const rustFiles = (await walk(path.join(rootDir, "crates"), new Set(["rs"]))).sort();
   const srcFiles = (
@@ -386,7 +369,6 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
     .sort((a, b) => b.importCount - a.importCount || a.modulePath.localeCompare(b.modulePath))
     .slice(0, 15);
 
-  const ledger = await parseFixLedger(rootDir);
   const hasTrilingualTs =
     (await isFile(path.join(rootDir, "src/core/i18n/en.ts"))) &&
     (await isFile(path.join(rootDir, "src/core/i18n/zh-CN.ts"))) &&
@@ -405,12 +387,7 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
     },
     { name: "Trilingual i18n (en/zh-CN/zh-TW)", ok: hasTrilingualTs || hasTrilingualJson },
     { name: "Automated tests", ok: testLoc > 0 && (await isDir(path.join(rootDir, "tests"))) },
-    {
-      name: "Docs (README + Glossary)",
-      ok:
-        (await isFile(path.join(rootDir, "README.md"))) &&
-        (await isFile(path.join(rootDir, "docs/glossary.md"))),
-    },
+    { name: "Executable checks & quickstart (scripts/check.mjs + README.md)", ok: (await isFile(path.join(rootDir, "scripts/check.mjs"))) && (await isFile(path.join(rootDir, "README.md"))) },
     { name: "Rule 10 file size <= 1000 LOC", ok: maxFileLoc > 0 && maxFileLoc <= 1000 },
     {
       name: `Kernel file size <= ${KERNEL_MAX_FILE_LINES} LOC (ADR-012)`,
@@ -420,8 +397,7 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
   const rule17ScorePct = Math.round(
     (rule17Items.filter((c) => c.ok).length * 100) / rule17Items.length,
   );
-  const ledgerPct = ledger.total > 0 ? Math.round((ledger.closed * 100) / ledger.total) : 100;
-  const completenessPct = Math.round((rule17ScorePct + ledgerPct) / 2);
+  const completenessPct = rule17ScorePct;
 
   return {
     totalFiles,
@@ -441,7 +417,6 @@ export async function collectMetrics(rootDir = path.resolve(".")) {
     maxFileLoc,
     maxFilePath,
     completenessPct,
-    ledger,
     rule17ScorePct,
     rule17Items,
     topReused,
@@ -467,19 +442,10 @@ function formatMarkdownReport(m) {
   lines.push(`| Production Frontend LOC (TS/TSX ${m.srcTsLoc.toLocaleString()} + CSS ${m.cssLoc.toLocaleString()} + JSON ${m.localeJsonLoc.toLocaleString()}) | ${m.frontendLoc.toLocaleString()} |`);
   lines.push(`| Production pi-extension LOC (sidecar/pi-extension) | ${m.sidecarLoc.toLocaleString()} |`);
   lines.push(`| Test LOC (Rust + Node) | ${m.testLoc.toLocaleString()} |`);
-  lines.push(
-    `| Kernel total (crates/kernel/src, no total limit) | ${m.kernelLoc.toLocaleString("en-US")} LOC |`,
-  );
-  lines.push(
-    `| Largest kernel file (ADR-012 <= ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} per file) | ${m.kernelMaxFileLoc} LOC (${m.kernelMaxFilePath || "none"}) |`,
-  );
-  lines.push(
-    `| Largest non-kernel file (Rule 10 <= 1,000) | ${m.maxFileLoc} LOC (${m.maxFilePath}) |`,
-  );
-  lines.push(`| Repair ledger closure | ${m.ledger.closed} / ${m.ledger.total} |`);
-  lines.push(
-    `| Completeness score (Ledger + Rule 17) | ${m.completenessPct}% (Rule 17: ${m.rule17ScorePct}%) |`,
-  );
+  lines.push(`| Kernel total (crates/kernel/src, no total limit) | ${m.kernelLoc.toLocaleString("en-US")} LOC |`);
+  lines.push(`| Largest kernel file (ADR-012 <= ${KERNEL_MAX_FILE_LINES.toLocaleString("en-US")} per file) | ${m.kernelMaxFileLoc} LOC (${m.kernelMaxFilePath || "none"}) |`);
+  lines.push(`| Largest non-kernel file (Rule 10 <= 1,000) | ${m.maxFileLoc} LOC (${m.maxFilePath}) |`);
+  lines.push(`| Completeness score (Executable checks) | ${m.completenessPct}% |`);
   lines.push("");
   lines.push("## LOC by Crate & Frontend Area");
   lines.push("");

@@ -154,14 +154,14 @@ test("[CREAO-02] the + menu attaches workspace and device files in the running a
 
   // A chat with no folder says so instead of offering files.
   await selectHistoryItem(page, "Plain chat");
-  await until(() => js(`document.querySelector("main")?.textContent.includes("Plain chat")`), "The plain chat opens");
+  await until(() => js(`document.querySelector("main")?.getAttribute("aria-label") === "Plain chat"`), "The plain chat opens");
   await openPicker();
   await until(async () => (await dialogText()).includes("has no workspace yet"), "An unbound chat explains why there are no files");
   await pressKey(page, "Escape", "Escape");
   await until(async () => (await dialogText()) === null, "Escape closes the picker");
 
   await selectHistoryItem(page, "Files chat");
-  await until(() => js(`document.querySelector("main")?.textContent.includes("Files chat")`), "The files chat opens");
+  await until(() => js(`document.querySelector("main")?.getAttribute("aria-label") === "Files chat"`), "The files chat opens");
   await openPicker();
   await until(async () => (await dialogText()).includes("notes.md"), "The bound folder is listed");
   assert.ok(!(await dialogText()).includes(".env"), "protected files are not offered");

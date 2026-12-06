@@ -3538,3 +3538,96 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PURGE-MERGE-SEND-01：发送失败基准等待真实浏览器拦截就绪
 
 来源：PURGE-LEGACY-MERGE-01。首轮百场景 S029 失败，额外十轮记录再次复现一次：Fetch.enable 返回后约 3 ms 发出的 send_message 未收到 requestPaused，后续请求才开始暂停，aborted=0 而真实消息已完成。基准改为导航前安装已有 interceptFetch，并等待真实 read_workspace_mention 请求通过拦截后才发送；沿用统一回调收尾。保留一次中断、草稿和附件逐字相等、一次真实重试及文件字节到达网关的全部断言，新增被中断请求零网关命中的断言；不加 sleep、不扩超时、不改产品实现。修复后直接调用同一真实 S029 场景连续 20/20 通过，完整门禁另行重跑。
+
+<a id="ui-erg-02"></a>
+### UI-ERG-02（计划 02 阶段 1）：`TopNav` 解析畸形网关地址不再抛 `Invalid URL` 崩溃
+
+来源：UI 对标审计发现 `src/app/TopNav.tsx:85-87` 直接执行 `new URL(config.gatewayBaseUrl).host` 且无异常处理，而 `src/app/useCodeWorkspaceActions.ts:294-301` 另写了一套带 `try/catch` 的主机名解析。
+
+修复：在 `src/ui/format.ts` 沉淀唯一纯函数 `formatGatewayHost(baseUrl)`，同时替换 `TopNav.tsx` 与 `useCodeWorkspaceActions.ts` 两处重复解析逻辑；非法地址安全回退为原始非空字符串（空值回退 `t("common.live")`）。
+
+先失败：`tests/shell-ux.test.mjs` 新增畸形 `gatewayBaseUrl`（`"not-a-valid-url"`）渲染 `TopNav` 用例，修复前抛出 `TypeError [Error]: Invalid URL`，修复后 8/8 通过且 `pnpm typecheck` 通过。
+
+<a id="ui-erg-03"></a>
+### UI-ERG-03（计划 02 阶段 1）：`ReasoningEffortPill` 补齐点击外部收起、`Escape` 拦截、`dismissSignal` 与禁用态
+
+来源：UI 审计发现 `src/features/chat/ReasoningEffortPill.tsx` 缺少外部点击监听、`Escape` 捕获拦截、`dismissSignal` 响应与 `!onChange` 禁用态，点开后无法点空白处或按 `Escape` 收起，与同排 `PermissionModePill` 行为不一致。
+
+修复：`ReasoningEffortPill` 接入 `dismissSignal?: boolean`、`mousedown` 外部点击收起、带 `isImeComposing` 守卫的捕获阶段 `Escape` 关闭、移动端安全浮层定位及 `disabled={!onChange}`，并在 `Composer.tsx` 传入 `dismissSignal={dismissPopovers}`。
+
+先失败：`tests/creao-composer-commands.test.mjs` 在真实 Chromium 中新增 `UI-ERG-03` 断言，修复前在 `disabled` 检查即失败（`false !== true`），修复后禁用态、`Escape` 不冒泡至窗口、点击外部收起全部通过。
+
+<a id="ui-erg-04"></a>
+### UI-ERG-04（计划 02 阶段 1）：流式期点击入队与立即注入统一经过 `submitDraft()` 守卫
+
+来源：UI 审计发现 `src/features/chat/Composer.tsx:901-925` 在流式生成期间点击“加入队列”或“立即注入”直接触发 `onQueueSend`/`onInjectNow`，绕过了 `submitDraft()` 与 `/compact` 判断，导致 `/slide`、`/workflow`、`/compact` 被当作普通消息入队；同时“立即注入”仅发送文本却在纯附件草稿时出现。
+
+修复：在 `Composer.tsx` 中提取统一 `submitPrimaryDraft` 与 `submitInjectDraft`，让回车键、入队按钮与立即注入按钮共享同一 `submitDraft()` 与 `/compact` 守卫，并仅在存在非空文本时展示“立即注入”按钮。
+
+先失败：`tests/creao-composer-commands.test.mjs` 新增流式态 `<Harness name="streaming" streaming />` 真实 Chromium 回归，修复前点击入队执行 `/slide outline` 断言失败，修复后 `/slide`、`/compact` 与 `/workflow` 三条流式点击路径全部通过。
+
+<a id="ui-erg-05"></a>
+### UI-ERG-05（计划 02 阶段 1）：统一分屏自动收起、快捷键修饰键/IME 守卫与清理死 `AskBanner` 挂载
+
+来源：UI 审计发现三处壳层隐患。(1) `shouldAutoCollapsePeerPane`（`<1240px` 自动收起侧栏）仅在 `handleToggleSplit` 内执行，从工作区条、`openTool`、首页卡片等路径打开右侧分屏会绕过自动收起导致中屏三栏挤压；(2) `useGlobalShortcuts.ts` 的 `⌘K`、`⌘B`、`⌘⇧O` 与 `toolForShortcut` 缺少 `!e.shiftKey`/`!e.altKey` 及 IME 组合守卫；(3) `App.tsx:778` 恒传 `pendingApprovals={[]}`，导致 `SplitWorkspace.tsx` 内部 `<AskBanner>` 为死挂载。
+
+修复：(1) `useLayoutStore` 追踪 `viewportWidth` 并在 `setSplitOpen(true)` 内统一执行 `<1240px` 自动收起侧栏与窄屏清浮层，`useCodeWorkspaceActions.ts` 删除重复逻辑，首页 Browser 卡片统一走 `handleToggleSplit("browser")`；(2) `useGlobalShortcuts.ts` 接入 `isImeComposing(e)` 并为 `⌘K`/`⌘B`/`⌘⇧O` 及 `toolForShortcut` 补齐修饰键守卫，同时保留 `⌘\` 对欧式键盘 Option 组合的兼容；(3) 删除 `SplitWorkspace.tsx` 死 `AskBanner` 挂载与透传属性，`App.tsx` 与 `ChatWorkspace.tsx` 直接从 `@/features/ask/AskBanner` 导入。
+
+先失败：`tests/layout-store-single-owner.test.mjs` 新增 `UI-ERG-05` 断言 `1180px` 下调用 `setSplitOpen(true)` 自动收起侧栏，修复前失败（`true !== false`）；修复后 `layout-store-single-owner` 与 `tests/tool-registry-real.test.mjs` 真实 Chromium 1180px 视口及 `Ctrl+Shift+K`/`Ctrl+Shift+B` 回归全部通过。
+
+<a id="ui-erg-06"></a>
+### UI-ERG-06（计划 02 阶段 2）：根治透明令牌、沉淀 `DiffView` 并合并右侧单一审查面板
+
+来源：UI 审计与 Codex/Claude Code 对标发现右侧并存 `diff` 与 `review` 两个标签、3 套重复 Diff 渲染器、`subtle`/`hairline` 缺少 RGB 通道导致 25 处 `/opacity` 失效、`DiffFileBlock` 用 `<button>` 包裹代码行阻断拖选复制、批注堆在文件尾、无变更时 `CommitFooter` 常驻占屏以及 `SplitWorkspace` 最大化写死 `top-12`。
+
+修复：(1) `src/index.css` 全部 4 套浅深预设补齐 `--bg-subtle-rgb`/`--bg-subtle-alpha` 与 `--border-hairline-rgb`/`--border-hairline-alpha` 并接入 `tailwind.config.ts` `<alpha-value>`，同时将 `.workspace-tool-tabs` 激活下划线统一为主强调色；(2) `src/features/workspace/diff.ts` 提升至 `src/core/diff.ts`（保留 C-quote 解码、512 KiB 保护、未跟踪文件与 Git blob `revision` 锚点并新增 `fromStructuredDiff`），新建共享 `src/ui/DiffView.tsx`（吸顶文件头、行号槽按钮、代码区自由拖选复制、三语状态徽章），迁移 `FanoutComparisonBar` 并删除 `classifyDiffLines`；(3) 从 `SplitPaneTab` 与 `TOOL_REGISTRY` 移除 `diff` 并把脏点迁至 `review`，删除 `WorkspaceDiffPanel.tsx` 与 `DiffFileBlock.tsx`；`ReviewPane` 保留 `working_tree` / `this_turn` / `conversation` 三档范围、展示分支与 worktree 上下文、文件头支持一键在 `Files` 中打开（经 `SplitWorkspace` 调用 `useFilesStore.getState().openFile`）、批注直接锚定到目标行下方、无变更时折叠 `CommitFooter`、用可折叠检查点与注入式 `hooksSlot: ReactNode` 替代二级子标签并统一由 `useReviewStore` 持有检查点状态；`SplitWorkspace` 动态测量最大化 `top` 偏移。
+
+验证：新增 `tests/ui-erg-06-unified-review.test.mjs` 并同步更新 9 组回归与三语 i18n 快照；`pnpm check` 21/21、`pnpm typecheck` 与 11 组 Node/Chromium 套件 46/46 通过。
+
+<a id="ui-erg-07"></a>
+### UI-ERG-07（计划 02 阶段 3）：消除顶部重复工作区路径与欢迎页干扰，修全欢迎页会话边界守卫
+
+来源：UI 审计发现非欢迎态本地会话上方 `EnvironmentSwitcher` 与 `WorkspaceBar` 重复显示路径、欢迎页仍常驻 `WorkspacePanelHeader`、右侧 Dock 底部重复出现 `openSideAction`、后台会话待审批 Ask 或 Workflow Plan 会误关空白新会话首页，且 `WorkspaceBar` 在 `conversationId === null` 时发起 `refreshStatus("")`。
+
+修复：`WorkspaceEnvironment` 与 `WorkspaceBar`（`inline={!welcome}`）收紧为单行自适应条并保留 `FLAKY-FANOUT-01` 弹窗顺序；`showMainWelcome === true` 时隐藏 `WorkspacePanelHeader`（在 `<main>` 补 `aria-label` 并在 `.workspace-home-secondary` 保留轻量群聊与侧聊入口）；移除 `DualRegionContainer` 重复的 `openSideAction`；将 `pendingApprovals` 与 `activeWorkflow` 均收窄至当前 `activeConvId`；`WorkspaceBar` 在 `conversationId === null` 时跳过刷新。
+
+验证：新增 `tests/ui-erg-07-chrome-welcome.test.mjs`（含真实 Chromium 空 ID 守卫与跨会话审批隔离）并同步更新受影响测试。
+
+<a id="ui-erg-08"></a>
+### UI-ERG-08（计划 02 阶段 3）：清理 `@ego lite` 重复入口、合并行内提示槽并瘦身 `Composer.tsx`
+
+来源：UI 审计发现 `Composer.tsx` 达 968 行逼近 1,000 行上限、`@` 菜单重复提供底部已有开关的 `@ego lite`、条件提示胶囊分散且流式 3 按钮并排易在窄屏折行。
+
+修复：保留 `@` 菜单中的技能项（对齐计划 01 阶段 9），移除重复的 `@ego lite`；合并 `commandNotice` 与 `skillInjectNotice` 为单一 `ComposerInlineNotice`；将流式队列与立即插话收拢进紧凑按钮组 `ComposerSubmitControls`（`ComposerActions.tsx`）并抽离横幅到 `ComposerBanners.tsx`，将 `Composer.tsx` 降至 756 行。
+
+验证：扩展 `tests/creao-composer-commands.test.mjs` 与 `tests/creao-mcp-mentions-real.test.mjs`，15 组 Node/Chromium 套件 89/89 通过。
+
+<a id="ui-erg-09"></a>
+### UI-ERG-09（计划 02 阶段 4）：沉淀共享 `useCommandList` 无头 Hook 并升级 `⌘K` 为可搜索命令面板
+
+来源：UI 审计发现占用 `⌘K` 的 `ModelCommandPalette` 无搜索、无键盘方向键导航、无滚动上限且缺 `ariaLabel`，而 `GlobalSearch` 已有一套独立的键盘列表状态机；同时 `Dialog` 的 `Escape` 处理缺少 CJK IME 组合守卫。
+
+修复：新建 `src/ui/useCommandList.ts` 供 `GlobalSearch` 与 `ModelCommandPalette` 共享（含 `combobox`/`listbox`/`aria-activedescendant`、方向键、IME 守卫、滚动跟随、缩容夹紧与跳过禁用项）；为 `src/ui/primitives.tsx` 的 `useFocusTrap` 补齐 `isImeComposing` 守卫；`ModelCommandPalette` 增加自动聚焦过滤框、`max-h-[55dvh]` 滚动列表、`<Dialog ariaLabel>`、空过滤态、`InlineNotice` 报错以及由 `src/app/AppDrawers.tsx` 注入的 `quickActions`（严守 `features/` 零依赖 `app/` 与 ADR-013 目录校验）。
+
+验证：新增 `tests/command-list.test.mjs`（含 150 轮随机不变量扫描）与 `tests/command-palette-real.test.mjs`（真实 Chromium `Ctrl+K`、切模型、跳转工具与中文 IME Enter/Escape 守卫），8 组套件 39/39 通过。
+
+<a id="ui-erg-10"></a>
+### UI-ERG-10（用户批准方案 A）：重设计 Composer 单行底部控制栏与环形 `UsageMeter`
+
+来源：用户提供深色模式输入框实拍并要求重新设计，核心问题为底部控制栏被 145px 宽的 `Unknown` 用量框与常驻宽文字按钮挤成错位两行、两行括号教程 placeholder 过长以及深色表面层次发平；用户审阅概念对比稿后批准采用方案 A（Claude Code × CREAO 极简无分割单行）。
+
+修复：(1) `UsageMeter.tsx` 在未收到真实网关用量时返回 `null` 不再占位显示 `Unknown`，收到真实用量后渲染 16px SVG 环形进度与真实压缩阈值刻度（点击仍弹出完整 5 项网关明细与进度条）并补齐 `isImeComposing` 守卫；(2) `Composer.tsx`、`ComposerActions.tsx`、`QuickSkillPicker.tsx`、`ReasoningEffortPill.tsx` 统一 `h-7` 单行布局：`+`/`@`、细分隔线、带下拉箭头的 `Collaborate`/`Default`、关闭态图标化的 `ego lite`（开启展开 `ego` 标签），右侧放环形用量、图标化 `Enhance`（流式期隐藏）与高对比圆形发送钮，将激活技能徽章与行内提示抽到独立上方条带杜绝折行，并补足深色顶部内高光与欢迎页向下展开 `+` 菜单的 `sm:bottom-auto sm:top-9` + `z-20` 定位；(3) 三语 `chat.placeholder` 收敛为单行 `"Ask noexp anything…"` / `"向 noexp 提问…"` / `"向 noexp 提問…"` 并同步快照。
+
+验证：`pnpm check` 21/21、`pnpm build` 与 `usage-meter-threshold`、`i18n-catalog`、`r14b-routing-ui`、`creao-composer-commands`（含真实 Chromium 单行坐标断言）、`ui-audit-fixes`、`layout-swap-m17`（31/31）以及 `creao-composer-files-real`、`creao-home-real`（3/3）全通过，并完成深浅 Paper 主题真实截图目测核验。
+
+
+<a id="main-merge-01"></a>
+### MAIN-MERGE-01：主分支与集成分支无损合并、全量验证及下游同步
+
+来源：用户 2026-12-06 指定 `7d1d9bb7` 与 `5e41d570` 正常三方合并。保留 UI-ERG-02..10、BASE_EXEC 23 项静态门禁和 Condition B 精简结构，同时保留 Safe pi、文件凭据、WS 降级、PE10、形式化见证、百场景及全部不可变契约。原有 pi 门禁顺延为第 24 项；旧钥匙串正向允许条款改为零调用的更严格规则。
+
+冲突先失败证据与逐文件决议保存在 `bench/results/main-merge/`。UI 共用 DiffView 并接回逐块审阅、钩子审批；工作区状态仍由单一 store 拥有；三语按键迁移。保留指定台账与变更记录，README 保持 Phase 4 快速入口结构。历史迁移编号表随已退役迁移体系删除，现有 SchemaFingerprint/基线数据库测试继续守护新存储契约。
+
+真实回归暴露并修复合并接缝：默认 working_tree 范围接通逐块接受/拒绝；恢复文件引用读取取消；环境菜单层级高于 Composer；命令面板保留实体页入口；失败读取不再显示空差异成功态。旧检查点、折叠侧栏与欢迎页测试改走实际新控件，原有成功/失败/取消断言保留。
+
+本条不预先宣称门禁或人工验收通过。最终提交、全量日志、哈希校验、两仓快进、WIP 保护及五目标产物见 `bench/results/main-merge/MAIN-MERGE-01-report.md`。

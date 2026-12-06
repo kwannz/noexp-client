@@ -41,8 +41,13 @@ jobs:
       - name: Node tests
         run: pnpm test:ts
 
-      - name: Static checks (12/12 ENFORCED)
+      - name: Static checks (23/23 ENFORCED)
         run: pnpm check
+
+      - name: Verify generated TS bindings are up to date
+        run: |
+          pnpm gen:bindings
+          git diff --exit-code src/core/bindings/
 
       - name: Production build
         run: pnpm build

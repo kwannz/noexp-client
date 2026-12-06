@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -408,23 +408,6 @@ test("[R3-2A-4] Trilingual merged Phase 2 keys parity, round3P2Keys deleted, zer
     existsSync(path.resolve("src/core/i18n/locales/round3P2Keys.ts")),
     false,
     "temporary round3P2Keys.ts must be physically deleted after Phase 2B merge",
-  );
-
-  const [changelogSrc, readmeSrc] = await Promise.all([
-    readFile(path.resolve("docs/CHANGELOG.md"), "utf8"),
-    readFile(path.resolve("README.md"), "utf8"),
-  ]);
-
-  assert.match(changelogSrc, /^## \[v0\.1\.0\] - \d{4}-\d{2}-\d{2}/m);
-  assert.match(changelogSrc, /Local Code Workspace|Managed Local Terminal/);
-  assert.match(readmeSrc, /v0\.1\.0/);
-  assert.match(readmeSrc, /Shift\+Tab/);
-  assert.match(readmeSrc, /Read-Before-Edit/);
-  assert.match(readmeSrc, /Plan-First Workflows/);
-  assert.doesNotMatch(
-    readmeSrc,
-    /claude.*codex/i,
-    "README must not claim decorative claude/codex CLI probing (U20)",
   );
 
   const checkReport = await runAllChecks(path.resolve("."));

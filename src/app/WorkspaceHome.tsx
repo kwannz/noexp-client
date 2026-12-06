@@ -8,7 +8,7 @@ import { ArrowRight, Check, Copy, CornerDownRight, Download, FolderOpen, GitBran
 import { describeBetaCredit, formatAccountMoney, resolveAccountDisplayState, SIGN_IN_PHASE_KEYS } from "@/core/account/accountFlow";
 import { useCapabilityReadiness, type CapabilityId, type CapabilityReadinessItem } from "@/core/account/readiness";
 import type { NoexpAccount } from "@/core/account/useNoexpAccount";
-import type { ConversationTreeView, GlobalConfig, Skill } from "@/core/bindings";
+import type { AskRequest, ConversationTreeView, GlobalConfig, Skill, WorkflowState } from "@/core/bindings";
 import { describeAppError, type ShowToast } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { logWarn } from "@/core/log";
@@ -24,11 +24,24 @@ import { useWorkspaceSnapshot } from "@/features/workspace/store";
 import "./workspaceHome.css";
 
 export function showMainWelcome(view: {
-  tree: ConversationTreeView | null; owner: string | null; ready: boolean; running: boolean; approval: boolean; toolsOpen: boolean; hasTurnError?: boolean;
+  tree: ConversationTreeView | null;
+  owner: string | null;
+  ready: boolean;
+  running: boolean;
+  pendingApprovals: readonly Pick<AskRequest, "conversationId">[];
+  activeWorkflow: Pick<WorkflowState, "conversationId" | "stage"> | null;
+  toolsOpen: boolean;
+  hasTurnError?: boolean;
 }): boolean {
-  const { tree, owner, ready, running, approval, toolsOpen, hasTurnError = false } = view;
+  const { tree, owner, ready, running, pendingApprovals, activeWorkflow, toolsOpen, hasTurnError = false } = view;
+  const hasActivePendingApproval = Boolean(
+    owner && pendingApprovals.some((ask) => ask.conversationId === owner),
+  );
+  const hasActivePendingPlan = Boolean(
+    owner && activeWorkflow && activeWorkflow.conversationId === owner && activeWorkflow.stage === "awaiting_approval",
+  );
   return Boolean(owner && tree && tree.conversation.id === owner && !tree.conversation.parentConversationId
-    && ready && !running && !approval && !toolsOpen && !hasTurnError
+    && ready && !running && !hasActivePendingApproval && !hasActivePendingPlan && !toolsOpen && !hasTurnError
     && !tree.conversation.rootMessageId && tree.activePath.length === 0 && tree.interruptedRuns.length === 0);
 }
 

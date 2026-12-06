@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { cleanupResources } from "./helpers/cleanup.mjs";
 import { pathToFileURL } from "node:url";
-import { chromiumExecutable, clickButton, startTestChromium, until } from "./helpers/chromium.mjs";
+import { chromiumExecutable, clickButton, clickElement, startTestChromium, until } from "./helpers/chromium.mjs";
 import { bundleAndImport, bundleBrowserIife, loadTestTailwindCss } from "./helpers/ssr.mjs";
 
 const OUT_DIR = path.resolve(".test-cache/creao-composer-commands");
@@ -87,8 +87,9 @@ window.addEventListener("keydown", (e) => { if (e.key === "Escape") w.windowEsca
 const skill = (id: string, title: string, tags: string[]) => ({ ...${JSON.stringify(skill("", "", []))}, id, title, tags });
 const skills = [skill("local-123", "Release brief", ["handoff"]), skill("sql-audit", "SQL Audit", ["database"])];
 
-function Harness({ name, actions }: { name: string; actions: boolean }) {
+function Harness({ name, actions, streaming = false }: { name: string; actions: boolean; streaming?: boolean }) {
   const [value, setValue] = useState("");
+  const [effort, setEffort] = useState("default");
   const record = (event: string, detail?: unknown) => w.events.push({ composer: name, event, detail });
   return (
     <div id={name} style={{ width: 760, paddingTop: 360 }}>
@@ -98,8 +99,13 @@ function Harness({ name, actions }: { name: string; actions: boolean }) {
           attachments: [], onAddAttachments() {}, onRemoveAttachment() {}, enableBrowser: false, onToggleBrowser() {},
           presets: skills, spaces: [], activePreset: null,
           onSelectPreset: (preset: { id: string }) => record("skill", preset.id), onClearPreset() {},
-          isStreaming: false, isEnhancing: false, harnessPhase: "idle", phaseDetail: null, onEnhancePrompt() {},
-          onSend: () => record("send", value), onCancel() {},
+          isStreaming: streaming, isEnhancing: false, harnessPhase: streaming ? "streaming" : "idle", phaseDetail: null, onEnhancePrompt() {},
+          onSend: () => record("send", value),
+          onQueueSend: streaming ? () => record("queue", value) : undefined,
+          onInjectNow: streaming ? () => record("inject", value) : undefined,
+          onCancel() {},
+          reasoningEffort: effort,
+          onChangeReasoningEffort: actions ? (next: string) => { setEffort(next); record("effort", next); } : undefined,
           onOpenSlides: actions ? () => record("slides", value) : undefined,
           onOpenWorkflows: actions ? () => record("workflow", value) : undefined,
         } as never)}
@@ -113,6 +119,7 @@ createRoot(document.getElementById("root")!).render(
   <I18nProvider>
     <Harness name="with" actions />
     <Harness name="without" actions={false} />
+    <Harness name="streaming" actions streaming />
   </I18nProvider>,
 );
 `;
@@ -265,13 +272,54 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     assert.deepEqual(await takeEvents(page), []);
     assert.equal(await draftOf(page, "without"), "/slide");
 
-    // The @ menu keeps working with the shared trigger.
+    // The @ menu keeps skills (Plan 01 Phase 9 alignment) and removes the duplicate @ego lite entry (UI-ERG-08).
+    await clear(page, "without");
+    await type(page, "without", "@");
+    await until(() => page.evaluate(`!!document.querySelector('#without [data-testid="mention-item-preset:local-123"]')`), "@ lists skills");
+    assert.equal(
+      await page.evaluate(`!!document.querySelector('#without [data-testid="mention-item-tool:browser"]')`),
+      false,
+      "UI-ERG-08: @ menu must not duplicate the bottom ego lite browser toggle",
+    );
+    assert.equal(
+      await page.evaluate(`!!document.querySelector('#without button[aria-label*="browser"]')`),
+      true,
+      "single bottom ego lite browser toggle stays present",
+    );
     await clear(page, "without");
     await type(page, "without", "Ask @Release");
     await until(() => page.evaluate(`!!document.querySelector('#without [data-testid="mention-item-preset:local-123"]')`), "@ finds the skill");
     await press(page, "Enter");
     await until(async () => (await draftOf(page, "without")) === "Ask @local-123 ", "@ inserts the skill mention");
     assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
+
+    // UI-ERG-08: skill inject notice and command notice share a single ComposerInlineNotice slot.
+    await clear(page, "without");
+    await clickElement(page, '#without [data-testid="composer-skill-trigger"]');
+    await clickButton(page, '#without [data-testid="composer-skill-picker"]', "Apply + Checklist");
+    await until(() => page.evaluate(`document.querySelectorAll('#without [data-testid="composer-inline-notice"]').length === 1`),
+      "injecting a skill renders the single inline notice slot");
+    assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
+    await clear(page, "without");
+    await type(page, "without", "/slide");
+    await press(page, "Escape");
+    await press(page, "Enter");
+    await until(() => page.evaluate(`document.querySelector('#without [data-testid="composer-inline-notice"]')?.textContent.includes('/slide is not available here')`),
+      "command notice replaces the skill notice inside the single inline notice slot");
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('#without [data-testid="composer-inline-notice"]').length`),
+      1,
+      "never renders two concurrent inline notices",
+    );
+
+    // Option A single-row composer invariant: left controls and right submit controls stay on one row.
+    const singleRow = await page.evaluate(`(() => {
+      const left = document.querySelector('#with [data-testid="composer-left-controls"]')?.getBoundingClientRect();
+      const right = document.querySelector('#with [data-testid="composer-submit-controls"]')?.getBoundingClientRect();
+      return left && right ? { dy: Math.abs(left.top - right.top), leftRight: left.right, rightLeft: right.left } : null;
+    })()`);
+    assert.ok(singleRow && singleRow.dy < 6 && singleRow.leftRight <= singleRow.rightLeft,
+      `composer controls stay on one row without wrapping: ${JSON.stringify(singleRow)}`);
 
     // This page has no server, so the @ menu's MCP tool list (CREAO-06) fails; an @ with nothing
     // matching still shows that failure, and Escape closes it inside the composer. With the list
@@ -294,6 +342,58 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await press(page, "Escape");
     assert.equal(await escapes(), shown, "the menu's Escape does not reach the window");
     assert.equal(await page.evaluate(`!!document.querySelector('#without [role=listbox]')`), false);
+
+    // UI-ERG-03: ReasoningEffortPill disables without onChange and closes on Escape and outside click.
+    assert.equal(await page.evaluate(`document.querySelector('#without [data-testid="reasoning-effort-pill"]').disabled`), true,
+      "ReasoningEffortPill is disabled when onChange is omitted");
+    await clickElement(page, '#with [data-testid="reasoning-effort-pill"]');
+    await until(() => page.evaluate(`!!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`), "ReasoningEffortPill opens");
+    const escBeforeEffort = await escapes();
+    await press(page, "Escape");
+    assert.equal(await page.evaluate(`!!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`), false,
+      "Escape closes ReasoningEffortPill menu");
+    assert.equal(await escapes(), escBeforeEffort, "ReasoningEffortPill Escape does not bubble to window");
+    await clickElement(page, '#with [data-testid="reasoning-effort-pill"]');
+    await until(() => page.evaluate(`!!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`), "ReasoningEffortPill reopens");
+    await clickElement(page, "#with [data-draft]");
+    await until(() => page.evaluate(`!document.querySelector('#with [data-testid="reasoning-effort-menu"]')`),
+      "Clicking outside closes ReasoningEffortPill menu");
+
+    // UI-ERG-04 & UI-ERG-08: streaming controls stay compact on one row (joined primary Queue + quick Interrupt + Stop)
+    // and route local commands / /compact through submitDraft.
+    await type(page, "streaming", "/slide outline");
+    await press(page, "Escape");
+    const streamingLayout = await page.evaluate(`(() => {
+      const group = document.querySelector('#streaming [data-testid="composer-streaming-send-group"]');
+      const queue = document.querySelector('#streaming button[aria-label="Queue message"]');
+      const inject = document.querySelector('#streaming button[aria-label="Interrupt now"]');
+      const stop = document.querySelector('#streaming button[aria-label="Stop response"]');
+      if (!group || !queue || !inject || !stop) return null;
+      const qr = queue.getBoundingClientRect(), ir = inject.getBoundingClientRect(), sr = stop.getBoundingClientRect();
+      return {
+        grouped: group.contains(queue) && group.contains(inject),
+        sameRow: Math.abs(qr.top - ir.top) <= 2 && Math.abs(qr.top - sr.top) <= 2,
+        compactInject: inject.textContent.trim() === "" && ir.width <= 40,
+      };
+    })()`);
+    assert.deepEqual(streamingLayout, { grouped: true, sameRow: true, compactInject: true },
+      `UI-ERG-08: streaming send controls must stay compact in a single joined pill beside Stop, got ${JSON.stringify(streamingLayout)}`);
+    await clickElement(page, '#streaming button[aria-label="Queue message"]');
+    await until(async () => (await draftOf(page, "streaming")) === "outline", "Enqueue button runs /slide locally instead of queuing");
+    assert.deepEqual((await takeEvents(page)).map((e) => e.event), ["slides"]);
+
+    await clear(page, "streaming");
+    await type(page, "streaming", "/compact keep details");
+    await press(page, "Escape");
+    await clickElement(page, '#streaming button[aria-label="Queue message"]');
+    assert.deepEqual(await takeEvents(page), [{ composer: "streaming", event: "send", detail: "/compact keep details" }]);
+
+    await clear(page, "streaming");
+    await type(page, "streaming", "/workflow plan");
+    await press(page, "Escape");
+    await clickElement(page, '#streaming button[aria-label="Interrupt now"]');
+    await until(async () => (await draftOf(page, "streaming")) === "plan", "Inject button runs /workflow locally instead of injecting");
+    assert.deepEqual((await takeEvents(page)).map((e) => e.event), ["workflow"]);
     assert.deepEqual(errors, []);
   } catch (error) {
     bodyError = error;

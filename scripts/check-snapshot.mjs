@@ -49,12 +49,26 @@ const WALK_ROOTS = [
     exts: new Set([".mjs", ".js", ".ts", ".tsx"]),
     skipRelDirs: new Set(["bench/results"]),
   },
+  {
+    dir: "clients",
+    exts: new Set([".mjs", ".js", ".ts", ".tsx", ".json", ".md"]),
+  },
+  {
+    dir: "docs",
+    exts: new Set([".md"]),
+  },
+  {
+    dir: ".github",
+    exts: new Set([".yml", ".yaml"]),
+  },
 ];
 
 const EXTRA_FILES = [
   "Cargo.toml",
   "package.json",
   "README.md",
+  "AGENTS.md",
+  "CLAUDE.md",
   "index.html",
   ".github/workflows/release.yml",
   ".cargo/config.toml",

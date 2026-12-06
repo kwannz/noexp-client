@@ -5,9 +5,19 @@
  */
 import { create } from "zustand";
 import {
-  canSwapPanels, createDefaultLayout, flipSidebarSide as flipSidebarSideModel,
-  normalizeRegionWidths, readPersistedLayout, resolveViewportTier, swapLayoutPanels, writePersistedLayout,
-  type PanelKind, type SplitPaneTab, type ViewportTier, type WorkspaceLayout,
+  canSwapPanels,
+  createDefaultLayout,
+  flipSidebarSide as flipSidebarSideModel,
+  normalizeRegionWidths,
+  readPersistedLayout,
+  resolveViewportTier,
+  shouldAutoCollapsePeerPane,
+  swapLayoutPanels,
+  writePersistedLayout,
+  type PanelKind,
+  type SplitPaneTab,
+  type ViewportTier,
+  type WorkspaceLayout,
 } from "@/core/layoutModel";
 
 export type EntityPageId = "roles" | "plugins" | "skills";
@@ -23,6 +33,7 @@ interface LayoutStoreState {
   diagnosticsTab: DiagnosticsHubTab;
   tasksTab: TasksHubTab;
   viewportTier: ViewportTier;
+  viewportWidth: number;
   layout: WorkspaceLayout;
   narrowActivePane: PanelKind;
   splitOpen: boolean;
@@ -63,6 +74,7 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
     diagnosticsTab: "trace",
     tasksTab: "tasks",
     viewportTier: initialTier,
+    viewportWidth: typeof window === "undefined" ? 1440 : window.innerWidth,
     layout: readPersistedLayout(initialTier),
     narrowActivePane: "chat",
     splitOpen: false,
@@ -71,7 +83,12 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
     setSplitOpen: (next) => set((state) => {
       const open = typeof next === "function" ? next(state.splitOpen) : next;
       const pane = state.narrowActivePane;
+      const collapse = open && shouldAutoCollapsePeerPane(state.viewportWidth);
+      const layout = collapse ? { ...state.layout, sidebar: { ...state.layout.sidebar, open: false } } : state.layout;
+      if (layout !== state.layout) writePersistedLayout(state.viewportTier, layout);
       return {
+        layout,
+        ...(collapse && state.viewportTier === "narrow" ? { activeDrawer: null, modelPaletteOpen: false } : {}),
         splitOpen: open,
         narrowActivePane: state.viewportTier !== "narrow" ? pane : open ? "workspace" : pane === "workspace" ? "chat" : pane,
       };
@@ -89,7 +106,8 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
     collapseCompactSidebar: () => { if (get().viewportTier === "narrow") get().setSidebarOpen(false); },
     setViewportWidth: (width) => {
       const nextTier = resolveViewportTier(width);
-      if (nextTier !== get().viewportTier) set({ viewportTier: nextTier, layout: readPersistedLayout(nextTier) });
+      if (nextTier !== get().viewportTier) set({ viewportTier: nextTier, viewportWidth: width, layout: readPersistedLayout(nextTier) });
+      else if (width !== get().viewportWidth) set({ viewportWidth: width });
     },
     swapPanels: () => {
       const { viewportTier, layout } = get();

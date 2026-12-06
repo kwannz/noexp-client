@@ -107,6 +107,9 @@ test.after(async () => {
 // PE10-WORKFLOW-REVISION-01 adds wf.draftConflict and wf.loadLatest for explicit revision conflicts.
 // PURGE-LEGACY-ENGINE-01-C removes eight unused or retired automatic-compaction editing keys.
 // All retained keys and translations remain byte-for-byte unchanged.
+// UI-ERG-06 deleted nav.diffTab and workspace.tabDiff (merged into the single Review tab) and added
+// review.scopeWorkingTree, review.openInFiles, review.commitNothingToCommit, review.diffTruncated,
+// review.untrackedFileHint, review.clickLineToQuoteOrAnnotate and the seven review.status* file status badge labels.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

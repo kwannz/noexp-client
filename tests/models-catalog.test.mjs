@@ -60,12 +60,34 @@ test("the catalog reports loading, configuration, and gateway errors", () => {
   const empty = renderCatalog({ catalogStatus: "unconfigured" });
   assert.match(empty, /Add your NOEXP API key in Settings/);
   assert.match(empty, /<button[^>]*\sdisabled=""[^>]*>Sync Models<\/button>/);
-  // FE-STATE-05: the catalog keeps the raw sync failure and shows its coded, localized explanation.
+  // FE-STATE-05 & UI-ERG-09: the catalog keeps the raw sync failure and shows its coded, localized explanation inside InlineNotice.
   const failed = renderCatalog({ catalogStatus: "error", catalogError: {
     code: "NET-503", class: "transient", message: "Gateway returned HTTP 503", detail: "Gateway returned HTTP 503", causes: [],
   } });
-  assert.match(failed, /role="alert"[^>]*>The model gateway could not complete this request\.</);
+  assert.match(failed, /role="alert"[\s\S]*?The model gateway could not complete this request\./);
   const refresh = failed.match(/<button[^>]*>Sync Models<\/button>/)?.[0];
   assert.ok(refresh);
   assert.doesNotMatch(refresh, /\sdisabled=""/);
+});
+
+test("[UI-ERG-09] the upgraded palette exposes Dialog aria-label, search combobox, scrollable listbox, and injected quick actions", () => {
+  const html = renderCatalog({
+    models: [spec("gpt-6-luna", "GPT-6 Luna"), spec("gpt-6.1-terra")],
+    activeModelId: "gpt-6-luna",
+    catalogStatus: "synced",
+    quickActions: [
+      { id: "review", label: "Review", keywords: ["review", "diff"], onRun: () => {} },
+      { id: "settings", label: "Settings", keywords: ["settings"], shortcut: "⌘,", onRun: () => {} },
+    ],
+  });
+  assert.match(html, /role="dialog"[^>]*aria-label="Model for this chat"/);
+  assert.match(html, /role="combobox"[^>]*placeholder="Filter models or jump to a tool…"/);
+  assert.match(html, /role="listbox"[^>]*max-h-\[55dvh\][^>]*overflow-y-auto/);
+  assert.match(html, /data-testid="command-action-review"/);
+  assert.match(html, /data-testid="command-action-settings"[\s\S]*?>⌘,</);
+  // Active option skips disabled current model (gpt-6-luna) and highlights gpt-6.1-terra.
+  const currentOpt = html.match(/<button[^>]*data-testid="model-option-gpt-6-luna"[^>]*>/)?.[0];
+  const nextOpt = html.match(/<button[^>]*data-testid="model-option-gpt-6\.1-terra"[^>]*>/)?.[0];
+  assert.match(currentOpt, /aria-selected="false"/);
+  assert.match(nextOpt, /aria-selected="true"/);
 });

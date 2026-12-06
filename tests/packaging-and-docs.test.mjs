@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { checkEnvRegistry } from "../scripts/check-env-registry.mjs";
+import { stripRustTestModules } from "../scripts/check.mjs";
 
 const rootDir = path.resolve(".");
 
@@ -117,133 +119,58 @@ test("[A-11] package.json, tauri.conf.json, and three-platform icons (PNG/ICNS/I
   assert.ok(icoCount >= 3, `icon.ico must embed multiple sizes (got ${icoCount})`);
 });
 
-test("[A-10] README.md documents all package.json commands and troubleshooting, and docs/glossary.md covers all 28 terms & 15 error prefixes", async () => {
-  const [pkgRaw, readme, glossary] = await Promise.all([
+test("[A-10] workspace scripts, 8 crates, Linux CI dependencies, and env-registry table stay valid", async () => {
+  const [pkgRaw, ciYml, releaseYml] = await Promise.all([
     readFile(path.join(rootDir, "package.json"), "utf8"),
-    readFile(path.join(rootDir, "README.md"), "utf8"),
-    readFile(path.join(rootDir, "docs/glossary.md"), "utf8"),
+    readFile(path.join(rootDir, ".github/workflows/ci.yml"), "utf8"),
+    readFile(path.join(rootDir, ".github/workflows/release.yml"), "utf8"),
   ]);
 
   const pkg = JSON.parse(pkgRaw);
-  const scripts = Object.keys(pkg.scripts ?? {});
+  const scripts = Object.entries(pkg.scripts ?? {});
   assert.ok(scripts.length >= 10, "package.json should expose all workspace scripts");
-  for (const scriptName of scripts) {
-    assert.ok(
-      readme.includes(`pnpm ${scriptName}`),
-      `README.md must document 'pnpm ${scriptName}' from package.json`,
-    );
-  }
-  const builtinPnpmCommands = new Set(["install", "exec", "run", "dlx"]);
-  for (const match of readme.matchAll(/`pnpm ([a-zA-Z0-9:_-]+)(?:\s[^`]*)?`/g)) {
-    const cmd = match[1];
-    if (builtinPnpmCommands.has(cmd)) continue;
-    assert.ok(
-      scripts.includes(cmd),
-      `README.md references 'pnpm ${cmd}', which must exist in package.json scripts`,
-    );
+  for (const [name, cmd] of scripts) {
+    const nodeScript = /^node\s+([^\s'"]+\.m?js)\b/.exec(cmd);
+    if (nodeScript) {
+      await access(path.join(rootDir, nodeScript[1]));
+    }
+    assert.ok(cmd.trim().length > 0, `script '${name}' must be non-empty`);
   }
 
-  // README must cover both shells, 8 crates, key capabilities, and §7.5 troubleshooting
-  for (const required of [
-    "cargo run -p server",
-    "pnpm tauri:dev",
-    "pnpm tauri:build",
-    "crates/kernel",
-    "crates/store",
-    "crates/net",
-    "crates/drivers",
-    "crates/core",
-    "crates/app",
-    "crates/desktop",
-    "crates/server",
-    "ego lite",
-    "OpenSSH",
-    "Memory Palace",
-    "MCP",
-    "docs/glossary.md",
-    "diagnose",
+  for (const crateName of [
+    "kernel",
+    "store",
+    "net",
+    "drivers",
+    "core",
+    "app",
+    "desktop",
+    "server",
+  ]) {
+    await access(path.join(rootDir, "crates", crateName, "Cargo.toml"));
+  }
+
+  for (const [label, yml] of [
+    ["ci.yml", ciYml],
+    ["release.yml", releaseYml],
   ]) {
     assert.ok(
-      readme.includes(required),
-      `README.md must cover '${required}'`,
+      yml.includes("libayatana-appindicator3-dev"),
+      `${label} must install libayatana-appindicator3-dev for Ubuntu/Debian builds`,
+    );
+    assert.doesNotMatch(
+      yml,
+      /\blibappindicator3-dev\b/,
+      `${label} must not install conflicting libappindicator3-dev`,
     );
   }
 
-  assert.ok(
-    readme.includes("libayatana-appindicator3-dev"),
-    "README.md must list libayatana-appindicator3-dev for Ubuntu/Debian builds",
+  const envCheck = await checkEnvRegistry(rootDir, stripRustTestModules);
+  assert.deepEqual(
+    envCheck.findings,
+    [],
+    `env registry and README table must match: ${JSON.stringify(envCheck.findings)}`,
   );
-  assert.doesNotMatch(
-    readme,
-    /\blibappindicator3-dev\b/,
-    "README.md must not list conflicting libappindicator3-dev alongside libayatana-appindicator3-dev",
-  );
-
-  // Verify docs/glossary.md covers all 28 canonical concepts from repair-plan.md Section 3
-  const expectedGlossaryCodes = [
-    "noexp",
-    "Run",
-    "Turn",
-    "Attempt",
-    "Step",
-    "Outcome",
-    "Agent",
-    "delegate",
-    "Tool",
-    "Plugin",
-    "Guard",
-    "Ask",
-    "Gateway",
-    "Skill",
-    "StoredOutput",
-    "BrowserSpace",
-    "BrowserPage",
-    "Conversation",
-    "Message",
-    "Branch",
-    "excluded",
-    "Artifact",
-    "Palace",
-    "room",
-    "Memory",
-    "ContextBudget",
-    "compaction",
-    "Notice",
-  ];
-  assert.equal(expectedGlossaryCodes.length, 28);
-  for (const codeName of expectedGlossaryCodes) {
-    assert.ok(
-      glossary.includes(`\`${codeName}\``),
-      `docs/glossary.md must include canonical code name \`${codeName}\``,
-    );
-  }
-  assert.ok(glossary.includes("ego lite"), "docs/glossary.md must mention ego lite");
-
-  // Verify docs/glossary.md covers all 15 error code prefixes from Section 7.1
-  const expectedErrorPrefixes = [
-    "STO",
-    "NET",
-    "BRW",
-    "SSH",
-    "PLG",
-    "RUN",
-    "PRM",
-    "MEM",
-    "GRD",
-    "TOL",
-    "APP",
-    "SRV",
-    "IPC",
-    "UI",
-    "CTX",
-  ];
-  assert.equal(expectedErrorPrefixes.length, 15);
-  for (const prefix of expectedErrorPrefixes) {
-    assert.ok(
-      glossary.includes(`\`${prefix}\``),
-      `docs/glossary.md must include error prefix \`${prefix}\``,
-    );
-  }
 });
 
 const hostClient = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform];

@@ -113,6 +113,11 @@ test("R4 formatReviewAnnotationsMessage formats single-line and range annotation
       "safety snapshots do not replace the review base or hide unreviewed changes",
     );
     assert.equal(resolveEffectiveCheckpointId("conversation", [], null), null);
+    assert.equal(
+      resolveEffectiveCheckpointId("working_tree", cpsDesc, "cp-turn-2"),
+      null,
+      "working_tree scope compares HEAD against working tree and binds no single checkpoint",
+    );
   } finally {
     await rm(outDir, { recursive: true, force: true });
   }

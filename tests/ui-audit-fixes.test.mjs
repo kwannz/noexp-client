@@ -62,13 +62,35 @@ test("[UI-Audit-10] unbound, loading and failed workspace reads never claim an e
     // The error object the server sends; the panel renders it through `describeAppError`.
     { workspaceCwd: "/repo", loading: false, error: { code: "GIT-007", class: "transient", message: "Workspace read failed", detail: "Workspace read failed", causes: [] } },
   ]) {
-    ui.useReviewStore.setState({ owner: "unbound", diff: null, checkpoints: [], hooks: [], loading: state.loading, error: state.error });
-    const html = render(ui.ReviewPane, { visible: false, conversationId: "unbound", workspaceCwd: state.workspaceCwd, onSendAnnotations: noop });
+    ui.useReviewStore.setState({
+      owner: "conv-audit-10",
+      scope: "working_tree",
+      diff: null,
+      workingTreeDiffText: "",
+      checkpoints: [],
+      loading: state.loading,
+      error: state.error,
+      feedback: {},
+    });
+    const html = render(ui.ReviewPane, {
+      visible: true,
+      conversationId: "conv-audit-10",
+      workspaceCwd: state.workspaceCwd,
+      onSendAnnotations: noop,
+      onInitGit: async () => {},
+      footerSlot: null,
+    });
     assert.ok(!html.includes(en("review.filesChanged", { count: 0 })), "No fabricated zero count");
     assert.ok(!html.includes(en("review.emptyDiffTitle")), "No successful empty state before a successful read");
-    if (state.loading) assert.match(html, /role="status"/);
-    else if (state.error) assert.ok(html.includes(state.error.message));
-    else assert.ok(html.includes(en("review.noWorkspaceBody")));
+    if (state.loading) {
+      assert.ok(!html.includes(en("review.emptyDiffBody")), "No successful empty state while loading");
+      assert.match(html, /animate-spin/);
+    } else if (state.error) {
+      assert.ok(html.includes(state.error.message));
+      assert.match(html, /role="alert"/);
+    } else {
+      assert.ok(html.includes(en("review.noWorkspaceBody")));
+    }
   }
 });
 test("[UX-01] an unbound task shows the bind prompt in Review, Files and Terminal, never another task's failure", (ctx) => {
@@ -124,7 +146,7 @@ test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles w
       splitOpen, hasReadyArtifact: false,
       onToggleSplit: noop, config: null, resolvedTheme: "dark", pendingApprovalCount: 0,
     });
-    for (const key of ["studio.title", "nav.terminalShort", "review.tabTitle"]) {
+    for (const key of ["files.tab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
       assert.ok(!html.includes(`>${en(key)}<`), "The global bar must not repeat " + en(key));
     }
     assert.match(buttonWith(html, 'aria-label="' + en("nav.toggleWorkspaceAria") + '"'),
@@ -135,7 +157,7 @@ test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles w
     onTabChange: noop, onClose: noop, spaces: [], activeSpaceId: null,
     lastExecResult: null, artifact: null, pendingApprovals: [], onResolveApproval: noop,
   });
-  for (const key of ["studio.title", "nav.terminalShort", "review.tabTitle"]) {
+  for (const key of ["files.tab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
     const buttons = split.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
     assert.equal(buttons.filter((button) => button.includes(`>${en(key)}<`)).length, 1, key);
   }
@@ -348,7 +370,7 @@ test("[UI-Audit-8] Browser, Preview and split containers exclude inactive conten
   const nativeDesktop = renderToStaticMarkup(h(ui.SplitWorkspace, { ...splitProps, open: true, tab: "desktop" }));
   assert.ok(nativeDesktop.includes(en("computer.tabTitle")), "native split selector exposes Desktop");
   assert.ok(nativeDesktop.includes(en("computer.windowsHeading")), "native Desktop panel mounts");
-  for (const label of ["review.tabTitle", "nav.terminalShort"]) {
+  for (const label of ["files.tab", "review.tabTitle", "nav.terminalShort"]) {
     assert.ok(review.includes(en(label)), label);
   }
 });

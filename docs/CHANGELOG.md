@@ -2,6 +2,23 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-06 MAIN-MERGE-01
+
+正常三方合并 UI-ERG-02..10、BASE_EXEC 和 Safe pi 集成成果；主分支与下游只在全量门禁通过后快进。保留免钥匙串、WS 降级通知、PE10、35 条非空形式化见证和百场景，三份不可变契约逐字节保护。Condition B 保持精简，机械检查共 24 项。[台账](fix-ledger.md#main-merge-01)。实际验收结果见本地报告，缺少环境的步骤如实标未测。
+
+## [v0.1.0] - 2026-12-04 UI ergonomics fixes
+
+- **UI-ERG-02.** `TopNav` and `useWorkspaceActions` now share `formatGatewayHost` in `src/ui/format.ts`, so a malformed `gatewayBaseUrl` falls back to its raw text instead of throwing `Invalid URL` during TopNav render. [Ledger](fix-ledger.md#ui-erg-02)
+- **UI-ERG-03.** `ReasoningEffortPill` now disables when `onChange` is absent, closes on outside click, `Escape` (without bubbling to window shortcuts), and composer `dismissPopovers`, matching `PermissionModePill`. [Ledger](fix-ledger.md#ui-erg-03)
+- **UI-ERG-04.** Clicking Enqueue or Inject now while streaming routes through `submitDraft` and `/compact` handling just like Enter, and Inject now appears only when text is present. [Ledger](fix-ledger.md#ui-erg-04)
+- **UI-ERG-05.** `useLayoutStore.setSplitOpen(true)` now auto-collapses the sidebar below 1240px from every entry path; global shortcuts ignore IME composition and reject unexpected Shift/Alt modifiers on `Cmd/Ctrl+K`, `Cmd/Ctrl+B`, and `Cmd/Ctrl+Shift+O` (keeping Alt available for `\` on European layouts); removed the unused `AskBanner` mount from `SplitWorkspace`. [Ledger](fix-ledger.md#ui-erg-05)
+- **UI-ERG-06.** Fixed root-cause RGB alpha tokens for `subtle` and `hairline` across all theme presets, unified diff parsing (`src/core/diff.ts`) and rendering (`src/ui/DiffView.tsx`) across Review and Fanout, merged the right-side `diff` tab into `review` while preserving `working_tree`/`this_turn`/`conversation` scopes, drag-selectable code text, inline anchored annotations, branch/worktree context, one-click "Open in Files", collapsible Checkpoints and injected Hooks, empty-state `CommitFooter` collapse, primary tab underline, and dynamic maximize offset. [Ledger](fix-ledger.md#ui-erg-06)
+- **UI-ERG-07.** Collapsed the non-welcome local workspace header into a single adaptive row without duplicate folder paths, hid `WorkspacePanelHeader` on welcome home (preserving landmark `aria-label` and subtle group/side entries in `.workspace-home-secondary`), removed the duplicate right-dock `openSideAction`, scoped both `pendingApprovals` and `activeWorkflow` welcome guards to `activeConvId`, and prevented `WorkspaceBar` from requesting `refreshStatus("")` with `conversationId === null`. [Ledger](fix-ledger.md#ui-erg-07)
+- **UI-ERG-08.** Kept skills in the `@` mention menu for Plan 01 alignment, removed the duplicate `@ego lite` mention item, merged composer inline notices into one slot, compacted streaming queue/interrupt controls, and moved reusable banners out of `Composer.tsx`. [Ledger](fix-ledger.md#ui-erg-08)
+- **UI-ERG-09.** Extracted shared `src/ui/useCommandList.ts` for `GlobalSearch` and `ModelCommandPalette`, guarded `Dialog` `useFocusTrap` Escape/Tab with `isImeComposing`, and upgraded `Cmd/Ctrl+K` with real-time search, keyboard navigation, scrollable list, `ariaLabel`, `InlineNotice` sync error display, and `AppDrawers`-injected tool quick actions while preserving ADR-013 catalog rules. [Ledger](fix-ledger.md#ui-erg-09)
+- **UI-ERG-10.** Redesigned the composer to Option A (single-row Claude Code × CREAO layout): hid `UsageMeter` when no gateway usage has been reported yet and replaced its wide bar with a compact circular SVG ring + threshold tick when usage is present, tightened `chat.placeholder` to one calm line across all three locales, iconified idle `ego lite` and `Enhance`, aligned controls to a single `h-7` row with dark inner top highlight, and flipped the `+` workspace file picker downward on welcome home so it never clips under `TopNav`. [Ledger](fix-ledger.md#ui-erg-10)
+
+
 ## [v0.1.0] - 2026-12-03 integration changes
 
 - **PURGE-MERGE-SEND-01, 2026-12-06.** 发送失败基准等待真实浏览器拦截就绪。[台账](fix-ledger.md#purge-merge-send-01)

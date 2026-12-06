@@ -423,7 +423,7 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     "+new",
   ].join("\n");
 
-  const { parseWorkspaceDiff } = await loadTsModule("src/core/gitDiff.ts", "workspaceDiff.mjs");
+  const { parseWorkspaceDiff } = await loadTsModule("src/core/diff.ts", "workspaceDiff.mjs");
   assert.deepEqual(parseWorkspaceDiff(sampleDiff).stats, {
     filesChanged: 2,
     additions: 3,
@@ -447,7 +447,7 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     ],
     { liveZustand: true },
   );
-  const checkpoints = [
+  const sampleCheckpoints = [
     {
       id: "cp-1",
       conversationId: "conv-1",
@@ -457,35 +457,37 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
       createdAt: "2026-12-01T00:00:00Z",
     },
   ];
-  wsHarness.useWorkspaceStore.setState({
-    byConversation: {
-      "conv-1": {
-        creation: null,
-        loadingStatus: false,
-        mutating: false,
-        error: null,
-        status: {
-          rootPath: "/repo/demo",
-          worktreePath: null,
-          branch: "main",
-          isGitRepo: true,
-          dirtyCount: 1,
-          changedFiles: ["src/a.ts"],
-          contextFiles: [],
-          checkpoints,
-        },
-      },
-    },
-  });
   wsHarness.useReviewStore.setState({
     owner: "conv-1",
-    diff: { isGitRepo: true, files: [], notice: null },
-    checkpoints,
-    hooks: [],
+    scope: "working_tree",
+    diff: { scope: "working_tree", isGitRepo: true, files: [] },
+    workingTreeDiffText: sampleDiff,
+    branch: "main",
+    worktreePath: null,
+    checkpoints: sampleCheckpoints,
     loading: false,
+    mutating: false,
     error: null,
+    feedback: {},
   });
-  const drawerHtml = renderToStaticMarkup(
+  wsHarness.useWorkspaceStore.setState({
+    byConversation: { "conv-1": {
+      creation: null,
+      loadingStatus: false, mutating: false,
+      error: null,
+      status: {
+        rootPath: "/repo/demo",
+        worktreePath: null,
+        branch: "main",
+        isGitRepo: true,
+        dirtyCount: 1,
+        changedFiles: ["src/a.ts"],
+        contextFiles: [],
+        checkpoints: sampleCheckpoints,
+      },
+    } },
+  });
+  const reviewHtml = renderToStaticMarkup(
     React.createElement(
       wsHarness.I18nProvider,
       null,
@@ -494,12 +496,13 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
         conversationId: "conv-1",
         workspaceCwd: "/repo/demo",
         onSendAnnotations: () => {},
+        onInitGit: async () => {},
       }),
     ),
   );
   assert.ok(
-    drawerHtml.includes("(1)"),
-    "The unified review pane must display checkpoint count",
+    reviewHtml.includes("(1)"),
+    "The unified ReviewPane must display checkpoint count from useReviewStore",
   );
 
   const barHtml = renderToStaticMarkup(

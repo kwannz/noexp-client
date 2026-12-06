@@ -93,7 +93,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
 
     await until(() => js("document.querySelector('aside')?.textContent.includes('Registry task')"), "History should list the task");
     await selectHistoryItem(page, task.title);
-    await until(() => js(`document.querySelector("main")?.textContent.includes(${JSON.stringify(task.title)})`), "The task should load");
+    await until(() => js(`(() => { const m = document.querySelector("main"); return !!m && (m.getAttribute("aria-label") === ${JSON.stringify(task.title)} || m.textContent.includes(${JSON.stringify(task.title)})); })()`), "The task should load");
 
     // Opens a drawer tool from its single entry and returns the selector of the control focus
     // returns to: the entry itself, or the TopNav sidebar toggle when the narrow sidebar drawer
@@ -200,6 +200,33 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
       await clickElement(page, '[data-testid="workspace-diff-button"]');
       await until(() => visible('[data-testid="review-pane"]'), "Diff opens the Review tab of the right tool area");
       assert.equal(await dialogOpen(), null, "no diff drawer opens");
+
+      // UI-ERG-05: at 1180px (<1240px), opening the split pane from the workspace bar collapses the
+      // sidebar automatically, and Ctrl/Cmd+Shift+K or Ctrl/Cmd+Shift+B do not misfire shortcuts.
+      const closeBtn = await until(() => js(`(() => { const b = [...document.querySelectorAll('${TOOLS} button[aria-label="Close right workspace"]')].find((el) => __shown(el));
+        if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`), "The tool area close button is visible");
+      for (const type of ["mousePressed", "mouseReleased"]) await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...closeBtn });
+      await until(async () => !(await visible(TOOLS)), "The tool area closes before 1180px check");
+      await page.call("Emulation.setDeviceMetricsOverride", { width: 1180, height: 900, deviceScaleFactor: 1, mobile: false });
+      await until(() => js("innerWidth === 1180"), "The viewport is 1180px");
+      const sidebarOpen = () => js(`(() => { const a = document.querySelector("aside:has(nav)"); return !!a && __shown(a) && a.getBoundingClientRect().width > 100 && !a.closest("[inert]"); })()`);
+      if (!(await sidebarOpen())) {
+        await clickElement(page, SIDEBAR_TOGGLE);
+        await until(sidebarOpen, "Sidebar opens at 1180px");
+      }
+      // Shift+Ctrl+K and Shift+Ctrl+B must not toggle model palette or collapse the sidebar.
+      for (const [k, code, vk] of [["K", "KeyK", 75], ["B", "KeyB", 66]]) {
+        for (const type of ["rawKeyDown", "keyUp"]) {
+          await page.call("Input.dispatchKeyEvent", { type, key: k, code, windowsVirtualKeyCode: vk, modifiers: 2 | 8 });
+        }
+      }
+      await page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+      assert.equal(await dialogOpen(), null, "Ctrl+Shift+K must not open the model palette");
+      assert.equal(await sidebarOpen(), true, "Ctrl+Shift+B must not collapse the sidebar");
+      if (!(await visible('[data-testid="workspace-diff-button"]'))) await clickElement(page, '[data-testid="environment-switcher"]');
+      await clickElement(page, '[data-testid="workspace-diff-button"]');
+      await until(() => visible('[data-testid="review-pane"]'), "Diff opens Review at 1180px");
+      await until(async () => !(await sidebarOpen()), "Opening split pane from workspace bar at 1180px auto-collapses the sidebar");
     });
     assert.deepEqual(errors, [], "the app must not throw");
   } catch (error) {

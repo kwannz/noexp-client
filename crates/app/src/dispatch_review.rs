@@ -158,10 +158,11 @@ impl AppContext {
             Self::active_workspace_dir(&self.store.get_conversation(conversation_id)?)?;
         let effective_scope = match scope.map(str::trim) {
             Some("conversation") => "conversation",
+            Some("working_tree") => "working_tree",
             Some("this_turn") | Some("") | None => "this_turn",
             Some(other) => {
                 return Err(AppError::InvalidInput(format!(
-                    "Unsupported structured diff scope '{other}'; expected 'this_turn' or 'conversation'"
+                    "Unsupported structured diff scope '{other}'; expected 'working_tree', 'this_turn' or 'conversation'"
                 )));
             }
         };
@@ -173,7 +174,9 @@ impl AppContext {
         });
         let non_rb = |c: &&GitCheckpoint| !c.label.starts_with("pre-rollback:");
 
-        let (from_ref, to_ref) = if effective_scope == "conversation" {
+        let (from_ref, to_ref) = if effective_scope == "working_tree" {
+            (None, None)
+        } else if effective_scope == "conversation" {
             (
                 checkpoints
                     .iter()

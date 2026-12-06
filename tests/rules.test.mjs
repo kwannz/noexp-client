@@ -5,7 +5,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { bundleAndImport } from "./helpers/ssr.mjs";
+import { bundleAndImport, bundleHarness } from "./helpers/ssr.mjs";
 
 const rootDir = path.resolve(".");
 const outDir = path.resolve(".test-cache-rules");
@@ -45,6 +45,78 @@ test("[6.10] RulesDrawer renders only ask/deny rule actions (never allow) and Ro
     }),
   );
   assert.ok(rolesHtml.length > 0, "RolesDrawer must render when open");
+});
+
+test("[M5] RulesDrawer does not render empty-rules state when snapshot is null (loading or error)", async () => {
+  const harness = await bundleHarness(
+    outDir,
+    "rules-null-snapshot-harness",
+    [
+      'export { RulesDrawer } from "@/features/rules/RulesDrawer";',
+      'export { useRulesStore } from "@/features/rules/store";',
+      'export { createTranslator } from "@/core/i18n";',
+    ],
+    { liveZustand: true },
+  );
+
+  const prev = harness.useRulesStore.getState();
+  const t = harness.createTranslator("en");
+  const noUserRulesText = t("rules.noUserRules");
+  const noExceptionsText = t("rules.noExceptions");
+  const loadingText = t("common.loading");
+
+  try {
+    // 1. Loading with snapshot === null -> shows loading status, never empty-rules copy
+    harness.useRulesStore.setState({ snapshot: null, loading: true, error: null });
+    const loadingHtml = renderToStaticMarkup(
+      React.createElement(harness.RulesDrawer, { open: true, onClose: () => {} }),
+    );
+    assert.ok(loadingHtml.includes(loadingText), "loading state must show loading indicator");
+    assert.equal(
+      loadingHtml.includes(noUserRulesText),
+      false,
+      "loading with null snapshot must not render empty user-rules text",
+    );
+    assert.equal(
+      loadingHtml.includes(noExceptionsText),
+      false,
+      "loading with null snapshot must not render empty exceptions text",
+    );
+
+    // 2. Load error with snapshot === null -> shows error, never empty-rules copy
+    harness.useRulesStore.setState({
+      snapshot: null,
+      loading: false,
+      error: { code: "STO-001", message: "db unavailable" },
+    });
+    const errorHtml = renderToStaticMarkup(
+      React.createElement(harness.RulesDrawer, { open: true, onClose: () => {} }),
+    );
+    assert.equal(
+      errorHtml.includes(noUserRulesText),
+      false,
+      "error with null snapshot must not render empty user-rules text",
+    );
+    assert.equal(
+      errorHtml.includes(noExceptionsText),
+      false,
+      "error with null snapshot must not render empty exceptions text",
+    );
+
+    // 3. Loaded empty snapshot -> renders genuine empty states
+    harness.useRulesStore.setState({
+      snapshot: { fixedRules: [], defaultRules: [], exceptions: [], userRules: [] },
+      loading: false,
+      error: null,
+    });
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(harness.RulesDrawer, { open: true, onClose: () => {} }),
+    );
+    assert.ok(emptyHtml.includes(noUserRulesText), "loaded empty snapshot must show noUserRules");
+    assert.ok(emptyHtml.includes(noExceptionsText), "loaded empty snapshot must show noExceptions");
+  } finally {
+    harness.useRulesStore.setState(prev);
+  }
 });
 
 test("[2.6][7.6] Remote telemetry UI/bindings are removed and Diagnostics self-check remains wired", async () => {

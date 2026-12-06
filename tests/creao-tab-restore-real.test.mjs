@@ -59,7 +59,7 @@ test("[CREAO-11] a reload of the same tab restores the chat, its chosen Preview 
   await page.call("Page.navigate", { url: server.baseUrl });
   await composerReady();
   await selectHistoryItem(page, "Restore target");
-  await until(async () => (await header()).includes("Restore target"), "The older chat opens");
+  await until(() => page.evaluate('document.querySelector("main")?.getAttribute("aria-label") === "Restore target"'), "The older chat opens");
   await until(() => page.evaluate(`(() => {
     const input = document.querySelector(".workspace-composer-card textarea");
     if (!input?.checkVisibility()) return false;

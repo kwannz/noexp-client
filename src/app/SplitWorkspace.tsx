@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Maximize2, Minimize2, RotateCcw, X } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { AskDecision, AskRequest, BrowserAction, BrowserExecResult, BrowserSpaceState, PermissionMode } from "@/core/bindings";
+import type { BrowserAction, BrowserExecResult, BrowserSpaceState, PermissionMode } from "@/core/bindings";
 import type { ShowToast } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import type { RegionId, SplitPaneTab } from "@/core/layoutModel";
@@ -14,12 +14,12 @@ import type { ResolvedTheme } from "@/core/theme";
 import { isTauriRuntime } from "@/core/transport";
 import { Button, SegmentedControl, Tooltip, useReturnFocus } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
-import { AskBanner } from "@/features/ask/AskBanner";
 import {
   BrowserPane, buildManualBrowserActions, EMPTY_BROWSER_DRAFT,
   normalizeBrowserUrlInput, type BrowserInputDraft,
 } from "@/features/browser/BrowserPane";
 import { ComputerPane } from "@/features/computer/ComputerPane";
+import { useFilesStore } from "@/features/files/store";
 import { FilesPane } from "@/features/files/FilesPane";
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
 import { ReviewPane } from "@/features/review/ReviewPane";
@@ -33,7 +33,11 @@ import { WorkspacePanelHeader } from "@/app/WorkspacePanelHeader";
 
 export type SplitWorkspaceTab = SplitPaneTab;
 export const FANOUT_LAUNCH_TAB: SplitWorkspaceTab = "review";
-export { AskBanner, buildManualBrowserActions, normalizeBrowserUrlInput };
+
+export {
+  buildManualBrowserActions,
+  normalizeBrowserUrlInput,
+};
 
 interface SplitWorkspaceProps {
   open: boolean;
@@ -79,8 +83,7 @@ interface SplitWorkspaceProps {
   localPreviewUrl?: string | null;
   onOpenLocalPreview: (owner: string, url: string) => void;
   onCloseLocalPreview?: () => void;
-  pendingApprovals: AskRequest[];
-  onResolveApproval: (requestId: string, approved: boolean, decision?: AskDecision) => Promise<boolean>;
+  // R15 Prompt Fanout candidate comparison switcher bar mounted at top of workspace/review pane
   fanoutBar?: ReactNode;
   remote?: { profileId: string; label: string; dir: string | null; ready: boolean } | null;
 }
@@ -104,13 +107,14 @@ export function SplitWorkspace({
   onSendReviewAnnotations, onReviewWorkspaceMutated, spaces, spacesError, onRetrySpaces, activeSpaceId, onSelectSpace,
   onAllocateSpace, onReleaseSpace, onRunBrowserActions, onPickBrowserElement, lastExecResult, artifact, artifacts = [],
   videoConversations = [], onSelectArtifact, onAskFixError, onAppendToDraft, localPreviewUrl = null, onOpenLocalPreview,
-  onCloseLocalPreview, pendingApprovals, onResolveApproval, fanoutBar, remote = null,
+  onCloseLocalPreview, fanoutBar, remote = null,
 }: SplitWorkspaceProps) {
   const { t } = useI18n();
   const desktopAvailable = isTauriRuntime();
   const { status: workspaceStatus } = useWorkspaceSnapshot(activeConvId);
   const dirtyCount = workspaceStatus?.dirtyCount ?? 0;
   const [isMaximized, setIsMaximized] = useState(false);
+  const [maximizedTop, setMaximizedTop] = useState(0);
   const [errorCount, setErrorCount] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number>(520);
@@ -140,6 +144,44 @@ export function SplitWorkspace({
   };
 
   useEffect(() => { if (splitContainerRef.current) splitContainerRef.current.inert = !open; }, [open, isOverlay]);
+  const handleOpenFileFromReview = (relPath: string) => {
+    if (!activeConvId) return;
+    const fileScope = remote?.profileId
+      ? {
+          key: JSON.stringify([activeConvId, "ssh", remote.profileId, remote.dir ?? null]),
+          conversationId: activeConvId,
+          remoteProfileId: remote.profileId,
+        }
+      : {
+          key: JSON.stringify([activeConvId, workspaceCwd]),
+          conversationId: activeConvId,
+          committed: false,
+        };
+    void useFilesStore.getState().openFile(fileScope, relPath);
+    changeTab("files");
+  };
+
+  const measureMaximizedTop = () => {
+    const host =
+      splitContainerRef.current?.closest<HTMLElement>('[data-workspace-region="dock"]') ??
+      splitContainerRef.current?.parentElement;
+    if (host) {
+      setMaximizedTop(Math.max(0, Math.round(host.getBoundingClientRect().top)));
+    }
+  };
+
+
+  useEffect(() => {
+    if (!isMaximized) return;
+    measureMaximizedTop();
+    window.addEventListener("resize", measureMaximizedTop);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureMaximizedTop) : null;
+    if (ro && typeof document !== "undefined" && document.body) ro.observe(document.body);
+    return () => {
+      window.removeEventListener("resize", measureMaximizedTop);
+      ro?.disconnect();
+    };
+  }, [isMaximized]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -173,7 +215,7 @@ export function SplitWorkspace({
             )}
             {!isOverlay && (
               <Tooltip label={t(isMaximized ? "split.restoreWidth" : "split.expandStudio")} align="end">
-                <Button variant="ghost" size="icon" onClick={() => setIsMaximized((m) => !m)} aria-label={t(isMaximized ? "split.restoreWidthAria" : "split.maximizeAria")}>
+                <Button variant="ghost" size="icon" onClick={() => { if (!isMaximized) measureMaximizedTop(); setIsMaximized((m) => !m); }} aria-label={t(isMaximized ? "split.restoreWidthAria" : "split.maximizeAria")}>
                   {isMaximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                 </Button>
               </Tooltip>
@@ -235,9 +277,11 @@ export function SplitWorkspace({
           )}
           <div className="flex-1 min-h-0">
             <ReviewPane visible={open && tab === "review"} conversationId={activeConvId} workspaceCwd={workspaceCwd}
-              onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)} onWorkspaceMutated={onReviewWorkspaceMutated}
+              onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)} onWorkspaceMutated={() => { if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId); onReviewWorkspaceMutated?.(); }}
               onInitGit={initWorkspaceGit}
-              onQuote={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined} />
+              workspaceBranch={workspaceBranch ?? workspaceStatus?.branch ?? null} worktreePath={workspaceStatus?.worktreePath ?? null}
+              onOpenFileInPane={activeConvId && workspaceCwd ? handleOpenFileFromReview : undefined}
+              onQuoteDiffLine={activeConvId && onFileReference ? (quote) => onFileReference(quote, activeConvId) : undefined} />
           </div>
         </TabLayer>
 
@@ -251,7 +295,6 @@ export function SplitWorkspace({
       {open && activeConvId && onFileReference && (tab === "terminal" || tab === "browser") && (
         <ToolSelectionQuote key={activeConvId + tab} owner={activeConvId} onQuote={(quote) => onFileReference(quote, activeConvId)} />
       )}
-      <AskBanner approvals={pendingApprovals} onResolve={onResolveApproval} />
     </div>
   );
 
@@ -264,13 +307,30 @@ export function SplitWorkspace({
   }
 
   return (
-    <aside ref={splitContainerRef} aria-hidden={!open} style={{ contain: "layout style" }} {...(!open ? { inert: "" } : {})}
-      className={cn("relative w-full h-full min-w-0 overflow-hidden", isMaximized && "fixed inset-x-0 top-12 bottom-0 z-40 shadow-popover")}>
-      <div style={{ contain: "layout style" }}
-        className={cn("w-full h-full will-change-transform",
-          isDragging ? "transition-none" : "transition-[transform,opacity] duration-panel ease-spring",
-          open ? "translate-x-0 opacity-100 pointer-events-auto"
-            : region === "a" ? "-translate-x-full opacity-0 pointer-events-none" : "translate-x-full opacity-0 pointer-events-none")}>
+    <aside
+      ref={splitContainerRef}
+      aria-hidden={!open}
+      style={isMaximized ? { contain: "layout style", top: `${maximizedTop}px` } : { contain: "layout style" }}
+      {...(!open ? { inert: "" } : {})}
+      className={cn(
+        "relative w-full h-full min-w-0 overflow-hidden",
+        isMaximized && "fixed inset-x-0 bottom-0 z-40 shadow-popover",
+      )}
+    >
+      <div
+        style={{ contain: "layout style" }}
+        className={cn(
+          "w-full h-full will-change-transform",
+          isDragging
+            ? "transition-none"
+            : "transition-[transform,opacity] duration-panel ease-spring",
+          open
+            ? "translate-x-0 opacity-100 pointer-events-auto"
+            : region === "a"
+              ? "-translate-x-full opacity-0 pointer-events-none"
+              : "translate-x-full opacity-0 pointer-events-none",
+        )}
+      >
         {panelBody}
       </div>
     </aside>
