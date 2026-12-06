@@ -1,5 +1,7 @@
 # noexp
 
+发送失败基准等待真实浏览器拦截就绪。[PURGE-MERGE-SEND-01](docs/fix-ledger.md#purge-merge-send-01)
+
 三路旧引擎清理合入与同版验证交付。[PURGE-LEGACY-MERGE-01](docs/fix-ledger.md#purge-legacy-merge-01)
 
 删除前端退役编辑路径并要求形式模型的非空可达性见证。[PURGE-LEGACY-ENGINE-01-C](docs/fix-ledger.md#purge-legacy-engine-01-c)

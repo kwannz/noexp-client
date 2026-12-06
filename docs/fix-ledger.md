@@ -3531,3 +3531,10 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PURGE-LEGACY-MERGE-01：三路旧引擎清理合入与同版验证交付
 
 来源：PURGE-LEGACY-MERGE-01。基于 13b81593 依次合入 A/B/C，保留 PE10、WS 与百场景修复。唯一文本冲突在三语目录快照测试注释，保留两侧说明；完整键集合与译文相等断言不变。三个指定不可变契约逐字节复核，沿用 Chromium 隔离参数。全量验证、下游文件树同步、五目标重打包和临时工作树清理的结果记录在忽略目录 bench/results/purge-legacy-engine/PURGE-LEGACY-MERGE-01-report.md；此条不预先宣称门禁或人工验收通过。
+
+
+<a id="purge-merge-send-01"></a>
+
+### PURGE-MERGE-SEND-01：发送失败基准等待真实浏览器拦截就绪
+
+来源：PURGE-LEGACY-MERGE-01。首轮百场景 S029 失败，额外十轮记录再次复现一次：Fetch.enable 返回后约 3 ms 发出的 send_message 未收到 requestPaused，后续请求才开始暂停，aborted=0 而真实消息已完成。基准改为导航前安装已有 interceptFetch，并等待真实 read_workspace_mention 请求通过拦截后才发送；沿用统一回调收尾。保留一次中断、草稿和附件逐字相等、一次真实重试及文件字节到达网关的全部断言，新增被中断请求零网关命中的断言；不加 sleep、不扩超时、不改产品实现。修复后直接调用同一真实 S029 场景连续 20/20 通过，完整门禁另行重跑。

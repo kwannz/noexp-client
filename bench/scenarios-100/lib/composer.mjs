@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { withApp, navigate, composer, typeText, pressKey, until, clickElement } from "../../app-eval/fixture.mjs";
 import { makeWorkspace, bindWorkspace } from "../../lib/tools.mjs";
-import { selectHistoryItem } from "../../../tests/helpers/chromium.mjs";
+import { interceptFetch, selectHistoryItem } from "../../../tests/helpers/chromium.mjs";
 import { record } from "./execution.mjs";
 
 export async function failedSendRetry(ctx) {
@@ -16,34 +16,43 @@ export async function failedSendRetry(ctx) {
     await bindWorkspace(app, chat.id, root, "plan");
     app.gateway.state.captureText = true;
     app.gateway.on(ctx.id, { chunks: ["RETRY_COMPLETED"] });
-    await navigate(app); await selectHistoryItem(app.page, chat.title);
-    await until(() => app.page.evaluate(`!!document.querySelector(${JSON.stringify(composer)})`), "selected workspace composer has loaded");
-    await typeText(app.page, composer, "@file:notes");
-    await until(() => app.page.evaluate(`document.querySelector('[data-testid="composer-mention-menu"]')?.innerText.includes('notes.md')`), "real file suggestion");
-    await pressKey(app.page, "Enter", "Enter");
-    await until(() => app.page.evaluate(`!!document.querySelector('button[aria-label="Remove attachment"]')`), "real file attached");
-    await typeText(app.page, composer, draft);
-    const originalDraft = await app.page.evaluate(`document.querySelector(${JSON.stringify(composer)}).value`);
-    const originalAttachment = await app.page.evaluate(`document.querySelector('button[aria-label="Remove attachment"]').parentElement.innerText`);
-    let aborted = 0; const actions = [];
-    const off = app.page.on("Fetch.requestPaused", event => {
+    let aborted = 0, attachmentRead = false;
+    // PURGE-MERGE-SEND-01: Fetch.enable can acknowledge before the first request is paused.
+    // Arm before navigation; the real attachment read proves interception is active before sending.
+    const interception = await interceptFetch(app.page, [{ urlPattern: "*/api/command", requestStage: "Request" }], async event => {
       const cmd = event.request.postData && JSON.parse(event.request.postData).cmd;
-      actions.push(app.page.call(cmd === "send_message" ? "Fetch.failRequest" : "Fetch.continueRequest",
-        cmd === "send_message" ? (aborted++, { requestId: event.requestId, errorReason: "ConnectionReset" }) : { requestId: event.requestId }));
+      if (cmd === "send_message") {
+        await app.page.call("Fetch.failRequest", { requestId: event.requestId, errorReason: "ConnectionReset" });
+        aborted++;
+      } else {
+        await app.page.call("Fetch.continueRequest", { requestId: event.requestId });
+        if (cmd === "read_workspace_mention") attachmentRead = true;
+      }
     });
-    await app.page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Request" }] });
     try {
+      await navigate(app); await selectHistoryItem(app.page, chat.title);
+      await until(() => app.page.evaluate(`!!document.querySelector(${JSON.stringify(composer)})`), "selected workspace composer has loaded");
+      await typeText(app.page, composer, "@file:notes");
+      await until(() => app.page.evaluate(`document.querySelector('[data-testid="composer-mention-menu"]')?.innerText.includes('notes.md')`), "real file suggestion");
+      await pressKey(app.page, "Enter", "Enter");
+      await until(() => app.page.evaluate(`!!document.querySelector('button[aria-label="Remove attachment"]')`), "real file attached");
+      await typeText(app.page, composer, draft);
+      const originalDraft = await app.page.evaluate(`document.querySelector(${JSON.stringify(composer)}).value`);
+      const originalAttachment = await app.page.evaluate(`document.querySelector('button[aria-label="Remove attachment"]').parentElement.innerText`);
+      await until(() => { interception.check(); return attachmentRead; }, "real attachment request passed through the active interception");
       await pressKey(app.page, "Enter", "Enter");
       await until(() => aborted === 1, "one actual send was interrupted by the browser network stack");
       await until(() => app.page.evaluate(`!document.querySelector(${JSON.stringify(composer)})?.disabled`), "failed send becomes editable");
       assert.equal(await app.page.evaluate(`document.querySelector(${JSON.stringify(composer)}).value`), originalDraft);
       assert.equal(await app.page.evaluate(`document.querySelector('button[aria-label="Remove attachment"]')?.parentElement.innerText`), originalAttachment);
-    } finally { await Promise.all(actions); await app.page.call("Fetch.disable"); off(); }
-    await clickElement(app.page, '.workspace-composer button[aria-label="Send message"]');
-    await until(() => app.gateway.byTag(ctx.id).length === 1, "retry reaches the real gateway once");
-    await until(() => app.page.evaluate(`document.body.innerText.includes('RETRY_COMPLETED')`), "retry completes in chat");
-    assert.ok(app.gateway.byTag(ctx.id)[0].allText.includes(marker), "file bytes actually reach pi and the gateway");
-    assert.equal(await app.page.evaluate(`document.querySelector(${JSON.stringify(composer)}).value`), "");
-    return record(ctx, { interruptedRequests: aborted, retainedDraft: originalDraft, attachment: originalAttachment, retry: app.gateway.byTag(ctx.id) }, { interrupted: aborted, successfulRequests: 1 });
+      assert.equal(app.gateway.byTag(ctx.id).length, 0, "interrupted send must not reach the gateway");
+      await interception.stop();
+      await clickElement(app.page, '.workspace-composer button[aria-label="Send message"]');
+      await until(() => app.gateway.byTag(ctx.id).length === 1, "retry reaches the real gateway once");
+      await until(() => app.page.evaluate(`document.body.innerText.includes('RETRY_COMPLETED')`), "retry completes in chat");
+      assert.ok(app.gateway.byTag(ctx.id)[0].allText.includes(marker), "file bytes actually reach pi and the gateway");
+      assert.equal(await app.page.evaluate(`document.querySelector(${JSON.stringify(composer)}).value`), "");
+      return record(ctx, { interruptedRequests: aborted, retainedDraft: originalDraft, attachment: originalAttachment, retry: app.gateway.byTag(ctx.id) }, { interrupted: aborted, successfulRequests: 1 });
+    } finally { await interception.stop(); }
   });
 }
