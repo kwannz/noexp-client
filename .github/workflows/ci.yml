@@ -55,8 +55,9 @@ jobs:
   installers:
     name: Three-platform installers
     uses: ./.github/workflows/release.yml
+    secrets: inherit
     permissions:
-      contents: read
+      contents: write
 
   rust:
     name: Rust check & tests (${{ matrix.os }})
