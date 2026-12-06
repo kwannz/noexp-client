@@ -72,7 +72,9 @@ export function WorkspaceHomeActions({
   const desktop = isTauriRuntime();
   const view = resolveAccountDisplayState(account, account.local);
   const deviceName = account.status?.suggestedDeviceName?.trim() || t("account.defaultDeviceName");
+  const registerUrl = account.status?.pages.register ?? null;
   const purchaseUrl = account.status?.pages.purchase ?? null;
+  const usageUrl = account.status?.pages.usage ?? null;
 
   const [authUi, setAuthUi] = useState({ copied: false, opening: false });
   const [keyUi, setKeyUi] = useState<{ value: string; saving: boolean; error: string | null }>({ value: "", saving: false, error: null });
@@ -197,9 +199,20 @@ export function WorkspaceHomeActions({
               <p className="text-xs text-ink-secondary">{t("account.heroSignedOutHint", { device: deviceName })}</p>
               {view.terminalSignIn && <p role="status" className="text-xs text-accent-warm">{t(SIGN_IN_PHASE_KEYS[view.terminalSignIn.phase])}</p>}
             </div>
-            <button type="button" data-testid="home-sign-in-btn" disabled={account.busy} onClick={() => void account.startSignIn(deviceName)} className={DARK_BUTTON}>
-              {account.busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t("account.signInHero")}<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {registerUrl && (desktop ? (
+                <Button size="sm" variant="outline" data-testid="home-register-btn" onClick={() => void ipc.openNoexpPage("register").catch((err) => showToast(err, "error"))}>
+                  {t("account.register")}
+                </Button>
+              ) : (
+                <a data-testid="home-register-btn" href={registerUrl} target="_blank" rel="noopener noreferrer" className={LINK_BUTTON}>
+                  {t("account.register")}
+                </a>
+              ))}
+              <button type="button" data-testid="home-sign-in-btn" disabled={account.busy} onClick={() => void account.startSignIn(deviceName)} className={DARK_BUTTON}>
+                {account.busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t("account.signInHero")}<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
           </div>
           <details data-testid="home-manual-key-disclosure" className="pt-1 border-t border-hairline/70 text-xs">
             <summary className="cursor-pointer select-none text-ink-muted hover:text-ink-secondary list-none inline-flex items-center gap-1.5">
@@ -224,11 +237,28 @@ export function WorkspaceHomeActions({
                 {view.kind === "balance_unavailable" ? t(view.refreshing ? "common.loading" : "account.unavailable") : formatAccountMoney(view.summary.balance, view.summary.currency, locale)}
               </span>
               {view.kind === "balance_low" && <Badge variant="warm">{t("account.lowBalanceShort")}</Badge>}
+              {(view.kind === "balance_ok" || view.kind === "balance_low") && view.summary.appGroup && (
+                <Badge variant="neutral">{view.summary.appGroup.name}</Badge>
+              )}
             </div>
-            {(view.kind === "balance_ok" || view.kind === "balance_low") && <p data-testid="home-account-credit" className="text-xs text-ink-secondary">{describeBetaCredit(view.summary, locale, t, 4)}</p>}
+            {(view.kind === "balance_ok" || view.kind === "balance_low") && (
+              <>
+                <p data-testid="home-account-usage" className="text-[11.5px] text-ink-secondary tabular-nums">
+                  {t("account.monthSummaryCompact", {
+                    charge: formatAccountMoney(view.summary.month.actualCost, view.summary.currency, locale, 4),
+                    requests: new Intl.NumberFormat(locale).format(view.summary.month.requests),
+                    tokens: new Intl.NumberFormat(locale).format(view.summary.month.totalTokens),
+                  })}
+                </p>
+                <p data-testid="home-account-credit" className="text-xs text-ink-secondary">{describeBetaCredit(view.summary, locale, t, 4)}</p>
+              </>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {view.setupNeeded && <Button size="xs" variant="accent" disabled={account.busy} onClick={() => void account.setup(deviceName)}>{t("account.setup")}</Button>}
+            {usageUrl && (desktop
+              ? <Button size="xs" variant="outline" onClick={() => void ipc.openNoexpPage("usage").catch((err) => showToast(err, "error"))}>{t("account.usage")}</Button>
+              : <a href={usageUrl} target="_blank" rel="noopener noreferrer" className={LINK_BUTTON}>{t("account.usage")}</a>)}
             {purchaseUrl && (desktop
               ? <Button size="xs" variant={view.kind === "balance_low" ? "accent" : "outline"} onClick={() => void ipc.openNoexpPage("purchase").catch((err) => showToast(err, "error"))}>{t("account.purchase")}</Button>
               : <a href={purchaseUrl} target="_blank" rel="noopener noreferrer" className={LINK_BUTTON}>{t("account.purchase")}</a>)}

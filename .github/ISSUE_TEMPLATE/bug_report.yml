@@ -1,0 +1,30 @@
+name: 问题反馈与快速定位 (Bug Report)
+description: 粘贴 noexp 客户端生成的脱敏定位包，快速定位源码位置与修复
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        可在 `noexp` 反馈收件箱点击 **复制定位包** 直接粘贴，严禁提交 API Key、OAuth 令牌或对话正文。
+  - type: input
+    id: error_code
+    attributes:
+      label: 错误码与源码位置 (errorCode / sourceFile:sourceLine)
+      placeholder: "例如：NET-015 · crates/net/src/sse.rs:42"
+  - type: input
+    id: env
+    attributes:
+      label: 客户端版本与平台
+      placeholder: "例如：v0.1.0 · macos/aarch64"
+  - type: textarea
+    id: description
+    attributes:
+      label: 现象描述与复现步骤
+      placeholder: "描述预期行为、实际结果与复现步骤"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏诊断 JSON (noexp.feedback.diagnostics.v1)
+      render: json

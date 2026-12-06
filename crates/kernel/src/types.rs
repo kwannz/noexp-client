@@ -292,6 +292,8 @@ pub struct ModelSpec {
     pub provider: String,
     pub context_window: Option<u32>,
     #[serde(default)]
+    pub kind: crate::ModelKind,
+    #[serde(default)]
     pub is_estimated: bool,
     #[serde(default)]
     pub supported_efforts: Vec<ReasoningEffort>,

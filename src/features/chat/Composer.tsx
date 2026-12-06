@@ -550,15 +550,18 @@ export function Composer({
               <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-hairline shrink-0" />
 
               <PermissionModePill mode={permissionMode} onChange={onChangePermissionMode} dismissSignal={dismissPopovers} />
-              <ReasoningEffortPill model={model} effort={reasoningEffort} onChange={onChangeReasoningEffort} />
-              <QuickSkillPicker presets={presets} onApplySkill={handleQuickInjectSkill} onOpenSkillsDrawer={onOpenSkillsDrawer} dismissSignal={dismissPopovers} />
-
-              <ReasoningEffortPill
-                model={model}
-                effort={reasoningEffort}
-                onChange={onChangeReasoningEffort}
-                dismissSignal={dismissPopovers}
-              />
+              {model?.kind === "image" ? (
+                <span data-testid="composer-image-mode-badge" className="inline-flex h-7 items-center rounded-lg bg-[var(--accent-cool-soft)] px-2 text-xs font-medium text-accent-cool">
+                  {t("composer.imageModeBadge")}
+                </span>
+              ) : (
+                <ReasoningEffortPill
+                  model={model}
+                  effort={reasoningEffort}
+                  onChange={onChangeReasoningEffort}
+                  dismissSignal={dismissPopovers}
+                />
+              )}
 
               {/* ego lite Browser Toggle: compact icon when off, subtle cool pill when active */}
               <Tooltip label={t("composer.toggleBrowserTooltip")} side="top">

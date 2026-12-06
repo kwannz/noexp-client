@@ -15,6 +15,7 @@ mod delegate_tests;
 pub(crate) mod fanout;
 mod group;
 mod history;
+mod image_turn;
 pub(crate) mod mcp;
 pub(crate) mod projector;
 mod queue;

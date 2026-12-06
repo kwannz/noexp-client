@@ -179,7 +179,8 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN || github.token }}
+      TARGET_REPO: ${{ vars.NOEXP_PUBLIC_RELEASE_REPO || github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
@@ -200,12 +201,18 @@ jobs:
       - name: Generate latest.json that links this release's assets by file name
         env:
           NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
-        run: node clients/update-manifest.mjs --flat --dir release --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/" --version "${TAG#v}"
+        run: node clients/update-manifest.mjs --flat --dir release --base-url "https://github.com/${TARGET_REPO}/releases/download/${TAG}/" --version "${TAG#v}"
       - name: Upload every package as a draft, then the feed, then publish
         run: |
           mapfile -t assets < <(find release -type f ! -name latest.json | sort)
-          gh release create "$TAG" --verify-tag --draft --title "noexp $TAG" \
-            --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64)." \
-            "${assets[@]}"
-          gh release upload "$TAG" release/latest.json
-          gh release edit "$TAG" --draft=false --latest
+          if [ "$TARGET_REPO" = "$GITHUB_REPOSITORY" ]; then
+            gh release create "$TAG" --repo "$TARGET_REPO" --verify-tag --draft --title "noexp $TAG" \
+              --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64)." \
+              "${assets[@]}"
+          else
+            gh release create "$TAG" --repo "$TARGET_REPO" --draft --title "noexp $TAG" \
+              --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64)." \
+              "${assets[@]}"
+          fi
+          gh release upload "$TAG" --repo "$TARGET_REPO" release/latest.json
+          gh release edit "$TAG" --repo "$TARGET_REPO" --draft=false --latest

@@ -4,7 +4,7 @@
  * 核心不变量/约束：所有输入回车均经 `isImeComposing` 保护；收件箱支持按状态与标签筛选并原地流转状态。
  */
 import { useMemo, useState } from "react";
-import { Bug, Check, ChevronDown, ChevronRight, Copy, FileCode2, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
+import { Bug, Check, ChevronDown, ChevronRight, Copy, FileCode2, Loader2, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import type { FeedbackStatus } from "@/core/bindings";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
@@ -12,7 +12,7 @@ import { isImeComposing } from "@/ui/ime";
 import { EntityDrawer, FilterSearchBar, TagListInput } from "@/ui/EntityDrawer";
 import { Badge, Button, InlineNotice } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
-import { buildRedactedDiagnosticPreview, formatErrorSourceLocation, normalizeFeedbackTag, useFeedbackStore } from "@/features/feedback/store";
+import { buildRedactedDiagnosticPreview, formatErrorSourceLocation, formatIssueFixBundle, normalizeFeedbackTag, useFeedbackStore } from "@/features/feedback/store";
 
 const FEEDBACK_STATUSES: readonly FeedbackStatus[] = ["open", "triaged", "resolved"];
 const STATUS_BADGE: Record<FeedbackStatus, "danger" | "warm" | "emerald"> = {
@@ -26,10 +26,10 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
 }) {
   const { t } = useI18n();
   const {
-    activeTab, draft, submitting, submitError, lastSubmittedId, reports,
-    loadingReports, listError, statusFilter, tagFilter, updatingId,
+    activeTab, draft, submitting, submitError, lastSubmittedId, lastSubmittedReport, reports,
+    loadingReports, listError, statusFilter, tagFilter, updatingId, retryingId,
     setActiveTab, updateDraft, clearErrorContext, setStatusFilter,
-    setTagFilter, loadReports, submit, setReportStatus,
+    setTagFilter, loadReports, submit, retryUpload, setReportStatus,
   } = useFeedbackStore();
 
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -79,7 +79,15 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
 
       {activeTab === "compose" ? (
         <div className="space-y-3">
-          {lastSubmittedId && <InlineNotice tone="success">{t("feedback.submittedBanner", { id: lastSubmittedId })}</InlineNotice>}
+          {lastSubmittedId && (
+            <InlineNotice tone={lastSubmittedReport?.remoteStatus === "failed" ? "error" : "success"}>
+              {lastSubmittedReport?.remoteTicketId
+                ? t("feedback.submittedRemoteBanner", { ticketId: lastSubmittedReport.remoteTicketId, id: lastSubmittedId })
+                : lastSubmittedReport?.remoteStatus === "failed"
+                  ? t("feedback.submittedLocalFallbackBanner", { id: lastSubmittedId })
+                  : t("feedback.submittedBanner", { id: lastSubmittedId })}
+            </InlineNotice>
+          )}
           {hasErrorContext && (
             <div className="rounded-xl border border-accent-rose/30 bg-[var(--accent-rose-soft)]/50 p-3 text-xs">
               <div className="flex items-center justify-between gap-2">
@@ -123,6 +131,31 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
             <div className="text-xs font-medium text-ink-primary">{t("common.tags")}</div>
             <TagListInput tags={draft.tags} placeholder={t("feedback.tagPlaceholder")}
               onChange={(next) => updateDraft({ tags: [...new Set(next.map(normalizeFeedbackTag).filter((x): x is string => x !== null))] })} />
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-hairline bg-subtle/30 p-3 text-xs">
+            <label className="flex items-start gap-2 cursor-pointer select-none text-ink-primary">
+              <input
+                type="checkbox"
+                checked={draft.uploadToGateway}
+                onChange={(e) => updateDraft({ uploadToGateway: e.target.checked })}
+                className="mt-0.5"
+              />
+              <span>{t("feedback.uploadToggle")}</span>
+            </label>
+            {draft.uploadToGateway && (
+              <div className="space-y-1">
+                <label htmlFor="feedback-email-input" className="text-[11px] text-ink-secondary">{t("feedback.contactEmailLabel")}</label>
+                <input
+                  id="feedback-email-input"
+                  type="email"
+                  value={draft.contactEmail}
+                  onChange={(e) => updateDraft({ contactEmail: e.target.value })}
+                  placeholder={t("feedback.contactEmailPlaceholder")}
+                  className="h-8 w-full rounded-lg border border-hairline bg-elevated px-3 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
+                />
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-hairline bg-subtle/40 p-3 text-xs">
@@ -182,6 +215,13 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
                         <div className="font-semibold text-ink-primary break-words">{rep.title}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <Badge variant={STATUS_BADGE[rep.status]}>{t(`feedback.status.${rep.status}`)}</Badge>
+                          {rep.remoteTicketId ? (
+                            <Badge variant="emerald">{t("feedback.remoteSent", { ticketId: rep.remoteTicketId })}</Badge>
+                          ) : rep.remoteStatus === "failed" ? (
+                            <Badge variant="warm">{t("feedback.remoteFailed")}</Badge>
+                          ) : (
+                            <Badge variant="neutral">{t("feedback.remoteLocalOnly")}</Badge>
+                          )}
                           {rep.errorCode && <Badge variant="danger">{rep.errorCode}</Badge>}
                           {loc && <span className="font-mono text-[10.5px] text-accent-warm">{loc}</span>}
                         </div>
@@ -201,7 +241,19 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
                           </button>
                         ))}
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!rep.remoteTicketId && (
+                          <button type="button" disabled={retryingId === rep.id} onClick={() => void retryUpload(rep.id)}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-accent-warm hover:bg-subtle disabled:opacity-50">
+                            {retryingId === rep.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                            {t(retryingId === rep.id ? "feedback.retryingUpload" : "feedback.retryUpload")}
+                          </button>
+                        )}
+                        <button type="button" onClick={() => void handleCopyDiag(`${rep.id}-md`, formatIssueFixBundle(rep))}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary hover:bg-subtle hover:text-ink-primary">
+                          {copiedId === `${rep.id}-md` ? <Check className="h-3 w-3 text-accent-emerald" /> : <Copy className="h-3 w-3" />}
+                          {t(copiedId === `${rep.id}-md` ? "common.copied" : "feedback.copyIssueBundle")}
+                        </button>
                         <button type="button" onClick={() => setExpandedDiagId(isExpanded ? null : rep.id)} className="text-[11px] text-accent-cool hover:underline">
                           {t("feedback.inspectDiagnostics")}
                         </button>

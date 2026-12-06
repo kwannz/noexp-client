@@ -109,6 +109,8 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
                     run_id: Some("run-99".to_string()),
                     conversation_id: Some(conv.id.clone()),
                     tags: vec!["web".to_string()],
+                    contact_email: None,
+                    upload_to_gateway: None,
                 },
                 Arc::clone(&sink),
             )

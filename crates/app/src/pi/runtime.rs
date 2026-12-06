@@ -483,7 +483,13 @@ impl PiRuntime {
         };
         let (gate_tx, gate_rx) = oneshot::channel();
         let (rt_clone, sink) = (self.clone(), seed.sink);
-        tokio::spawn(async move { rt_clone.execute_root_turn(prepared, gate_rx, sink).await });
+        tokio::spawn(async move {
+            if kernel::ModelKind::infer(&prepared.model_id) == kernel::ModelKind::Image {
+                rt_clone.execute_image_turn(prepared, gate_rx, sink).await;
+            } else {
+                rt_clone.execute_root_turn(prepared, gate_rx, sink).await;
+            }
+        });
 
         Ok((
             RunStartedResponse {

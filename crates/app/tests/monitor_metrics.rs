@@ -218,6 +218,8 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
                     run_id: Some(started_fail.run_id.clone()),
                     conversation_id: Some(conv.id.clone()),
                     tags: vec!["sse".to_string(), "regression".to_string()],
+                    contact_email: None,
+                    upload_to_gateway: None,
                 },
                 Arc::clone(&sink),
             )

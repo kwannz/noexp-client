@@ -6,6 +6,7 @@
 import type { Catalog } from "./types";
 
 export const chatCatalog = {
+  "composer.imageModeBadge": { en: "Image generation", zhCN: "生图模式", zhTW: "生圖模式" },
   "composer.mentionGroup.files": { en: "Workspace", zhCN: "工作区", zhTW: "工作區" },
   "composer.mentionKind.file": { en: "Attach file and matching instructions", zhCN: "附加文件与匹配的指令", zhTW: "附加檔案與符合的指令" },
   "composer.mentionKind.folder": { en: "Attach folder listing and matching instructions", zhCN: "附加目录清单与匹配的指令", zhTW: "附加目錄清單與符合的指令" },
@@ -26,6 +27,7 @@ export const chatCatalog = {
   "chat.connected": { en: "Connected", zhCN: "已连接", zhTW: "已連線" },
   "chat.continueInterruptedRun": { en: "Continue", zhCN: "继续", zhTW: "繼續" },
   "chat.copyMessage": { en: "Copy message", zhCN: "复制消息", zhTW: "複製訊息" },
+  "chat.downloadImage": { en: "Download image", zhCN: "下载图片", zhTW: "下載圖片" },
   "chat.draftNotSavedAtClose": { en: "The last changes to this draft were not saved before the page closed.", zhCN: "页面关闭前，这份草稿的最后改动未能保存。", zhTW: "頁面關閉前，這份草稿的最後變更未能儲存。" },
   "chat.draftReplacedElsewhere": { en: "This draft was also edited in another window. The text shown here was kept.", zhCN: "这份草稿也在另一个窗口中被修改过，已保留当前窗口中的文字。", zhTW: "這份草稿也在另一個視窗中被修改過，已保留目前視窗中的文字。" },
   "chat.emptyHint": { en: "Write your first message to start this task.", zhCN: "在下方写下第一条消息，开始这项任务。", zhTW: "在下方寫下第一則訊息，開始這項任務。" },

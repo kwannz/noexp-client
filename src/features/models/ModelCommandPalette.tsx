@@ -9,7 +9,7 @@ import type { ModelSpec } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import type { ModelCatalogStatus } from "@/core/models";
-import { Button, Dialog, InlineNotice } from "@/ui/primitives";
+import { Badge, Button, Dialog, InlineNotice } from "@/ui/primitives";
 import { useCommandList, type CommandPaletteAction } from "@/ui/useCommandList";
 import { cn, formatContextWindow } from "@/ui/utils";
 
@@ -91,7 +91,11 @@ export function ModelCommandPalette({
   const listed = models.some((model) => model.id === activeModelId);
 
   const filteredModels = useMemo(
-    () => rankFilter(models, tokens, (model) => matchRank(tokens, [model.name, model.id], [model.provider])),
+    () => rankFilter(models, tokens, (model) => matchRank(
+      tokens,
+      [model.name, model.id],
+      [model.provider, model.kind === "image" ? "image 生图 生圖 图像" : "chat 对话 對話 text"],
+    )),
     [models, tokens],
   );
 
@@ -235,8 +239,13 @@ export function ModelCommandPalette({
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-ink-primary">{model.name}</span>
-                        <span className="text-[11px] text-ink-muted">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-medium text-ink-primary truncate">{model.name}</span>
+                          <Badge variant={model.kind === "image" ? "cool" : "neutral"} className="shrink-0">
+                            {t(model.kind === "image" ? "models.kindImage" : "models.kindChat")}
+                          </Badge>
+                        </div>
+                        <span className="text-[11px] text-ink-muted shrink-0">
                           {current ? t("common.current") : t("models.listedByNoexp")}
                         </span>
                       </div>
@@ -245,9 +254,11 @@ export function ModelCommandPalette({
                           {model.id}{model.provider ? ` · ${model.provider}` : ""}
                         </div>
                         <div>
-                          {model.contextWindow !== null
-                            ? t("models.ctxWindow", { size: formatContextWindow(model.contextWindow) })
-                            : t("models.ctxUnpublished")}
+                          {model.kind === "image"
+                            ? t("models.imageGenerationHint")
+                            : model.contextWindow !== null
+                              ? t("models.ctxWindow", { size: formatContextWindow(model.contextWindow) })
+                              : t("models.ctxUnpublished")}
                           {" · "}{t("models.priceUnavailable")}
                         </div>
                       </div>

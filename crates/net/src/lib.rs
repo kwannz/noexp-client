@@ -5,6 +5,7 @@
 pub mod account;
 pub mod catalog;
 mod gateway_refusal;
+pub mod images;
 mod outbound;
 pub mod pi_gateway_proxy;
 pub mod protocol;
@@ -12,6 +13,7 @@ mod proxy;
 pub mod qdrant;
 mod responses;
 pub mod sse;
+pub mod support;
 #[cfg(feature = "desktop-updates")]
 pub mod update_transport;
 

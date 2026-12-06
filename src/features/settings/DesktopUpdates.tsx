@@ -106,7 +106,14 @@ function UpdateSettings({ editor, savingSettings }: { editor: Editor; savingSett
   const saving = state.phase === "saving";
   return (
     <section className="space-y-2.5 rounded-xl border border-hairline bg-surface px-3.5 py-3 text-xs text-ink-primary" aria-label={t("update.title")}>
-      <h3 className="flex items-center gap-2 text-[13px] font-semibold"><Download className="h-4 w-4 text-ink-secondary" />{t("update.title")}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-[13px] font-semibold"><Download className="h-4 w-4 text-ink-secondary" />{t("update.title")}</h3>
+        {state.info?.currentVersion && (
+          <span data-testid="update-current-version" className="font-mono text-[11px] text-ink-muted">
+            {t("update.currentVersion", { version: state.info.currentVersion })}
+          </span>
+        )}
+      </div>
       {external && <p className="text-ink-secondary">{t("update.managed")}</p>}
       {state.info && (!external || sourceError) && (
         <>

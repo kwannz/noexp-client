@@ -5,7 +5,7 @@
  */
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, AudioLines, Check, ChevronLeft, ChevronRight, Copy,
+  AlertTriangle, AudioLines, Check, ChevronLeft, ChevronRight, Copy, Download,
   Eye, EyeOff, GitBranch, Play, Presentation, RefreshCw,
 } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
@@ -187,7 +187,26 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 <DelegateCard key={card.id} result={card} conversationId={msg.conversationId} messageId={msg.id}
                   locatableMessageIds={locatableMessageIds} onPreviewArtifact={onPreviewArtifact} onLocateMessage={onLocateMessage} />
               ))}
-              {!msg.content ? (
+              {msg.attachments.length > 0 && (
+                <div className="my-2 flex flex-wrap gap-3" data-testid={`assistant-attachments-${msg.id}`}>
+                  {msg.attachments.map((att) => att.kind === "image" && att.dataUrlOrPath ? (
+                    <figure key={att.id} className="group relative overflow-hidden rounded-xl border border-hairline bg-surface">
+                      <img src={att.dataUrlOrPath} alt={att.name} className="max-h-[420px] max-w-full rounded-xl object-contain" />
+                      <a
+                        href={att.dataUrlOrPath}
+                        download={att.name}
+                        className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas/90 px-2 py-1 text-[11px] font-medium text-ink-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>{t("chat.downloadImage")}</span>
+                      </a>
+                    </figure>
+                  ) : (
+                    <Badge key={att.id} variant="neutral">{att.name}</Badge>
+                  ))}
+                </div>
+              )}
+              {!msg.content && msg.attachments.length === 0 ? (
                 <div className="py-1.5 text-[12.5px] text-ink-muted italic">
                   {t(referenceOnly ? "side.noReplyAtFork" : msg.botId ? "group.noMemberReply" : "chat.noResponse")}
                 </div>

@@ -348,6 +348,22 @@ impl HttpModelClient {
         AccountClient::new(self.client.clone(), self.gateway.clone())
     }
 
+    pub async fn generate_image(
+        &self,
+        config: &GlobalConfig,
+        model: &str,
+        prompt: &str,
+        size: Option<&str>,
+    ) -> AppResult<crate::images::GeneratedImage> {
+        let origin = self.origin(config)?;
+        #[cfg(any(test, feature = "test-gateway"))]
+        let allow_loopback = self.gateway.is_loopback();
+        #[cfg(not(any(test, feature = "test-gateway")))]
+        let allow_loopback = false;
+        crate::images::generate_image(origin, &config.api_key, model, prompt, size, allow_loopback)
+            .await
+    }
+
     #[cfg(any(test, feature = "test-gateway"))]
     pub fn for_loopback(address: std::net::SocketAddr) -> AppResult<Self> {
         if !address.ip().is_loopback() {

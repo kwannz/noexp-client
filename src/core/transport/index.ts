@@ -216,9 +216,12 @@ export function createIpc(call: CommandInvoker) {
         cmd: "submit_feedback",
         args: {
           title: p.title, description: p.description, errorCode: p.errorCode ?? null, sourceFile: p.sourceFile ?? null,
-          sourceLine: p.sourceLine ?? null, modulePath: p.modulePath ?? null, runId: p.runId ?? null, conversationId: p.conversationId ?? null, tags: p.tags ?? [],
+          sourceLine: p.sourceLine ?? null, modulePath: p.modulePath ?? null, runId: p.runId ?? null, conversationId: p.conversationId ?? null,
+          tags: p.tags ?? [], contactEmail: p.contactEmail ?? null, uploadToGateway: p.uploadToGateway ?? null,
         },
       }),
+    retryFeedbackUpload: (feedbackId: string, contactEmail: string | null = null) =>
+      call({ cmd: "retry_feedback_upload", args: { feedbackId, contactEmail } }),
     listFeedback: (p?: A<"list_feedback">) =>
       call({ cmd: "list_feedback", args: { status: p?.status ?? null, tag: p?.tag ?? null, limit: p?.limit ?? null } }),
     updateFeedbackStatus: (feedbackId: string, status: A<"update_feedback_status">["status"]) =>

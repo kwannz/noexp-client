@@ -391,7 +391,13 @@ define_commands! {
         #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>,
         #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>,
         #[serde(default)] tags: Vec<String>,
-    } => |ctx| ctx.submit_feedback(title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags)?;
+        #[serde(default)] #[ts(optional = nullable)] contact_email: Option<String>,
+        #[serde(default)] #[ts(optional = nullable)] upload_to_gateway: Option<bool>,
+    } => |ctx| ctx.submit_feedback(title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags, contact_email, upload_to_gateway).await?;
+    #[serde(rename_all = "camelCase")] direct "retry_feedback_upload", RetryFeedbackUpload {
+        feedback_id: String,
+        #[serde(default)] #[ts(optional = nullable)] contact_email: Option<String>,
+    } => |ctx| ctx.retry_feedback_upload(&feedback_id, contact_email).await?;
     #[serde(rename_all = "camelCase")] direct "list_feedback", ListFeedback {
         #[serde(default)] #[ts(optional = nullable)] status: Option<FeedbackStatus>,
         #[serde(default)] #[ts(optional = nullable)] tag: Option<String>,

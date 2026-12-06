@@ -10,6 +10,7 @@ pub mod error;
 pub mod events;
 pub mod group;
 mod mentions;
+pub mod model_kind;
 pub mod pi;
 pub mod ports;
 mod redact;
@@ -41,6 +42,7 @@ pub use events::{
 };
 pub use group::*;
 pub use mentions::{MentionTarget, WorkspaceMentionIndex};
+pub use model_kind::ModelKind;
 pub use pi::*;
 pub use ports::{
     BrowserDriver, CredentialProvider, HealthProbe, MemoryStore, ModelClient, SandboxAvailability,

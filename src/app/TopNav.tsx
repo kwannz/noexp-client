@@ -92,7 +92,16 @@ export function TopNav({
         {accountView && (accountView.kind === "balance_ok" || accountView.kind === "balance_low" || accountView.kind === "balance_unavailable") && (
           <div data-testid="topnav-balance-pill" data-balance-state={accountView.kind}
             className={cn("inline-flex items-center h-8 rounded-full border bg-surface text-xs overflow-hidden shrink-0", accountView.kind === "balance_low" ? "border-accent-warm/45" : "border-hairline")}>
-            <button type="button" onClick={() => openTool("settings")} title={t("account.minimumTopUpHint")}
+            <button
+              type="button"
+              onClick={() => openTool("settings")}
+              title={accountView.kind === "balance_ok" || accountView.kind === "balance_low"
+                ? t("account.topnavTooltip", {
+                    balance: formatAccountMoney(accountView.summary.balance, accountView.summary.currency, locale, 4),
+                    charge: formatAccountMoney(accountView.summary.month.actualCost, accountView.summary.currency, locale, 4),
+                    requests: new Intl.NumberFormat(locale).format(accountView.summary.month.requests),
+                  })
+                : t("account.minimumTopUpHint")}
               className={cn("inline-flex items-center gap-1.5 h-full px-2.5 whitespace-nowrap duration-fast hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30", PRESS_TRANSITION, accountView.kind === "balance_low" ? "text-accent-warm font-medium" : "text-ink-primary")}>
               <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full shrink-0", accountView.kind === "balance_low" ? "bg-accent-warm" : accountView.kind === "balance_ok" ? "bg-accent-emerald" : "bg-ink-muted")} />
               <span data-testid="topnav-balance-amount" className="font-mono tabular-nums">
@@ -106,11 +115,11 @@ export function TopNav({
               <>
                 <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />
                 {desktop ? (
-                  <button type="button" data-testid="topnav-top-up" className={topUpClass}
+                  <button type="button" data-testid="topnav-top-up" title={t("account.minimumTopUpHint")} className={topUpClass}
                     onClick={() => void ipc.openNoexpPage("purchase").catch((err) => { logWarn("account", "topnav_open_purchase_failed", err); openTool("settings"); })}>
                     {t("account.purchase")}
                   </button>
-                ) : <a data-testid="topnav-top-up" href={purchaseUrl} target="_blank" rel="noopener noreferrer" className={topUpClass}>{t("account.purchase")}</a>}
+                ) : <a data-testid="topnav-top-up" title={t("account.minimumTopUpHint")} href={purchaseUrl} target="_blank" rel="noopener noreferrer" className={topUpClass}>{t("account.purchase")}</a>}
               </>
             )}
           </div>

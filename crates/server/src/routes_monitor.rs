@@ -230,6 +230,9 @@ pub async fn feedback_ingest_handler(
             .filter(|s| !s.trim().is_empty())
             .map(|raw| kernel::redact(&raw))
             .unwrap_or_else(|| "{}".to_string()),
+        remote_ticket_id: None,
+        remote_status: None,
+        remote_error: None,
         created_at: String::new(),
         updated_at: String::new(),
     };

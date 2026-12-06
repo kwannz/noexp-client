@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use kernel::{
     published_context_window, published_reasoning_efforts, sha256_hex, AppError, AppResult,
-    ErrorClass, GlobalConfig, ModelSpec, ReasoningEffort,
+    ErrorClass, GlobalConfig, ModelKind, ModelSpec, ReasoningEffort,
 };
 use serde::Deserialize;
 
@@ -62,20 +62,23 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-fn is_chat_model(id: &str) -> bool {
+fn is_supported_workspace_model(id: &str) -> bool {
     let id = id.trim();
-    !id.is_empty()
-        && !["gpt-image", "tts-", "text-embedding-"]
-            .iter()
-            .any(|p| id.starts_with(p))
-        && !(id.starts_with("gpt-") && id.split('-').any(|part| part == "tts"))
+    !id.is_empty() && ModelKind::infer(id).is_selectable_in_workspace()
 }
 
-fn chat_model(entry: Entry) -> AppResult<ModelSpec> {
+fn catalog_model(entry: Entry) -> AppResult<ModelSpec> {
+    let kind = ModelKind::infer(&entry.id);
     let context_window = entry
         .context_window
         .or(entry.max_context_window)
-        .unwrap_or_else(|| published_context_window(&entry.id));
+        .unwrap_or_else(|| {
+            if kind == ModelKind::Chat {
+                published_context_window(&entry.id)
+            } else {
+                None
+            }
+        });
     if context_window == Some(0)
         || entry.max_context_window == Some(Some(0))
         || matches!((context_window, entry.max_context_window), (Some(context), Some(Some(max))) if context > max)
@@ -84,9 +87,10 @@ fn chat_model(entry: Entry) -> AppResult<ModelSpec> {
             "Invalid model directory context window".into(),
         ));
     }
-    let mut supported_efforts = match &entry.supported_reasoning_efforts {
-        None => published_reasoning_efforts(&entry.id),
-        Some(_) => vec![ReasoningEffort::Default],
+    let mut supported_efforts = match (&entry.supported_reasoning_efforts, kind) {
+        (_, ModelKind::Image) => vec![ReasoningEffort::Default],
+        (None, _) => published_reasoning_efforts(&entry.id),
+        (Some(_), _) => vec![ReasoningEffort::Default],
     };
     let mut unsupported_efforts = Vec::new();
     let mut parse_effort = |raw: &str| {
@@ -97,21 +101,29 @@ fn chat_model(entry: Entry) -> AppResult<ModelSpec> {
         }
         parsed
     };
-    if let Some(Some(efforts)) = &entry.supported_reasoning_efforts {
-        for raw in efforts {
-            let (DirectoryEffort::Name(raw) | DirectoryEffort::Descriptor { effort: raw }) = raw;
-            if let Some(effort) = parse_effort(raw) {
-                if !supported_efforts.contains(&effort) {
-                    supported_efforts.push(effort);
+    if kind != ModelKind::Image {
+        if let Some(Some(efforts)) = &entry.supported_reasoning_efforts {
+            for raw in efforts {
+                let (DirectoryEffort::Name(raw) | DirectoryEffort::Descriptor { effort: raw }) =
+                    raw;
+                if let Some(effort) = parse_effort(raw) {
+                    if !supported_efforts.contains(&effort) {
+                        supported_efforts.push(effort);
+                    }
                 }
             }
         }
     }
-    let default_effort = entry
-        .default_reasoning_effort
-        .as_deref()
-        .and_then(&mut parse_effort);
-    if entry.supported_reasoning_efforts.is_some()
+    let default_effort = if kind == ModelKind::Image {
+        None
+    } else {
+        entry
+            .default_reasoning_effort
+            .as_deref()
+            .and_then(&mut parse_effort)
+    };
+    if kind != ModelKind::Image
+        && entry.supported_reasoning_efforts.is_some()
         && default_effort.is_some_and(|effort| !supported_efforts.contains(&effort))
     {
         return Err(AppError::Gateway(
@@ -128,6 +140,7 @@ fn chat_model(entry: Entry) -> AppResult<ModelSpec> {
             None => String::new(),
         },
         context_window,
+        kind,
         is_estimated: context_window.is_none(),
         supported_efforts,
         default_effort,
@@ -173,14 +186,14 @@ pub(crate) async fn discover(
     let models: Vec<ModelSpec> = directory
         .data
         .into_iter()
-        .filter(|entry| is_chat_model(&entry.id))
-        .map(chat_model)
+        .filter(|entry| is_supported_workspace_model(&entry.id))
+        .map(catalog_model)
         .collect::<AppResult<_>>()?;
     if models.is_empty() {
         return Err(AppError::coded(
             "NET-011",
             ErrorClass::UserFixable,
-            "The NOEXP model directory lists no chat model",
+            "The NOEXP model directory lists no supported model",
         ));
     }
     Ok(models)

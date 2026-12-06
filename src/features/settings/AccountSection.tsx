@@ -78,6 +78,7 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
         {status.hasApiKey && <p className="text-xs text-ink-secondary">{t("account.replaceKey")}</p>}
         <div className="flex flex-wrap gap-2">
           {!status.signedIn && !pending && <Button variant="accent" size="sm" disabled={blocked || keyDraftDirty || !deviceName.trim()} onClick={() => void account.startSignIn(deviceName)}>{account.busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t("account.signIn")}</Button>}
+          {!status.signedIn && !pending && page("register", "account.register")}
           {pending && <Button variant="outline" size="sm" disabled={account.busy || account.signIn?.phase === "setting_up"} onClick={() => void account.cancel()}>{t("account.cancel")}</Button>}
           {status.signedIn && status.setupNeeded && <Button variant="outline" size="sm" disabled={blocked || keyDraftDirty || !deviceName.trim()} onClick={() => void account.setup(deviceName)}>{t("account.setup")}</Button>}
         </div>
@@ -105,7 +106,7 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
         </div>
       </>}
       {account.remoteRevoked === false && <p role="alert" className="text-xs text-accent-warm">{t("account.revokeFailed")}</p>}
-      <div className="flex flex-wrap gap-2">{page("keys", "account.keys")}{page("connections", "account.connections")}</div>
+      <div className="flex flex-wrap gap-2">{page("usage", "account.usage")}{page("keys", "account.keys")}{page("connections", "account.connections")}</div>
     </>}
     {openError != null && <div className="space-y-1.5"><SaveErrorNotice error={openError} testId="account-open-error" />{failedLink && <div className="flex items-center gap-2 text-[11px]"><span className="min-w-0 truncate font-mono text-ink-secondary select-all">{failedLink}</span><Button variant="ghost" size="xs" onClick={() => void copy(failedLink)}>{copied ? t("account.linkCopied") : t("account.copyLink")}</Button></div>}</div>}
   </section>;

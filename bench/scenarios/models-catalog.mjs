@@ -13,8 +13,8 @@ import { serverBinary } from "../../scripts/lib/server-binary.mjs";
 export async function runModelsCatalog(ctx) {
   const { card, raw } = ctx;
   const out = (raw.M = {});
-  const title = "Every live NOEXP text model is offered and only synced models can be chosen";
-  const threshold = "7 text models, 0 image models, live names, unsynced/unlisted choices refused, explicit errors on unavailable catalog";
+  const title = "Every live NOEXP text and image model is offered and only synced models can be chosen";
+  const threshold = "7 text models + 3 image models, live names, unsynced/unlisted choices refused, explicit errors on unavailable catalog";
   let gateway, server, client;
   try {
     const dataDir = path.join(ctx.tmpRoot, "data-M");
@@ -39,10 +39,13 @@ export async function runModelsCatalog(ctx) {
 
     // The real directory names each model but carries no window or prices: the name follows the
     // live directory, the window is the published NOEXP figure, and no price is reported.
+    const allLiveModels = [...LIVE_TEXT_MODELS, ...LIVE_IMAGE_MODELS];
     const metadata = (responses, lunaName) => responses.every(({ status, json }) =>
-      status === 200 && JSON.stringify(json?.map((m) => m.id)) === JSON.stringify(LIVE_TEXT_MODELS) &&
-      json[0].name === lunaName && json.every((m) => m.contextWindow === PUBLISHED_GPT6_CONTEXT_WINDOW &&
-        m.isEstimated === false && !("inputPricePer1k" in m)));
+      status === 200 && JSON.stringify(json?.map((m) => m.id)) === JSON.stringify(allLiveModels) &&
+      json[0].name === lunaName &&
+      json.filter((m) => m.kind === "chat").every((m) => m.contextWindow === PUBLISHED_GPT6_CONTEXT_WINDOW &&
+        m.isEstimated === false && !("inputPricePer1k" in m)) &&
+      json.filter((m) => m.kind === "image").length === LIVE_IMAGE_MODELS.length);
     const live = (lunaName) => ({ object: "list", data: [
       ...LIVE_TEXT_MODELS.map((id) => directoryEntry(id, id === "gpt-6-luna" ? lunaName : id)),
       ...LIVE_IMAGE_MODELS.map((id) => directoryEntry(id)),
@@ -59,10 +62,10 @@ export async function runModelsCatalog(ctx) {
     const conversationOnDefault = inherited.status === 200 && inherited.json?.activeModel === "gpt-6-luna";
     const switched = await client.commandRaw("update_conversation_model", { conversationId: inherited.json?.id, model: "gpt-6.2-astra" });
     const perConversation = switched.status === 200 && switched.json?.activeModel === "gpt-6.2-astra";
-    const imageRefused = [await chooseDefault("gpt-image-2"), await createOn("gpt-image-2")]
+    const unsupportedRefused = [await chooseDefault("tts-1"), await createOn("text-embedding-3-small")]
       .every(({ status, text }) => status === 400 && text.includes("MDL-002"));
 
-    directory = { object: "list", data: LIVE_IMAGE_MODELS.map((id) => directoryEntry(id)) };
+    directory = { object: "list", data: ["tts-1", "text-embedding-3-small"].map((id) => directoryEntry(id)) };
     const missing = (await query()).every(({ status, text }) => status >= 400 && text.includes("NET-011"));
     gateway.on("__models__", { status: 500, rawBody: "Directory unavailable" });
     const upstreamError = (await query()).every(({ status, text }) => status >= 400 && text.includes("500"));
@@ -71,7 +74,7 @@ export async function runModelsCatalog(ctx) {
     const disconnected = (await query()).every(({ status }) => status >= 400);
 
     out.M1 = { unconfigured, refusedBeforeSync, initial, refreshed, lunaDefault, conversationOnDefault, perConversation,
-      imageRefused, missing, upstreamError, disconnected };
+      unsupportedRefused, missing, upstreamError, disconnected };
     card.check("M1", title, "scored", threshold, Object.values(out.M1).every(Boolean), JSON.stringify(out.M1));
   } catch (error) {
     out.error = String(error?.message ?? error);

@@ -5,6 +5,7 @@ import { isTauriRuntime } from "@/core/transport";
 
 interface UpdateInfo {
   enabled: boolean;
+  currentVersion?: string;
   defaultEndpoint: string | null;
   customEndpoint: string | null;
   sourceError: string | null;

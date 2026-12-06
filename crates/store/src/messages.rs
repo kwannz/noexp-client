@@ -335,6 +335,45 @@ impl SqliteStore {
         self.get_message_node(message_id)
     }
 
+    pub fn update_message_content_and_attachments(
+        &self,
+        message_id: &str,
+        content: &str,
+        attachments: &[Attachment],
+        token_usage: Option<&TokenUsage>,
+    ) -> AppResult<MessageNode> {
+        let usage_json = token_usage.map(serde_json::to_string).transpose()?;
+        let att_json = serde_json::to_string(attachments)?;
+        self.in_tx(|tx| {
+            let conv_id: String = query_one(
+                tx,
+                "SELECT conversation_id FROM message_nodes WHERE id = ?1",
+                params![message_id],
+                || format!("Message not found: {message_id}"),
+                |r| r.col(0),
+            )?;
+            let mut probe = blank_node(
+                message_id.into(),
+                conv_id.clone(),
+                MessageRole::Assistant,
+                content.into(),
+            );
+            probe.attachments = attachments.to_vec();
+            let tokens = estimate_message_tokens(&probe)
+                .saturating_add(run_items_tokens(tx, message_id)?);
+            let rowid: i64 = tx
+                .query_row(
+                    "UPDATE message_nodes SET content = ?1, attachments_json = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5 RETURNING rowid",
+                    params![content, att_json, usage_json, i64::from(tokens), message_id],
+                    |r| r.get(0),
+                )
+                .db()?;
+            upsert_search_fts(tx, rowid, &conv_id, content)?;
+            touch_conversation(tx, &conv_id, &now_iso())
+        })?;
+        self.get_message_node(message_id)
+    }
+
     pub fn update_message_reasoning_duration(
         &self,
         message_id: &str,

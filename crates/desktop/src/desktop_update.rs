@@ -62,6 +62,7 @@ fn package_kind(bundle: Option<BundleType>) -> PackageKind {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UpdateInfo {
     enabled: bool,
+    current_version: String,
     default_endpoint: Option<String>,
     custom_endpoint: Option<String>,
     source_error: Option<String>,
@@ -167,6 +168,7 @@ impl Updates {
         };
         UpdateInfo {
             enabled: package_kind == PackageKind::Native && public_key().is_some(),
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
             package_kind,
             default_endpoint,
             custom_endpoint,

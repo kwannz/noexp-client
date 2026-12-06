@@ -23,7 +23,9 @@ use crate::AppContext;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum GatewayPage {
+    Register,
     Purchase,
+    Usage,
     Keys,
     Connections,
 }
@@ -31,7 +33,9 @@ pub enum GatewayPage {
 impl GatewayPage {
     fn path(self) -> &'static str {
         match self {
+            Self::Register => "/register",
             Self::Purchase => "/purchase",
+            Self::Usage => "/usage",
             Self::Keys => "/keys",
             Self::Connections => "/settings/mcp",
         }
@@ -45,7 +49,9 @@ impl GatewayPage {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountPages {
+    pub register: String,
     pub purchase: String,
+    pub usage: String,
     pub keys: String,
     pub connections: String,
 }
@@ -76,7 +82,9 @@ impl AccountStatus {
             has_api_key: config.has_api_key,
             suggested_device_name: drivers::suggested_device_name(),
             pages: AccountPages {
+                register: GatewayPage::Register.url(),
                 purchase: GatewayPage::Purchase.url(),
+                usage: GatewayPage::Usage.url(),
                 keys: GatewayPage::Keys.url(),
                 connections: GatewayPage::Connections.url(),
             },

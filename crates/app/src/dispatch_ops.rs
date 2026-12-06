@@ -72,7 +72,8 @@ fn normalize_task_role_alias(raw: &str) -> String {
 
 impl AppContext {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn submit_feedback(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn submit_feedback(
         &self,
         title: String,
         description: String,
@@ -83,6 +84,8 @@ impl AppContext {
         run_id: Option<String>,
         conversation_id: Option<String>,
         tags: Vec<String>,
+        contact_email: Option<String>,
+        upload_to_gateway: Option<bool>,
     ) -> AppResult<FeedbackReport> {
         let trimmed_title = title.trim();
         if trimmed_title.is_empty() || trimmed_title.chars().count() > 500 {
@@ -143,9 +146,14 @@ impl AppContext {
             "runTraceCount": sanitized_traces.len(),
             "runTraceSummary": sanitized_traces,
             "recentLogs": sanitized_logs,
+            "remoteDelivery": {
+                "status": "local_only",
+                "ticketId": Value::Null,
+                "error": Value::Null,
+            },
         }))?;
 
-        let saved = self.store.save_feedback(&FeedbackReport {
+        let mut saved = self.store.save_feedback(&FeedbackReport {
             id: String::new(),
             title: kernel::redact(&title),
             description: kernel::redact(&description),
@@ -160,9 +168,18 @@ impl AppContext {
             platform,
             app_version,
             diagnostics_json,
+            remote_ticket_id: None,
+            remote_status: Some("local_only".to_string()),
+            remote_error: None,
             created_at: now.clone(),
             updated_at: now,
         })?;
+
+        let should_upload =
+            upload_to_gateway.unwrap_or(true) && !kernel::env::TEST_MODE.get().unwrap_or(false);
+        if should_upload {
+            saved = self.upload_feedback_report(&saved, contact_email).await?;
+        }
 
         let loc_note = match (&saved.source_file, saved.source_line) {
             (Some(f), Some(l)) => format!(" [{f}:{l}]"),
@@ -200,6 +217,75 @@ impl AppContext {
     ) -> AppResult<Vec<FeedbackReport>> {
         self.store
             .list_feedback(status, tag, limit.unwrap_or(50) as usize)
+    }
+
+    pub(crate) async fn retry_feedback_upload(
+        &self,
+        feedback_id: &str,
+        contact_email: Option<String>,
+    ) -> AppResult<FeedbackReport> {
+        let report = self.store.get_feedback(feedback_id)?;
+        if report.remote_status.as_deref() == Some("sent") && report.remote_ticket_id.is_some() {
+            return Ok(report);
+        }
+        self.upload_feedback_report(&report, contact_email).await
+    }
+
+    async fn upload_feedback_report(
+        &self,
+        report: &FeedbackReport,
+        contact_email: Option<String>,
+    ) -> AppResult<FeedbackReport> {
+        let input = net::support::SupportFeedbackInput {
+            request_id: report.id.clone(),
+            title: report.title.clone(),
+            description: report.description.clone(),
+            contact_email,
+            error_code: report.error_code.clone(),
+            source_file: report.source_file.clone(),
+            source_line: report.source_line,
+            module_path: report.module_path.clone(),
+            run_id: report.run_id.clone(),
+            app_version: report.app_version.clone(),
+            platform: report.platform.clone(),
+            tags: report.tags.clone(),
+        };
+        let upload_res =
+            net::support::submit_support_request(kernel::GATEWAY_ORIGIN, &input, false).await;
+        let mut diag: Value = serde_json::from_str(&report.diagnostics_json)
+            .unwrap_or_else(|_| json!({ "schema": "noexp.feedback.diagnostics.v1" }));
+        match upload_res {
+            Ok(receipt) => {
+                tracing::info!(
+                    feedback_id = %report.id,
+                    ticket_id = %receipt.ticket_id,
+                    "Feedback uploaded to NOEXP support relay"
+                );
+                diag["remoteDelivery"] = json!({
+                    "status": "sent",
+                    "ticketId": receipt.ticket_id,
+                    "error": Value::Null,
+                    "sentAt": Utc::now().to_rfc3339(),
+                });
+            }
+            Err(err) => {
+                tracing::warn!(
+                    feedback_id = %report.id,
+                    code = err.code(),
+                    error = %err,
+                    "Feedback saved locally but remote support upload failed"
+                );
+                diag["remoteDelivery"] = json!({
+                    "status": "failed",
+                    "ticketId": Value::Null,
+                    "error": kernel::redact(&err.to_string()),
+                    "attemptedAt": Utc::now().to_rfc3339(),
+                });
+            }
+        }
+        let updated_json = serde_json::to_string(&diag)?;
+        self.store
+            .update_feedback_diagnostics(&report.id, &updated_json)
     }
 
     pub(crate) fn update_feedback_status(

@@ -170,6 +170,8 @@ fn every_live_text_model_is_offered_and_only_synced_models_can_be_chosen() {
                 .await
                 .expect("the default model needs no sync");
 
+            let all_expected: Vec<&str> =
+                LIVE_TEXT.iter().chain(LIVE_IMAGE.iter()).copied().collect();
             for command in [Command::ListModels, Command::SyncGatewayModels] {
                 let models: Vec<ModelSpec> = serde_json::from_value(
                     run(&ctx, command).await.expect("actual directory response"),
@@ -177,14 +179,22 @@ fn every_live_text_model_is_offered_and_only_synced_models_can_be_chosen() {
                 .expect("models");
                 assert_eq!(
                     models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-                    LIVE_TEXT,
-                    "no image model is offered"
+                    all_expected,
+                    "all text and image models are offered"
                 );
                 assert_eq!(models[0].name, "GPT-6 Luna");
-                // The real directory carries no window: every GPT-6 model's is the figure NOEXP publishes.
+                // The real directory carries no window: every GPT-6 chat model uses the published window.
                 assert!(models
                     .iter()
+                    .filter(|m| m.kind == kernel::ModelKind::Chat)
                     .all(|m| m.context_window == Some(1_050_000) && !m.is_estimated));
+                assert_eq!(
+                    models
+                        .iter()
+                        .filter(|m| m.kind == kernel::ModelKind::Image)
+                        .count(),
+                    LIVE_IMAGE.len()
+                );
             }
 
             let saved: kernel::GlobalConfig = serde_json::from_value(
@@ -222,7 +232,7 @@ fn every_live_text_model_is_offered_and_only_synced_models_can_be_chosen() {
             .expect("conversation");
             assert_eq!(switched.active_model, "gpt-6-sol");
 
-            for refused in ["gpt-image-2", "gpt-9-unlisted"] {
+            for refused in ["tts-1", "gpt-9-unlisted"] {
                 let error = run(
                     &ctx,
                     Command::UpdateConversationModel {
@@ -245,7 +255,10 @@ fn every_live_text_model_is_offered_and_only_synced_models_can_be_chosen() {
             // A failed sync reaches the caller and leaves the last successful directory in force.
             for (response, code) in [
                 (
-                    ModelsScript::OkJson(responses::directory(&LIVE_IMAGE)),
+                    ModelsScript::OkJson(responses::directory(&[
+                        "tts-1",
+                        "text-embedding-3-small",
+                    ])),
                     "NET-011",
                 ),
                 (

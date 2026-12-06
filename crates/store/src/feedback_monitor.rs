@@ -49,6 +49,15 @@ pub struct FeedbackReport {
     pub app_version: String,
     #[serde(default)]
     pub diagnostics_json: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub remote_ticket_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub remote_status: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub remote_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -130,7 +139,30 @@ str_enum!(feedback_status_str, parse_feedback_status, FeedbackStatus, default = 
     FeedbackStatus::Resolved => "resolved" => FeedbackStatus::Resolved,
 );
 
+fn extract_remote_delivery(
+    diagnostics_json: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(diagnostics_json) else {
+        return (None, None, None);
+    };
+    let Some(delivery) = val.get("remoteDelivery") else {
+        return (None, None, None);
+    };
+    let field = |k: &str| {
+        delivery
+            .get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    (field("ticketId"), field("status"), field("error"))
+}
+
 fn map_feedback(row: &Row<'_>) -> AppResult<FeedbackReport> {
+    let diagnostics_json: String = row.col(13)?;
+    let (remote_ticket_id, remote_status, remote_error) =
+        extract_remote_delivery(&diagnostics_json);
     Ok(FeedbackReport {
         id: row.col(0)?,
         title: row.col(1)?,
@@ -149,7 +181,10 @@ fn map_feedback(row: &Row<'_>) -> AppResult<FeedbackReport> {
         status: parse_feedback_status(&row.col::<String>(10)?),
         platform: row.col(11)?,
         app_version: row.col(12)?,
-        diagnostics_json: row.col(13)?,
+        diagnostics_json,
+        remote_ticket_id,
+        remote_status,
+        remote_error,
         created_at: row.col(14)?,
         updated_at: row.col(15)?,
     })
@@ -223,6 +258,30 @@ impl SqliteStore {
             )
         })?;
         Ok(filter_by_tag(items, tag, |it| &it.tags))
+    }
+
+    pub fn get_feedback(&self, feedback_id: &str) -> AppResult<FeedbackReport> {
+        self.with_read(|c| FEEDBACK_REPO.get(c, feedback_id))
+    }
+
+    pub fn update_feedback_diagnostics(
+        &self,
+        feedback_id: &str,
+        diagnostics_json: &str,
+    ) -> AppResult<FeedbackReport> {
+        let now = now_iso();
+        self.with_conn(|c| {
+            if !exec_bool(
+                c,
+                "UPDATE feedback_reports SET diagnostics_json = ?1, updated_at = ?2 WHERE id = ?3",
+                params![diagnostics_json, now, feedback_id],
+            )? {
+                return Err(AppError::NotFound(format!(
+                    "Feedback not found: {feedback_id}"
+                )));
+            }
+            FEEDBACK_REPO.get(c, feedback_id)
+        })
     }
 
     pub fn update_feedback_status(

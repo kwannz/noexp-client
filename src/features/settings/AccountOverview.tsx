@@ -12,10 +12,26 @@ export function AccountOverview({ summary }: { summary: AccountSummary }) {
   const money = (amount: number) => formatAccountMoney(amount, summary.currency, locale, 8);
   const integer = (value: number) => new Intl.NumberFormat(locale).format(value);
   const low = summary.lowBalanceThreshold !== null && summary.balance < summary.lowBalanceThreshold;
+  const hasMonthlyUsage = summary.month.requests > 0;
+  const saved = hasMonthlyUsage && summary.month.cost > summary.month.actualCost && summary.month.cost > 0
+    ? summary.month.cost - summary.month.actualCost
+    : 0;
+  const ratioPct = saved > 0 ? Math.round((summary.month.actualCost / summary.month.cost) * 100) : null;
   return <div className="space-y-2 text-xs" data-testid="account-overview">
     <dl className="grid grid-cols-2 gap-3 rounded-lg bg-subtle p-3">
       <div><dt className="text-ink-secondary">{t("account.balance")}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{money(summary.balance)}</dd></div>
-      <div><dt className="text-ink-secondary">{t("account.monthCharge")}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{money(summary.month.actualCost)}</dd></div>
+      <div>
+        <dt className="text-ink-secondary">{t("account.monthCharge")}</dt>
+        <dd className="mt-1 text-lg font-semibold tabular-nums">{money(summary.month.actualCost)}</dd>
+        {saved > 0 && ratioPct !== null && (
+          <p className="mt-0.5 text-[11px] text-accent-emerald tabular-nums" data-testid="account-month-saved">
+            {t("account.monthSaved", { saved: money(saved), pct: String(ratioPct) })}
+          </p>
+        )}
+      </div>
+      {hasMonthlyUsage && summary.month.cost > 0 && (
+        <div className="col-span-2"><dt className="text-ink-secondary">{t("account.monthStandardCost")}</dt><dd className="tabular-nums">{money(summary.month.cost)}</dd></div>
+      )}
       <div><dt className="text-ink-secondary">{t("account.requests")}</dt><dd className="tabular-nums">{integer(summary.month.requests)}</dd></div>
       <div><dt className="text-ink-secondary">{t("account.tokens")}</dt><dd className="tabular-nums">{integer(summary.month.totalTokens)}</dd></div>
     </dl>

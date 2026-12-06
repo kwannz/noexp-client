@@ -2,6 +2,13 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-06 LAUNCH-ALL-01
+
+- **全量模型与生图接入**：新增 `kernel::ModelKind`（`chat` / `image` / `audio` / `embedding`）与 `net::images::generate_image`（`/v1/images/generations`），保留 `ai.noexp.net` 全部 10 个对话与 `gpt-image-*` 生图模型；在 `PiRuntime` 中为生图模型提供独立异步回合与助手图片附件渲染，`Cmd+K` 模型面板与输入栏按能力区分展示。
+- **登录、注册与完整额度展示**：`GatewayPage` 与 `AccountPages` 新增 `register`（`/register`）与 `usage`（`/usage`）；首页与设置抽屉并排提供登录与注册入口；账户概览新增本月原价额度与真实折扣节省额展示，首页与顶栏实时呈现余额、本月实扣、请求数、Token 与分组信息。
+- **快速反馈上报、定位与修复闭环**：新增 `net::support::submit_support_request`（`POST /api/v1/support/requests`，二次脱敏、严格截断 `<= 960` 字符、幂等 `requestId`）与 `retry_feedback_upload`；反馈抽屉支持默认同步上报至 NOEXP 官方支持队列、工单回执徽章、失败一键重试与「复制定位包（Markdown）」，并新增 `.github/ISSUE_TEMPLATE/bug_report.yml`。
+- **私仓源码 + 公开发布仓自动更新**：修正 `ci.yml` 绑定检查路径至 `src/core/bindings.ts`；`release.yml` 支持将签名安装包与 `latest.json` 发布到公开发布仓（`kwannz/noexp`），源码保留在私仓（`kwannz/noexp-client`）；桌面更新设置显示当前安装版本。
+
 ## [v0.1.0] - 2026-12-06 MAIN-MERGE-01
 
 正常三方合并 UI-ERG-02..10、BASE_EXEC 和 Safe pi 集成成果；主分支与下游只在全量门禁通过后快进。保留免钥匙串、WS 降级通知、PE10、35 条非空形式化见证和百场景，三份不可变契约逐字节保护。Condition B 保持精简，机械检查共 24 项。[台账](fix-ledger.md#main-merge-01)。实际验收结果见本地报告，缺少环境的步骤如实标未测。

@@ -29,12 +29,35 @@ export interface FeedbackDraft {
   runId: string | null;
   conversationId: string | null;
   tags: string[];
+  contactEmail: string;
+  uploadToGateway: boolean;
 }
 
 export const createEmptyFeedbackDraft = (conversationId: string | null = null): FeedbackDraft => ({
   title: "", description: "", errorCode: null, sourceFile: null, sourceLine: null,
-  modulePath: null, runId: null, conversationId, tags: [],
+  modulePath: null, runId: null, conversationId, tags: [], contactEmail: "", uploadToGateway: true,
 });
+
+export function formatIssueFixBundle(rep: FeedbackReport): string {
+  const loc = formatErrorSourceLocation(rep.sourceFile, rep.sourceLine) ?? "(none)";
+  return [
+    `### ${rep.title}`,
+    "",
+    `- **Report ID**: \`${rep.id}\`${rep.remoteTicketId ? ` (Support Ticket \`#${rep.remoteTicketId}\`)` : ""}`,
+    `- **App Version / Platform**: \`v${rep.appVersion}\` · \`${rep.platform}\``,
+    `- **Error Code**: \`${rep.errorCode ?? "N/A"}\``,
+    `- **Source Location**: \`${loc}\``,
+    `- **Module / Run ID**: \`${rep.modulePath ?? "N/A"}\` / \`${rep.runId ?? "N/A"}\``,
+    "",
+    "#### Description",
+    rep.description || "(none)",
+    "",
+    "#### Redacted Diagnostics (`noexp.feedback.diagnostics.v1`)",
+    "```json",
+    rep.diagnosticsJson,
+    "```",
+  ].join("\n");
+}
 
 export function formatErrorSourceLocation(sourceFile?: string | null, sourceLine?: number | null): string | null {
   const clean = sourceFile?.trim();
@@ -62,12 +85,14 @@ interface FeedbackStoreState {
   submitting: boolean;
   submitError: unknown;
   lastSubmittedId: string | null;
+  lastSubmittedReport: FeedbackReport | null;
   reports: FeedbackReport[];
   loadingReports: boolean;
   listError: unknown;
   statusFilter: "all" | FeedbackStatus;
   tagFilter: string;
   updatingId: string | null;
+  retryingId: string | null;
   prepareBlank: (conversationId?: string | null) => Promise<void>;
   prepareFromError: (prefill: FeedbackErrorPrefill) => Promise<void>;
   prepareInbox: () => Promise<void>;
@@ -80,6 +105,7 @@ interface FeedbackStoreState {
   setTagFilter: (tag: string) => void;
   loadReports: (override?: { status?: "all" | FeedbackStatus; tag?: string }) => Promise<void>;
   submit: () => Promise<FeedbackReport | null>;
+  retryUpload: (feedbackId: string) => Promise<void>;
   setReportStatus: (feedbackId: string, status: FeedbackStatus) => Promise<void>;
 }
 
@@ -91,15 +117,17 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
   submitting: false,
   submitError: null,
   lastSubmittedId: null,
+  lastSubmittedReport: null,
   reports: [],
   loadingReports: false,
   listError: null,
   statusFilter: "all",
   tagFilter: "",
   updatingId: null,
+  retryingId: null,
 
   prepareBlank: async (conversationId = null) => {
-    set({ activeTab: "compose", draft: createEmptyFeedbackDraft(conversationId), submitError: null, lastSubmittedId: null });
+    set({ activeTab: "compose", draft: createEmptyFeedbackDraft(conversationId), submitError: null, lastSubmittedId: null, lastSubmittedReport: null });
     await get().loadReports();
   },
 
@@ -117,10 +145,11 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
         errorCode: prefill.errorCode ?? null, sourceFile: prefill.sourceFile ?? null,
         sourceLine: prefill.sourceLine ?? null, modulePath: prefill.modulePath ?? null,
         runId: prefill.runId ?? null, conversationId: prefill.conversationId ?? null,
-        tags: Array.from(autoTags),
+        tags: Array.from(autoTags), contactEmail: get().draft.contactEmail, uploadToGateway: true,
       },
       submitError: null,
       lastSubmittedId: null,
+      lastSubmittedReport: null,
     });
     await get().loadReports();
   },
@@ -158,16 +187,32 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
         title: draft.title.trim(), description: draft.description.trim(), errorCode: draft.errorCode,
         sourceFile: draft.sourceFile, sourceLine: draft.sourceLine, modulePath: draft.modulePath,
         runId: draft.runId, conversationId: draft.conversationId, tags: draft.tags,
+        contactEmail: draft.contactEmail.trim() || null, uploadToGateway: draft.uploadToGateway,
       });
       set((s) => ({
-        submitting: false, lastSubmittedId: created.id,
-        draft: createEmptyFeedbackDraft(s.draft.conversationId),
+        submitting: false, lastSubmittedId: created.id, lastSubmittedReport: created,
+        draft: { ...createEmptyFeedbackDraft(s.draft.conversationId), contactEmail: s.draft.contactEmail, uploadToGateway: s.draft.uploadToGateway },
         reports: [created, ...s.reports.filter((r) => r.id !== created.id)],
       }));
       return created;
     } catch (err) {
       set({ submitting: false, submitError: err });
       return null;
+    }
+  },
+
+  retryUpload: async (feedbackId) => {
+    const email = get().draft.contactEmail.trim() || null;
+    set({ retryingId: feedbackId, listError: null });
+    try {
+      const updated = await ipc.retryFeedbackUpload(feedbackId, email);
+      set((s) => ({
+        retryingId: null,
+        reports: s.reports.map((r) => (r.id === updated.id ? updated : r)),
+        lastSubmittedReport: s.lastSubmittedReport?.id === updated.id ? updated : s.lastSubmittedReport,
+      }));
+    } catch (err) {
+      set({ retryingId: null, listError: err });
     }
   },
 

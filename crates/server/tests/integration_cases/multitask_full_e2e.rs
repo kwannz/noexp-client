@@ -491,6 +491,8 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
             run_id: Some("run_e2e_hotspot_01".to_string()),
             conversation_id: None,
             tags: vec!["e2e".to_string(), "sse".to_string()],
+            contact_email: None,
+            upload_to_gateway: None,
         },
     )
     .await;

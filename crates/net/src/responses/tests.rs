@@ -474,7 +474,7 @@ const LIVE_IMAGE: [&str; 3] = [
 ];
 
 #[tokio::test]
-async fn model_directory_offers_every_text_model_and_no_image_model() {
+async fn model_directory_offers_every_text_and_image_model() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let n = Arc::new(AtomicUsize::new(0));
     let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -497,7 +497,7 @@ async fn model_directory_offers_every_text_model_and_no_image_model() {
                     directory["data"][0]["display_name"] = json!("GPT-6 Luna");
                     directory.to_string()
                 }
-                _ => gateway::directory(&LIVE_IMAGE),
+                _ => gateway::directory(&["tts-1", "text-embedding-3-small"]),
             };
             write_response(&mut socket, "200 OK", "application/json", &body).await;
         }
@@ -511,16 +511,17 @@ async fn model_directory_offers_every_text_model_and_no_image_model() {
         .sync_gateway_models(&config)
         .await
         .expect("directory");
+    let expected_ids: Vec<&str> = LIVE_TEXT.iter().chain(LIVE_IMAGE.iter()).copied().collect();
     assert_eq!(
         models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-        LIVE_TEXT
+        expected_ids
     );
     assert_eq!(models[0].name, "GPT-6 Luna");
     assert_eq!(
         models[1].name, TERRA,
         "a model without its own display name keeps its id"
     );
-    for model in &models {
+    for model in models.iter().filter(|m| m.kind == kernel::ModelKind::Chat) {
         assert_eq!(
             (model.context_window, model.is_estimated),
             (Some(1_050_000), false),
@@ -542,8 +543,9 @@ async fn model_directory_offers_every_text_model_and_no_image_model() {
     let image = client
         .model_spec(&config, "gpt-image-2", false)
         .await
-        .expect_err("image models are not chat models");
-    assert_eq!(image.code(), "NET-011");
+        .expect("image models are offered with ModelKind::Image");
+    assert_eq!(image.kind, kernel::ModelKind::Image);
+    assert_eq!(image.supported_efforts, vec![ReasoningEffort::Default]);
 
     // The Responses request names the conversation's model, not a fixed one.
     let (_keep, mut cancel) = watch::channel(false);

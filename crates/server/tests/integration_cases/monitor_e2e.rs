@@ -393,6 +393,8 @@ async fn phase1c_full_chain_web_session_lagged_error_parity_feedback_and_monitor
                     run_id: Some(started.run_id.clone()),
                     conversation_id: Some(d_conv.id.clone()),
                     tags: vec!["phase1c".to_string()],
+                    contact_email: None,
+                    upload_to_gateway: None,
                 },
                 desktop_sink.clone(),
             )

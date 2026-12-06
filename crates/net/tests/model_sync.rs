@@ -49,7 +49,7 @@ async fn sub2api_metadata_overrides_local_family_assumptions_and_preserves_alias
     ]))
     .await
     .unwrap();
-    assert_eq!(models.len(), 2);
+    assert_eq!(models.len(), 3);
     assert_eq!(
         (&*models[0].id, &*models[0].name, &*models[0].provider),
         ("gpt-6.2-sol", "Sol live", "openai")
@@ -58,6 +58,8 @@ async fn sub2api_metadata_overrides_local_family_assumptions_and_preserves_alias
     assert!(!models[0].is_estimated);
     assert_eq!(models[1].id, "team-alias");
     assert_eq!(models[1].context_window, Some(64000));
+    assert_eq!(models[2].id, "gpt-image-2.6-flare");
+    assert_eq!(models[2].kind, kernel::ModelKind::Image);
 }
 
 #[tokio::test]
@@ -136,7 +138,7 @@ async fn sub2api_inconsistent_or_malformed_reasoning_metadata_is_rejected() {
 }
 
 #[tokio::test]
-async fn bench_100_models_filters_image_speech_and_embedding_families_over_http() {
+async fn bench_100_models_keeps_image_and_filters_speech_and_embedding_families_over_http() {
     let mut entries = vec![json!({"id":"gpt-6.1-terra"})];
     for version in 0..24 {
         for id in [
@@ -151,9 +153,11 @@ async fn bench_100_models_filters_image_speech_and_embedding_families_over_http(
     }
     entries.push(json!({"id":"gpt-4o-mini-tts"}));
     let models = discover(json!(entries)).await.unwrap();
-    let expected: Vec<_> = std::iter::once("gpt-6.1-terra".to_string())
-        .chain((0..24).map(|v| format!("chat-alias-{v}")))
-        .collect();
+    let mut expected = vec!["gpt-6.1-terra".to_string()];
+    for version in 0..24 {
+        expected.push(format!("gpt-image-{version}"));
+        expected.push(format!("chat-alias-{version}"));
+    }
     assert_eq!(
         models.into_iter().map(|m| m.id).collect::<Vec<_>>(),
         expected
