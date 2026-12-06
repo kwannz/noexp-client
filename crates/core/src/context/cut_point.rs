@@ -1,5 +1,5 @@
-//! Where a compaction cuts the effective context (CTX-SUM-01): pi's `findCutPoint` over noexp's
-//! effective context entries.
+//! Where a compaction cuts the effective context (CTX-SUM-01): retain the newest non-empty
+//! message and its tool results, splitting the final turn when necessary.
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
 //! (From `findCutPoint`, `findValidCutPoints` and `findTurnStartIndex` in
@@ -39,17 +39,10 @@ fn entry_tokens(entry: &ContextEntry<'_>) -> u32 {
     }
 }
 
-/// pi `findCutPoint`: walking back from the newest entry in `start..end`, adds up the entries
-/// until `keep_recent_tokens` is reached and cuts at the closest user message or assistant reply
-/// at or after that entry, so the newest `keep_recent_tokens` stay verbatim. With no cut point
-/// the whole range is kept.
-pub(crate) fn find_cut_point(
-    entries: &[ContextEntry<'_>],
-    start: usize,
-    end: usize,
-    keep_recent_tokens: u32,
-) -> CutPoint {
-    let cut_points: Vec<usize> = (start..end)
+/// Keeps the newest non-empty entry, cutting at a user message or assistant reply. Trailing
+/// tool results stay with their preceding reply; with no cut point the whole range is kept.
+pub(crate) fn find_cut_point(entries: &[ContextEntry<'_>], start: usize) -> CutPoint {
+    let cut_points: Vec<usize> = (start..entries.len())
         .filter(|&idx| is_cut_point(&entries[idx]))
         .collect();
     let Some(&first_cut_point) = cut_points.first() else {
@@ -59,25 +52,16 @@ pub(crate) fn find_cut_point(
         };
     };
 
-    let mut accumulated = 0_u32;
-    let mut cut = first_cut_point;
-    for idx in (start..end).rev() {
-        let tokens = entry_tokens(&entries[idx]);
-        if tokens == 0 {
-            continue;
-        }
-        accumulated = accumulated.saturating_add(tokens);
-        if accumulated >= keep_recent_tokens {
-            // Prefer the closest cut point at or after this entry. If trailing tool results pass
-            // the budget by themselves, keep the call before them instead of everything.
-            cut = cut_points
+    let cut = (start..entries.len())
+        .rev()
+        .find(|&idx| entry_tokens(&entries[idx]) > 0)
+        .map_or(first_cut_point, |idx| {
+            cut_points
                 .iter()
                 .copied()
                 .find(|&candidate| candidate >= idx)
-                .unwrap_or(cut_points[cut_points.len() - 1]);
-            break;
-        }
-    }
+                .unwrap_or(cut_points[cut_points.len() - 1])
+        });
 
     let split_turn_start = if is_turn_start(&entries[cut]) {
         None
@@ -118,27 +102,9 @@ mod tests {
         }
     }
 
-    fn cut(nodes: &[MessageNode], keep: u32) -> CutPoint {
+    fn cut(nodes: &[MessageNode]) -> CutPoint {
         let entries: Vec<ContextEntry<'_>> = nodes.iter().map(ContextEntry::Message).collect();
-        find_cut_point(&entries, 0, entries.len(), keep)
-    }
-
-    #[test]
-    fn keeps_the_newest_tokens_and_cuts_at_a_user_message() {
-        let nodes = [
-            node("u1", MessageRole::User, 100),
-            node("a1", MessageRole::Assistant, 100),
-            node("u2", MessageRole::User, 100),
-            node("a2", MessageRole::Assistant, 100),
-        ];
-        // a2 alone is 100 tokens; with u2 the newest 150 are reached, and u2 starts its turn.
-        assert_eq!(
-            cut(&nodes, 150),
-            CutPoint {
-                first_kept: 2,
-                split_turn_start: None
-            }
-        );
+        find_cut_point(&entries, 0)
     }
 
     #[test]
@@ -150,7 +116,7 @@ mod tests {
             node("a2", MessageRole::Assistant, 300),
         ];
         assert_eq!(
-            cut(&nodes, 200),
+            cut(&nodes),
             CutPoint {
                 first_kept: 3,
                 split_turn_start: Some(2)
@@ -166,31 +132,21 @@ mod tests {
             node("t1", MessageRole::Tool, 500),
             node("u2", MessageRole::User, 10),
         ];
-        // The budget is passed at the tool result; the cut moves to the next user message.
-        let point = cut(&nodes, 400);
+        let point = cut(&nodes);
         assert_eq!(point.first_kept, 3);
         assert_eq!(point.split_turn_start, None);
         // Nothing at or after the tool result but the last message: still never the tool result.
-        let point = cut(&nodes[..3], 400);
+        let point = cut(&nodes[..3]);
         assert_eq!(point.first_kept, 1, "the call before the result is kept");
     }
 
     #[test]
-    fn with_nothing_to_keep_only_the_newest_message_stays() {
+    fn only_the_newest_message_stays() {
         let nodes = [
             node("u1", MessageRole::User, 100),
             node("a1", MessageRole::Assistant, 100),
             node("u2", MessageRole::User, 100),
         ];
-        assert_eq!(cut(&nodes, 0).first_kept, 2);
-    }
-
-    #[test]
-    fn under_the_budget_everything_is_kept() {
-        let nodes = [
-            node("u1", MessageRole::User, 100),
-            node("a1", MessageRole::Assistant, 100),
-        ];
-        assert_eq!(cut(&nodes, 20_000).first_kept, 0);
+        assert_eq!(cut(&nodes).first_kept, 2);
     }
 }

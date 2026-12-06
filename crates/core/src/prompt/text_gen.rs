@@ -6,12 +6,12 @@ use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ModelClient, Skill};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
+use crate::context::aux_turn::aux_turn;
 use crate::context::recall::{sanitize_single_line_metadata, wrap_untrusted_block};
 use crate::context::stored_output::clip_chars;
 
-pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
-pub const MAX_COMMIT_PATCH_CHARS: usize = 40_000;
+const MAX_COMMIT_STAT_CHARS: usize = 6_000;
+const MAX_COMMIT_PATCH_CHARS: usize = 40_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +79,7 @@ fn strip_markdown_code_fence(input: &str) -> &str {
     trimmed
 }
 
-pub(crate) fn extract_json_object(raw: &str) -> AppResult<&str> {
+fn extract_json_object(raw: &str) -> AppResult<&str> {
     let trimmed = raw.trim();
     let candidate = strip_markdown_code_fence(trimmed);
     let bytes = candidate.as_bytes();
@@ -123,7 +123,7 @@ pub(crate) fn extract_json_object(raw: &str) -> AppResult<&str> {
     ))
 }
 
-pub(crate) fn build_enhance_prompt(raw_prompt: &str, preset: Option<&Skill>) -> (String, String) {
+fn build_enhance_prompt(raw_prompt: &str, preset: Option<&Skill>) -> (String, String) {
     let draft_block = wrap_untrusted_block("untrusted_draft", "", raw_prompt.trim());
     let user_prompt = match preset {
         Some(skill) => {
@@ -140,7 +140,7 @@ pub(crate) fn build_enhance_prompt(raw_prompt: &str, preset: Option<&Skill>) -> 
     (ENHANCE_PROMPT_SYSTEM.to_string(), user_prompt)
 }
 
-pub(crate) fn decode_enhanced_prompt_output(raw: &str) -> AppResult<String> {
+fn decode_enhanced_prompt_output(raw: &str) -> AppResult<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(AppError::coded(
@@ -209,8 +209,6 @@ pub async fn enhance_prompt_via_gateway(
         &system_prompt,
         &user_prompt,
         "prompt enhancement",
-        Some(AUX_TURN_TIMEOUT),
-        None,
     )
     .await?;
     let enhanced_prompt = decode_enhanced_prompt_output(&content)?;
@@ -228,7 +226,7 @@ fn normalize_commit_style(raw: &str) -> &'static str {
     }
 }
 
-pub(crate) fn build_commit_message_prompt(
+fn build_commit_message_prompt(
     stat: &str,
     patch: &str,
     commit_style: &str,
@@ -294,10 +292,7 @@ struct RawCommitMessageJson {
     body: String,
 }
 
-pub(crate) fn decode_commit_message_output(
-    raw: &str,
-    model: &str,
-) -> AppResult<CommitMessageDraft> {
+fn decode_commit_message_output(raw: &str, model: &str) -> AppResult<CommitMessageDraft> {
     let parsed: RawCommitMessageJson = parse_json_payload(raw, "PRM-041", "Commit message")?;
     let subject = sanitize_single_line_metadata(&parsed.subject)
         .trim_end_matches('.')
@@ -317,10 +312,7 @@ pub(crate) fn decode_commit_message_output(
     })
 }
 
-pub(crate) fn build_branch_name_prompt(
-    user_message: &str,
-    naming_mode: Option<&str>,
-) -> (String, String) {
+fn build_branch_name_prompt(user_message: &str, naming_mode: Option<&str>) -> (String, String) {
     let mode_clean = naming_mode
         .map(sanitize_single_line_metadata)
         .filter(|s| !s.is_empty())
@@ -335,7 +327,7 @@ struct RawBranchNameJson {
     branch: String,
 }
 
-pub(crate) fn decode_branch_name_output(raw: &str) -> AppResult<String> {
+fn decode_branch_name_output(raw: &str) -> AppResult<String> {
     let parsed: RawBranchNameJson = parse_json_payload(raw, "PRM-042", "Branch name")?;
     let cleaned = parsed.branch.trim().trim_matches('/').to_ascii_lowercase();
     if cleaned.is_empty() {
@@ -369,8 +361,6 @@ pub async fn generate_commit_message_via_gateway(
         &system_prompt,
         &user_prompt,
         "commit message generation",
-        Some(AUX_TURN_TIMEOUT),
-        None,
     )
     .await?;
     decode_commit_message_output(&raw, kernel::DEFAULT_MODEL_ID)
@@ -395,8 +385,6 @@ pub async fn generate_branch_name_via_gateway(
         &system_prompt,
         &user_prompt,
         "branch name generation",
-        Some(AUX_TURN_TIMEOUT),
-        None,
     )
     .await?;
     decode_branch_name_output(&raw)

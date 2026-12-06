@@ -1,5 +1,4 @@
-//! The one auxiliary model call (CORE-05), Layer 0 so that context compaction and the prompt and
-//! run layers above it all reach the same implementation.
+//! The shared auxiliary model call (CORE-05) for context compaction and prompt text generation.
 
 use std::time::Duration;
 
@@ -10,32 +9,26 @@ use kernel::{
     StreamAttemptOutput,
 };
 
-/// Time limit for the short auxiliary tasks (prompt enhancement, commit messages, branch names,
-/// conversation titles). Context compaction passes no limit: it summarises an arbitrarily long
+/// Time limit for the short auxiliary tasks (prompt enhancement, commit messages, branch names).
+/// Context compaction passes no limit: it summarises an arbitrarily long
 /// slice and is ended by its caller's cancel instead.
-pub(crate) const AUX_TURN_TIMEOUT: Duration = Duration::from_secs(20);
+const AUX_TURN_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Every auxiliary single-turn model call goes through here — prompt enhancement, commit
-/// messages, branch names, conversation titles and the context compaction summary — so they
-/// share the key check, the Terra model from `ModelStreamRequest::auxiliary` and the error
-/// classification. `op_label` names the operation in error text, e.g. "prompt enhancement".
-///
-/// `timeout` caps the call (`NET-031` when exceeded); `None` means no cap. `cancel_rx` is the
-/// caller's cancel signal; a cancelled call returns `AppError::Cancelled`. Without one the call
-/// cannot be cancelled.
+/// Prompt enhancement, commit messages and branch names share the key check, Terra model and
+/// 20-second timeout. `op_label` names the operation in error text.
 pub(crate) async fn aux_turn(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
     system_prompt: &str,
     user_prompt: &str,
     op_label: &str,
-    timeout: Option<Duration>,
-    cancel_rx: Option<&mut watch::Receiver<bool>>,
 ) -> AppResult<String> {
     let req = ModelStreamRequest::auxiliary(config, system_prompt, user_prompt);
-    Ok(aux_request(model_client, req, op_label, timeout, cancel_rx)
-        .await?
-        .content)
+    Ok(
+        aux_request(model_client, req, op_label, Some(AUX_TURN_TIMEOUT), None)
+            .await?
+            .content,
+    )
 }
 
 /// [`aux_turn`] for a caller that builds the request itself and reads the whole reply: the

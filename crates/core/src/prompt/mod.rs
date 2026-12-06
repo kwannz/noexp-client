@@ -5,7 +5,4 @@
 pub mod skill_and_role;
 pub mod text_gen;
 
-pub use text_gen::{
-    enhance_prompt_via_gateway, generate_branch_name_via_gateway,
-    generate_commit_message_via_gateway, CommitMessageDraft, PromptEnhanceResult,
-};
+pub use text_gen::{enhance_prompt_via_gateway, PromptEnhanceResult};
