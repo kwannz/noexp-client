@@ -301,6 +301,7 @@ export const systemCatalog = {
   "feedback.title": { en: "Feedback & Issue Reports", zhCN: "反馈与报错收件箱", zhTW: "回饋與報錯收件匣" },
   "feedback.titleLabel": { en: "Title", zhCN: "标题", zhTW: "標題" },
   "feedback.titlePlaceholder": { en: "Short summary of what went wrong…", zhCN: "一句话概括遇到的问题…", zhTW: "一句話概括遇到的問題…" },
+  "feedback.uploadNow": { en: "Upload to NOEXP", zhCN: "同步上报", zhTW: "同步回報" },
   "feedback.uploadToggle": { en: "Send redacted diagnostics to NOEXP support (ai.noexp.net)", zhCN: "同步提交脱敏定位信息至 NOEXP 官方支持队列（ai.noexp.net）", zhTW: "同步提交去敏定位資訊至 NOEXP 官方支援佇列（ai.noexp.net）" },
   "feedback.validationDescRequired": { en: "Please describe the issue before submitting.", zhCN: "请填写问题描述后再提交。", zhTW: "請填寫問題描述後再提交。" },
   "feedback.validationTitleRequired": { en: "Please enter a short title for this report.", zhCN: "请填写反馈标题。", zhTW: "請填寫回饋標題。" },

@@ -1,7 +1,6 @@
 name: Release Installers
 
 on:
-  workflow_call:
   push:
     tags:
       - "v*"
@@ -80,6 +79,9 @@ jobs:
         run: |
           pnpm check
           pnpm typecheck
+
+      - name: Prepare verified pi sidecar bundle
+        run: node scripts/pi-sidecar.mjs --prepare-bundle
 
       - name: Build Tauri desktop installers
         env:
@@ -179,14 +181,27 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN || github.token }}
+      PUBLIC_RELEASES_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN }}
       TARGET_REPO: ${{ vars.NOEXP_PUBLIC_RELEASE_REPO || github.repository }}
+      UPDATE_ENDPOINT: ${{ vars.NOEXP_UPDATE_ENDPOINT }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate cross-repo token and update endpoint consistency
+        run: |
+          if [ "$TARGET_REPO" != "$GITHUB_REPOSITORY" ] && [ -z "$PUBLIC_RELEASES_TOKEN" ]; then
+            echo "::error::PUBLIC_RELEASES_TOKEN secret is required when NOEXP_PUBLIC_RELEASE_REPO ($TARGET_REPO) differs from $GITHUB_REPOSITORY."
+            exit 1
+          fi
+          if [ -n "$UPDATE_ENDPOINT" ] && [[ "$UPDATE_ENDPOINT" != *"$TARGET_REPO"* ]]; then
+            echo "::error::NOEXP_UPDATE_ENDPOINT ($UPDATE_ENDPOINT) does not match target release repo ($TARGET_REPO)."
+            exit 1
+          fi
+      - name: Install archive inspectors
+        run: sudo apt-get update && sudo apt-get install -y 7zip msitools
       - uses: actions/download-artifact@v4
         with:
           pattern: noexp-*
@@ -203,16 +218,16 @@ jobs:
           NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
         run: node clients/update-manifest.mjs --flat --dir release --base-url "https://github.com/${TARGET_REPO}/releases/download/${TAG}/" --version "${TAG#v}"
       - name: Upload every package as a draft, then the feed, then publish
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN || github.token }}
         run: |
           mapfile -t assets < <(find release -type f ! -name latest.json | sort)
-          if [ "$TARGET_REPO" = "$GITHUB_REPOSITORY" ]; then
-            gh release create "$TAG" --repo "$TARGET_REPO" --verify-tag --draft --title "noexp $TAG" \
-              --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64)." \
-              "${assets[@]}"
+          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$TARGET_REPO" --clobber "${assets[@]}"
           else
-            gh release create "$TAG" --repo "$TARGET_REPO" --draft --title "noexp $TAG" \
-              --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64)." \
-              "${assets[@]}"
+            flags=(--repo "$TARGET_REPO" --draft --title "noexp $TAG" --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64).")
+            [ "$TARGET_REPO" = "$GITHUB_REPOSITORY" ] && flags+=(--verify-tag)
+            gh release create "$TAG" "${flags[@]}" "${assets[@]}"
           fi
-          gh release upload "$TAG" --repo "$TARGET_REPO" release/latest.json
+          gh release upload "$TAG" --repo "$TARGET_REPO" --clobber release/latest.json
           gh release edit "$TAG" --repo "$TARGET_REPO" --draft=false --latest

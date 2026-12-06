@@ -118,10 +118,20 @@ impl PiRuntime {
             let prep =
                 prepare_conversation_pi_session(store, self.paths(), &conv.id, leaf.as_deref())?;
             let (cwd, ws_root) = resolve_workspace_cwd(&conv, self.paths());
+            let compaction_model = if kernel::ModelKind::infer(&conv.active_model)
+                == Some(kernel::ModelKind::Chat)
+            {
+                conv.active_model.as_str()
+            } else if kernel::ModelKind::infer(&cfg.default_model) == Some(kernel::ModelKind::Chat)
+            {
+                cfg.default_model.as_str()
+            } else {
+                kernel::DEFAULT_MODEL_ID
+            };
             let (_, spec) = self.build_pi_launch(PiLaunchOpts {
                 cfg: &cfg,
                 proxy,
-                model_id: &conv.active_model,
+                model_id: compaction_model,
                 thinking_level: thinking_level_str(conv.reasoning_effort, false),
                 session: PiSessionTarget::Persistent {
                     session_dir: prep.jsonl_path.parent().map(PathBuf::from),

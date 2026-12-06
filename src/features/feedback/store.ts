@@ -84,7 +84,6 @@ interface FeedbackStoreState {
   draft: FeedbackDraft;
   submitting: boolean;
   submitError: unknown;
-  lastSubmittedId: string | null;
   lastSubmittedReport: FeedbackReport | null;
   reports: FeedbackReport[];
   loadingReports: boolean;
@@ -116,7 +115,6 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
   draft: createEmptyFeedbackDraft(),
   submitting: false,
   submitError: null,
-  lastSubmittedId: null,
   lastSubmittedReport: null,
   reports: [],
   loadingReports: false,
@@ -127,7 +125,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
   retryingId: null,
 
   prepareBlank: async (conversationId = null) => {
-    set({ activeTab: "compose", draft: createEmptyFeedbackDraft(conversationId), submitError: null, lastSubmittedId: null, lastSubmittedReport: null });
+    set({ activeTab: "compose", draft: createEmptyFeedbackDraft(conversationId), submitError: null, lastSubmittedReport: null });
     await get().loadReports();
   },
 
@@ -148,7 +146,6 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
         tags: Array.from(autoTags), contactEmail: get().draft.contactEmail, uploadToGateway: true,
       },
       submitError: null,
-      lastSubmittedId: null,
       lastSubmittedReport: null,
     });
     await get().loadReports();
@@ -190,7 +187,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
         contactEmail: draft.contactEmail.trim() || null, uploadToGateway: draft.uploadToGateway,
       });
       set((s) => ({
-        submitting: false, lastSubmittedId: created.id, lastSubmittedReport: created,
+        submitting: false, lastSubmittedReport: created,
         draft: { ...createEmptyFeedbackDraft(s.draft.conversationId), contactEmail: s.draft.contactEmail, uploadToGateway: s.draft.uploadToGateway },
         reports: [created, ...s.reports.filter((r) => r.id !== created.id)],
       }));
@@ -202,10 +199,9 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
   },
 
   retryUpload: async (feedbackId) => {
-    const email = get().draft.contactEmail.trim() || null;
     set({ retryingId: feedbackId, listError: null });
     try {
-      const updated = await ipc.retryFeedbackUpload(feedbackId, email);
+      const updated = await ipc.retryFeedbackUpload(feedbackId, null);
       set((s) => ({
         retryingId: null,
         reports: s.reports.map((r) => (r.id === updated.id ? updated : r)),

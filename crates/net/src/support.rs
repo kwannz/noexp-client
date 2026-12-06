@@ -1,5 +1,5 @@
 //! 职责：将脱敏后的客户端故障诊断摘要提交到 NOEXP 官方支持接口（`POST /api/v1/support/requests`），实现快速工单回执与问题定位。
-//! 边界与依赖：归属 `crates/net`，复用 `crate::outbound::PinnedResolver`、`crate::ensure_rustls_provider` 与 `kernel::redact`。
+//! 边界与依赖：归属 `crates/net`，复用 `HttpModelClient` 的共享 `reqwest::Client`（含代理与 TLS）与 `kernel::redact`。
 //! 核心不变量/约束：严禁携带对话正文或密钥；消息体严格经二次脱敏并截断至 `<= 960` 字符（满足服务端 `8..=1000` 校验）；相同 `request_id` 天然幂等。
 
 use std::time::Duration;
@@ -7,11 +7,9 @@ use std::time::Duration;
 use kernel::{AppError, AppResult, ErrorClass};
 use serde::{Deserialize, Serialize};
 
-use crate::outbound::{system_dns_lookup, PinnedResolver};
-
 const SUPPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_CLIENT_EMAIL: &str = "client-feedback@noexp.net";
-pub const MAX_SUPPORT_MESSAGE_CHARS: usize = 960;
+const MAX_SUPPORT_MESSAGE_CHARS: usize = 960;
 
 #[derive(Debug, Clone)]
 pub struct SupportFeedbackInput {
@@ -27,6 +25,7 @@ pub struct SupportFeedbackInput {
     pub app_version: String,
     pub platform: String,
     pub tags: Vec<String>,
+    pub recent_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +47,7 @@ struct SupportAcceptedResponse {
     id: String,
 }
 
-pub fn infer_support_topic(tags: &[String], error_code: Option<&str>) -> &'static str {
+fn infer_support_topic(tags: &[String], error_code: Option<&str>) -> &'static str {
     let has_tag = |needle: &str| tags.iter().any(|t| t.eq_ignore_ascii_case(needle));
     if has_tag("billing") || has_tag("quota") || has_tag("topup") || has_tag("refund") {
         return "billing";
@@ -100,9 +99,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Formats a compact, redacted diagnostic summary guaranteed to stay within `8..=960` chars
-/// while always preserving pinpointing metadata (`errorCode`, `sourceFile:sourceLine`, `appVersion`).
-pub fn format_support_message(input: &SupportFeedbackInput) -> String {
+fn format_support_message(input: &SupportFeedbackInput) -> String {
     let mut header_parts = vec![format!(
         "[noexp v{} {}]",
         input.app_version.trim(),
@@ -150,8 +147,18 @@ pub fn format_support_message(input: &SupportFeedbackInput) -> String {
     let desc = kernel::redact(input.description.trim());
     let mut body = format!("{header}\n{title}");
     if !desc.is_empty() {
-        body.push_str("\n");
+        body.push('\n');
         body.push_str(&desc);
+    }
+    if let Some(summary) = input
+        .recent_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let clean = truncate_chars(&kernel::redact(summary), 200);
+        body.push_str("\ntrace: ");
+        body.push_str(&clean);
     }
     let final_msg = truncate_chars(&body, MAX_SUPPORT_MESSAGE_CHARS);
     if final_msg.chars().count() < 8 {
@@ -161,27 +168,12 @@ pub fn format_support_message(input: &SupportFeedbackInput) -> String {
     }
 }
 
-/// Submits a redacted client feedback payload to `{origin}/api/v1/support/requests`.
+/// Submits a redacted client feedback payload using the caller's shared proxy-aware HTTP client.
 pub async fn submit_support_request(
-    origin: &str,
+    client: &reqwest::Client,
+    endpoint: &str,
     input: &SupportFeedbackInput,
-    allow_loopback: bool,
 ) -> AppResult<SupportUploadReceipt> {
-    let resolver = PinnedResolver::new(system_dns_lookup(), allow_loopback);
-    let (pinned_origin, _lease) = resolver.prepare_base_url(origin, allow_loopback).await?;
-    let endpoint = format!(
-        "{}/api/v1/support/requests",
-        pinned_origin.trim_end_matches('/')
-    );
-
-    crate::ensure_rustls_provider();
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(std::sync::Arc::clone(&resolver))
-        .timeout(SUPPORT_TIMEOUT)
-        .build()
-        .map_err(|e| AppError::Internal(format!("Could not build support HTTP client: {e}")))?;
-
     let payload = SupportRequestBody {
         topic: infer_support_topic(&input.tags, input.error_code.as_deref()),
         email: sanitize_contact_email(input.contact_email.as_deref()),
@@ -190,7 +182,8 @@ pub async fn submit_support_request(
     };
 
     let response = client
-        .post(&endpoint)
+        .post(endpoint)
+        .timeout(SUPPORT_TIMEOUT)
         .header("Accept", "application/json")
         .json(&payload)
         .send()
@@ -212,18 +205,28 @@ pub async fn submit_support_request(
         ));
     }
     if status == 400 {
-        return Err(AppError::coded(
-            "NET-091",
-            ErrorClass::UserFixable,
-            "Support endpoint rejected the payload format",
-        ));
+        let body = match response.text().await {
+            Ok(text) => truncate_chars(&kernel::redact(text.trim()), 200),
+            Err(_) => String::new(),
+        };
+        let detail = if body.is_empty() {
+            "Support endpoint rejected the payload format".to_string()
+        } else {
+            format!("Support endpoint rejected payload: {body}")
+        };
+        return Err(AppError::coded("NET-091", ErrorClass::UserFixable, detail));
     }
     if status != 202 && !(200..300).contains(&status) {
-        return Err(AppError::coded(
-            "NET-093",
-            ErrorClass::Transient,
-            format!("NOEXP support endpoint returned HTTP {status}"),
-        ));
+        let body = match response.text().await {
+            Ok(text) => truncate_chars(&kernel::redact(text.trim()), 200),
+            Err(_) => String::new(),
+        };
+        let detail = if body.is_empty() {
+            format!("NOEXP support endpoint returned HTTP {status}")
+        } else {
+            format!("NOEXP support endpoint returned HTTP {status}: {body}")
+        };
+        return Err(AppError::coded("NET-093", ErrorClass::Transient, detail));
     }
 
     let accepted: SupportAcceptedResponse = response.json().await.map_err(|e| {
@@ -262,6 +265,7 @@ mod tests {
                 let msg = body["message"].as_str().unwrap();
                 assert!(msg.contains("code=NET-015"));
                 assert!(msg.contains("loc=crates/net/src/sse.rs:42"));
+                assert!(msg.contains("trace: ws fallback"));
                 assert!(!msg.contains("sk-secret1234567890abcdef"));
                 (
                     StatusCode::ACCEPTED,
@@ -273,8 +277,11 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
+        crate::ensure_rustls_provider();
+        let client = reqwest::Client::builder().build().unwrap();
         let receipt = submit_support_request(
-            &format!("http://127.0.0.1:{}", addr.port()),
+            &client,
+            &format!("http://127.0.0.1:{}/api/v1/support/requests", addr.port()),
             &SupportFeedbackInput {
                 request_id: "fb-test-1".into(),
                 title: "Stream closed early".into(),
@@ -288,8 +295,8 @@ mod tests {
                 app_version: "0.1.0".into(),
                 platform: "macos/aarch64".into(),
                 tags: vec!["net".into()],
+                recent_summary: Some("ws fallback".into()),
             },
-            true,
         )
         .await
         .expect("upload ok");
@@ -319,6 +326,7 @@ mod tests {
                 app_version: "0.1.0".into(),
                 platform: "macos/aarch64".into(),
                 tags: vec![],
+                recent_summary: Some(format!("err {secret}")),
             });
             let chars = msg.chars().count();
             prop_assert!((8..=MAX_SUPPORT_MESSAGE_CHARS).contains(&chars));

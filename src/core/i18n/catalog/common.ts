@@ -99,7 +99,7 @@ export const commonCatalog = {
   "account.manualKeyPlaceholder": { en: "sk-...", zhCN: "sk-...", zhTW: "sk-..." },
   "account.minimumTopUpHint": { en: "Top up on ai.noexp.net ($5.00 minimum); balance refreshes automatically when you return.", zhCN: "前往 ai.noexp.net 充值（最低 $5.00），切回窗口后自动刷新余额。", zhTW: "前往 ai.noexp.net 儲值（最低 $5.00），切回視窗後自動重新整理餘額。" },
   "account.monthCharge": { en: "Charged this month", zhCN: "本月实扣", zhTW: "本月實扣" },
-  "account.monthSaved": { en: "Saved {saved} ({pct}% off)", zhCN: "已省 {saved}（实付 {pct}%）", zhTW: "已省 {saved}（實付 {pct}%）" },
+  "account.monthSaved": { en: "Saved {saved} ({offPct}% off)", zhCN: "已省 {saved}（省 {offPct}%）", zhTW: "已省 {saved}（省 {offPct}%）" },
   "account.monthStandardCost": { en: "Standard list value", zhCN: "本月原价额度", zhTW: "本月原價額度" },
   "account.monthSummaryCompact": { en: "This month: {charge} charged · {requests} reqs · {tokens} tokens", zhCN: "本月实扣 {charge} · {requests} 次请求 · {tokens} Tokens", zhTW: "本月實扣 {charge} · {requests} 次請求 · {tokens} Tokens" },
   "account.openLink": { en: "Open the authorization page in a browser on this computer.", zhCN: "请在这台电脑的浏览器中打开授权页。", zhTW: "請在這台電腦的瀏覽器中開啟授權頁。" },

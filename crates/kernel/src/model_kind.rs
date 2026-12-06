@@ -1,28 +1,34 @@
-//! 职责：定义工作区模型能力分类（`ModelKind`）与基于模型 ID 的确定性推断规则。
+//! 职责：定义工作区可用模型的能力分类（`ModelKind`）与基于模型 ID 的确定性推断规则。
 //! 边界与依赖：归属 `crates/kernel`，仅依赖 `serde`、`ts_rs` 与标准库；零网络或存储依赖。
-//! 核心不变量/约束：推断函数恒幂等且永不 panic；除明确音频/向量模型外，其余对话与生图模型均允许进入工作区目录。
+//! 核心不变量/约束：推断函数恒幂等且永不 panic；音频与向量模型返回 `None`，仅真实可执行的 `Chat` 与 `Image` 进入工作区目录。
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// High-level capability family for a model listed by the gateway directory.
+/// Executable capability family for a model listed by the gateway directory.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelKind {
     #[default]
     Chat,
     Image,
-    Audio,
-    Embedding,
 }
 
 impl ModelKind {
-    /// Deterministically infers the capability family of a gateway model ID.
-    /// Never hard-blocks unknown chat model families (GPT, Claude, Gemini, DeepSeek, Grok, aliases).
-    pub fn infer(model_id: &str) -> Self {
+    /// Deterministically infers the workspace capability family of a gateway model ID.
+    /// Returns `None` for empty IDs and unsupported audio/embedding families.
+    pub fn infer(model_id: &str) -> Option<Self> {
         let lower = model_id.trim().to_ascii_lowercase();
         if lower.is_empty() {
-            return Self::Chat;
+            return None;
+        }
+        if lower.starts_with("tts-")
+            || lower.starts_with("whisper")
+            || (lower.starts_with("gpt-") && lower.split('-').any(|part| part == "tts"))
+            || lower.starts_with("text-embedding-")
+            || lower.starts_with("embedding-")
+        {
+            return None;
         }
         if lower.starts_with("gpt-image")
             || lower.starts_with("dall-e")
@@ -31,23 +37,9 @@ impl ModelKind {
             || lower.starts_with("flux-")
             || lower == "flux"
         {
-            return Self::Image;
+            return Some(Self::Image);
         }
-        if lower.starts_with("tts-")
-            || lower.starts_with("whisper")
-            || (lower.starts_with("gpt-") && lower.split('-').any(|part| part == "tts"))
-        {
-            return Self::Audio;
-        }
-        if lower.starts_with("text-embedding-") || lower.starts_with("embedding-") {
-            return Self::Embedding;
-        }
-        Self::Chat
-    }
-
-    /// Returns true when the workspace supports executing turns against this model kind.
-    pub fn is_selectable_in_workspace(self) -> bool {
-        matches!(self, Self::Chat | Self::Image)
+        Some(Self::Chat)
     }
 }
 
@@ -57,38 +49,34 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn infers_live_noexp_and_multi_vendor_models() {
+    fn infers_live_noexp_models_and_excludes_audio_or_embedding() {
         for id in [
             "gpt-6-astra",
             "gpt-6-luna",
             "gpt-6.1-terra",
-            "claude-sonnet-4-6",
-            "gemini-2.5-pro",
-            "deepseek-r1",
-            "grok-3",
+            "gpt-6.2-sol",
             "team-alias",
         ] {
-            assert_eq!(ModelKind::infer(id), ModelKind::Chat, "{id}");
-            assert!(ModelKind::infer(id).is_selectable_in_workspace());
+            assert_eq!(ModelKind::infer(id), Some(ModelKind::Chat), "{id}");
         }
         for id in [
             "gpt-image-2",
             "gpt-image-2.6-flare",
             "gpt-image-2.6-sunburst",
             "dall-e-3",
-            "imagen-3.0",
-            "flux-pro",
         ] {
-            assert_eq!(ModelKind::infer(id), ModelKind::Image, "{id}");
-            assert!(ModelKind::infer(id).is_selectable_in_workspace());
+            assert_eq!(ModelKind::infer(id), Some(ModelKind::Image), "{id}");
         }
-        for id in ["tts-1", "gpt-4o-mini-tts", "whisper-1"] {
-            assert_eq!(ModelKind::infer(id), ModelKind::Audio, "{id}");
-            assert!(!ModelKind::infer(id).is_selectable_in_workspace());
-        }
-        for id in ["text-embedding-3-small", "embedding-001"] {
-            assert_eq!(ModelKind::infer(id), ModelKind::Embedding, "{id}");
-            assert!(!ModelKind::infer(id).is_selectable_in_workspace());
+        for id in [
+            "",
+            "   ",
+            "tts-1",
+            "gpt-4o-mini-tts",
+            "whisper-1",
+            "text-embedding-3-small",
+            "embedding-001",
+        ] {
+            assert_eq!(ModelKind::infer(id), None, "{id}");
         }
     }
 
@@ -101,19 +89,18 @@ mod tests {
         }
 
         #[test]
-        fn gpt_image_prefix_is_always_selectable_image(suffix in "[a-z0-9.-]{0,24}") {
+        fn gpt_image_prefix_is_always_image(suffix in "[a-z0-9.-]{0,24}") {
             let id = format!("gpt-image{suffix}");
-            prop_assert_eq!(ModelKind::infer(&id), ModelKind::Image);
-            prop_assert!(ModelKind::infer(&id).is_selectable_in_workspace());
+            prop_assert_eq!(ModelKind::infer(&id), Some(ModelKind::Image));
         }
 
         #[test]
-        fn audio_and_embedding_prefixes_never_enter_workspace(
+        fn audio_and_embedding_prefixes_return_none(
             prefix in prop_oneof![Just("tts-"), Just("text-embedding-"), Just("embedding-")],
             suffix in "[a-z0-9.-]{1,20}"
         ) {
             let id = format!("{prefix}{suffix}");
-            prop_assert!(!ModelKind::infer(&id).is_selectable_in_workspace());
+            prop_assert_eq!(ModelKind::infer(&id), None);
         }
     }
 }

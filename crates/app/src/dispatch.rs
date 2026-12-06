@@ -261,12 +261,15 @@ impl AppContext {
             Some(pid) => self.store.get_skill(pid)?,
             None => None,
         };
+        let effective_model = model_id.map(str::trim).filter(|s| {
+            !s.is_empty() && kernel::ModelKind::infer(s) == Some(kernel::ModelKind::Chat)
+        });
         enhance_prompt_via_gateway(
             self.model_client.as_ref(),
             &config,
             raw_prompt,
             preset.as_ref(),
-            model_id,
+            effective_model,
         )
         .await
     }

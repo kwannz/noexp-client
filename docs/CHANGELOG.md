@@ -2,6 +2,13 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-06 LAUNCH-AUDIT-01
+
+- **折扣与余额边界修正**：修复 `AccountOverview` 英文折扣百分比反向计算，三语统一使用 `{saved}` 与 `{offPct}` 占位符，低余额阈值缺失时对齐 `balance <= 0` 语义。
+- **模型能力收口与生图生命周期加固**：收敛 `kernel::ModelKind` 为 `chat` / `image`，在默认模型保存、Fanout、Prompt 增强、自动压缩及前端纯对话选择器中拦截生图模型；生图回合前置校验空提示与委派，禁用无效 steer 与对话预热，完成/取消/失败均执行根投影提交以清理空占位与临时分支文件。
+- **共享代理客户端与反馈上报健壮性**：生图与官方支持上报统一复用 `HttpModelClient` 代理感知连接池；生图严格校验 base64 解码、20 MiB 上限与真实图片魔数 MIME；支持上报附带脱敏诊断摘要、保留 4xx/5xx 脱敏错误详情、持久化 `contactEmail`、增加 `TEST_MODE` 保护并防重入覆盖已上报状态。
+- **CI 与发布工作流安全加固**：移除 `ci.yml` 对 `release.yml` 的 `secrets: inherit` 调用以恢复最小权限，在 CI 与发布构建前补齐 `pi-sidecar` 准备步骤，在公开发布任务中补齐 `7zip`/`msitools` 依赖、`PUBLIC_RELEASES_TOKEN` 与 `NOEXP_UPDATE_ENDPOINT` 一致性前置校验及幂等上传。
+
 ## [v0.1.0] - 2026-12-06 LAUNCH-ALL-01
 
 - **全量模型与生图接入**：新增 `kernel::ModelKind`（`chat` / `image` / `audio` / `embedding`）与 `net::images::generate_image`（`/v1/images/generations`），保留 `ai.noexp.net` 全部 10 个对话与 `gpt-image-*` 生图模型；在 `PiRuntime` 中为生图模型提供独立异步回合与助手图片附件渲染，`Cmd+K` 模型面板与输入栏按能力区分展示。

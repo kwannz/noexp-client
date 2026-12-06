@@ -229,7 +229,7 @@ impl PiRuntime {
             )));
         }
         for target in targets {
-            self.store().require_offered_model(target)?;
+            self.store().require_offered_chat_model(target)?;
         }
 
         let conv = self.store().get_conversation(conversation_id)?;

@@ -441,6 +441,8 @@ impl PiRuntime {
         )
         .with_crash_journal_dir(self.paths().data_dir.join("pi").join("inflight"));
 
+        let is_image_model =
+            kernel::ModelKind::infer(&seed.model_id) == Some(kernel::ModelKind::Image);
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (done_tx, done_rx) = watch::channel(false);
         let (steer_tx, steer_rx) = mpsc::unbounded_channel();
@@ -450,7 +452,7 @@ impl PiRuntime {
             cancel_tx,
             done_tx,
             done_rx,
-            steer_tx: Some(steer_tx),
+            steer_tx: (!is_image_model).then_some(steer_tx),
             scheduled_queue_ids: Arc::new(Mutex::new(Vec::new())),
             sequencer: Some(sequencer.clone()),
             is_root_run: true,
@@ -484,7 +486,7 @@ impl PiRuntime {
         let (gate_tx, gate_rx) = oneshot::channel();
         let (rt_clone, sink) = (self.clone(), seed.sink);
         tokio::spawn(async move {
-            if kernel::ModelKind::infer(&prepared.model_id) == kernel::ModelKind::Image {
+            if is_image_model {
                 rt_clone.execute_image_turn(prepared, gate_rx, sink).await;
             } else {
                 rt_clone.execute_root_turn(prepared, gate_rx, sink).await;
@@ -536,6 +538,18 @@ impl PiRuntime {
             .filter(|m| !m.is_empty())
             .map_or_else(|| conv.active_model.clone(), str::to_string);
         self.store().require_offered_model(&resolved_model)?;
+        if kernel::ModelKind::infer(&resolved_model) == Some(kernel::ModelKind::Image) {
+            if req.content.trim().is_empty() {
+                return Err(AppError::InvalidInput(
+                    "Image generation requires a text prompt".into(),
+                ));
+            }
+            if !req.direct_delegations.is_empty() {
+                return Err(AppError::InvalidInput(
+                    "Image generation models do not support agent delegations".into(),
+                ));
+            }
+        }
 
         let resolved_skill = req.skill_id.clone().or_else(|| conv.skill_id.clone());
         let auto_title = (conv.root_message_id.is_none() && is_placeholder_title(&conv.title))
@@ -764,6 +778,10 @@ impl PiRuntime {
             })
     }
 
+    pub(crate) fn http_model_client(&self) -> &HttpModelClient {
+        &self.inner.model_client
+    }
+
     pub fn live_snapshots_for_conversation(
         &self,
         conversation_id: &str,
@@ -824,6 +842,9 @@ impl PiRuntime {
                 return Ok::<(), AppError>(());
             }
             let conv = self.store().get_conversation(conversation_id)?;
+            if kernel::ModelKind::infer(&conv.active_model) == Some(kernel::ModelKind::Image) {
+                return Ok::<(), AppError>(());
+            }
             self.store().require_offered_model(&conv.active_model)?;
             let leaf = active_leaf_id(self.store(), &conv)?;
             let prep = prepare_conversation_pi_session(

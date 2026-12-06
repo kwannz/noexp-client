@@ -27,7 +27,8 @@ const isReasoningEffort = (val: string): val is ReasoningEffort => REASONING_EFF
 const field = "rounded-md border border-hairline bg-elevated px-1.5 py-1 text-[11.5px] text-ink-primary";
 
 function newBot(models: ModelSpec[], index: number): GroupBot {
-  return { id: randomUuid(), name: `Bot ${index + 1}`, modelId: models[0]?.id ?? "", role: null, reasoningEffort: "default", palaceId: null };
+  const chatOnly = models.filter((m) => m.kind !== "image");
+  return { id: randomUuid(), name: `Bot ${index + 1}`, modelId: chatOnly[0]?.id ?? "", role: null, reasoningEffort: "default", palaceId: null };
 }
 
 function endLabel(end: GroupTurnEnd, t: ReturnType<typeof useI18n>["t"]): string {
@@ -166,7 +167,7 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
               <input aria-label={t("group.nameLabel")} className={cn(field, "w-28")} value={bot.name} onChange={(e) => edit(index, { name: e.target.value })} />
               <select aria-label={t("group.modelLabel")} className={field} value={bot.modelId} onChange={(e) => edit(index, { modelId: e.target.value })}>
                 {!models.some((model) => model.id === bot.modelId) && <option value={bot.modelId}>{bot.modelId || t("group.chooseModel")}</option>}
-                {models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
+                {models.filter((m) => m.kind !== "image").map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
               </select>
               <select aria-label={t("group.roleLabel")} className={field} value={bot.role ?? ""} onChange={(e) => edit(index, { role: e.target.value || null })}>
                 <option value="">{t("group.noRole")}</option>

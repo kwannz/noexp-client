@@ -353,15 +353,29 @@ impl HttpModelClient {
         config: &GlobalConfig,
         model: &str,
         prompt: &str,
-        size: Option<&str>,
     ) -> AppResult<crate::images::GeneratedImage> {
         let origin = self.origin(config)?;
         #[cfg(any(test, feature = "test-gateway"))]
         let allow_loopback = self.gateway.is_loopback();
         #[cfg(not(any(test, feature = "test-gateway")))]
         let allow_loopback = false;
-        crate::images::generate_image(origin, &config.api_key, model, prompt, size, allow_loopback)
-            .await
+        crate::images::generate_image(
+            &self.client,
+            origin,
+            &config.api_key,
+            model,
+            prompt,
+            allow_loopback,
+        )
+        .await
+    }
+
+    pub async fn submit_support_request(
+        &self,
+        input: &crate::support::SupportFeedbackInput,
+    ) -> AppResult<crate::support::SupportUploadReceipt> {
+        let endpoint = self.gateway.url("/api/v1/support/requests");
+        crate::support::submit_support_request(&self.client, &endpoint, input).await
     }
 
     #[cfg(any(test, feature = "test-gateway"))]

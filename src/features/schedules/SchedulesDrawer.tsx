@@ -205,10 +205,10 @@ export function SchedulesDrawer({
             <span className="text-ink-secondary">{t("schedules.fieldModel")}</span>
             <select value={editingJob.model ?? ""} onChange={(e) => setEditingJob({ ...editingJob, model: e.target.value || null })} className={INPUT}>
               <option value="">{t("schedules.fieldModelConversation")}</option>
-              {editingJob.model && !models.some((m) => m.id === editingJob.model) && (
+              {editingJob.model && !models.some((m) => m.id === editingJob.model && m.kind !== "image") && (
                 <option value={editingJob.model}>{t("schedules.missingReference", { id: editingJob.model })}</option>
               )}
-              {models.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
+              {models.filter((m) => m.kind !== "image").map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
             </select>
           </label>
 

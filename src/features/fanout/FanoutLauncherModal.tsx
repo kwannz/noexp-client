@@ -35,9 +35,11 @@ export function FanoutLauncherModal({
   const [prompt, setPrompt] = useState(initialPrompt);
   const [workerCount, setWorkerCount] = useState(2);
   const [agentModels, setAgentModels] = useState<string[]>([]);
-  const startModel = conversationModelId ?? models[0]?.id ?? "";
-  const choices = models.some((m) => m.id === startModel) || !startModel
-    ? models : [{ id: startModel, name: startModel }, ...models];
+  const chatModels = models.filter((m) => m.kind !== "image");
+  const validConvModel = conversationModelId && chatModels.some((m) => m.id === conversationModelId) ? conversationModelId : null;
+  const startModel = validConvModel ?? chatModels[0]?.id ?? "";
+  const choices = chatModels.some((m) => m.id === startModel) || !startModel
+    ? chatModels : [{ id: startModel, name: startModel }, ...chatModels];
   const openRef = useRef(open);
   openRef.current = open;
 

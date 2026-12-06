@@ -33,6 +33,7 @@ impl PiRuntime {
         let terminal_kind = match self.drive_image_turn_inner(&mut turn, &sequencer).await {
             Ok(kind) => kind,
             Err(err) => {
+                let _rewrote = self.commit_root_projection(&turn, &sequencer, false, true);
                 self.save_root_run_phase(&turn, RunPhase::Failed);
                 sequencer.finish_failed(
                     err.code(),
@@ -59,8 +60,9 @@ impl PiRuntime {
         let mut cancel_rx = turn.cancel_rx.clone();
 
         let generated = tokio::select! {
-            res = self.inner.model_client.generate_image(&cfg, &turn.model_id, &prompt, None) => res?,
+            res = self.inner.model_client.generate_image(&cfg, &turn.model_id, &prompt) => res?,
             Ok(_) = cancel_rx.wait_for(|c| *c) => {
+                let _rewrote = self.commit_root_projection(turn, sequencer, false, true);
                 self.save_root_run_phase(turn, RunPhase::Cancelled);
                 sequencer.finish_cancelled(Some("Image generation cancelled".to_string()));
                 return Ok(RootTerminalKind::Cancelled);
@@ -106,9 +108,9 @@ impl PiRuntime {
             &turn.assistant_message_id,
             &caption,
             &[attachment],
-            None,
         )?;
         sequencer.emit_delta(&caption);
+        let _rewrote = self.commit_root_projection(turn, sequencer, false, false)?;
         self.save_root_run_phase(turn, RunPhase::Completed);
         let budget = self.store().get_token_budget(&turn.conversation_id)?;
         sequencer.finish_completed(None, budget, None);

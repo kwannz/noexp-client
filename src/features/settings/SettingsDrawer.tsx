@@ -406,13 +406,13 @@ export function SettingsDrawer({
               {t(isSyncingModels ? "settings.syncing" : "settings.syncModels")}
             </Button>
           </div>
-          {models.length > 0 ? (
+          {models.filter((m) => m.kind !== "image").length > 0 ? (
             <select data-testid="settings-default-model" value={draft.defaultModel} onChange={(e) => patchDraft({ defaultModel: e.target.value })}
               className="w-full h-9 px-2 rounded-lg bg-elevated border border-hairline text-[12.5px] text-ink-primary focus:outline-none focus:border-accent-warm/60">
-              {!models.some((m) => m.id === draft.defaultModel) && (
+              {!models.some((m) => m.id === draft.defaultModel && m.kind !== "image") && (
                 <option value={draft.defaultModel}>{`${draft.defaultModel} · ${t("models.unverified")}`}</option>
               )}
-              {models.map((m) => <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} (${m.id})`}</option>)}
+              {models.filter((m) => m.kind !== "image").map((m) => <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} (${m.id})`}</option>)}
             </select>
           ) : (
             <>

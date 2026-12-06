@@ -62,13 +62,7 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-fn is_supported_workspace_model(id: &str) -> bool {
-    let id = id.trim();
-    !id.is_empty() && ModelKind::infer(id).is_selectable_in_workspace()
-}
-
-fn catalog_model(entry: Entry) -> AppResult<ModelSpec> {
-    let kind = ModelKind::infer(&entry.id);
+fn catalog_model(entry: Entry, kind: ModelKind) -> AppResult<ModelSpec> {
     let context_window = entry
         .context_window
         .or(entry.max_context_window)
@@ -186,8 +180,11 @@ pub(crate) async fn discover(
     let models: Vec<ModelSpec> = directory
         .data
         .into_iter()
-        .filter(|entry| is_supported_workspace_model(&entry.id))
-        .map(catalog_model)
+        .filter_map(|entry| {
+            let kind = ModelKind::infer(&entry.id)?;
+            Some((entry, kind))
+        })
+        .map(|(entry, kind)| catalog_model(entry, kind))
         .collect::<AppResult<_>>()?;
     if models.is_empty() {
         return Err(AppError::coded(

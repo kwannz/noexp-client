@@ -382,6 +382,21 @@ impl SqliteStore {
         self.with_read(|c| require_offered(c, model_id))
     }
 
+    pub fn require_offered_chat_model(&self, model_id: &str) -> AppResult<()> {
+        self.require_offered_model(model_id)?;
+        if kernel::ModelKind::infer(model_id) != Some(kernel::ModelKind::Chat) {
+            return Err(AppError::coded(
+                "MDL-003",
+                kernel::ErrorClass::UserFixable,
+                format!(
+                    "{} is an image generation model and cannot be used for text-only tasks",
+                    model_id.trim()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
         self.load_config_row(self.secrets.get_api_key()?.unwrap_or_else(String::new))
     }
@@ -504,7 +519,7 @@ impl SqliteStore {
         .into_iter()
         .flatten()
         {
-            self.require_offered_model(model)?;
+            self.require_offered_chat_model(model)?;
         }
         config.compaction.validate()?;
 

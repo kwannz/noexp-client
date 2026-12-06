@@ -297,16 +297,18 @@ impl SqliteStore {
         })
     }
 
-    pub fn update_message_content_and_usage(
+    fn update_message_content_inner(
         &self,
         message_id: &str,
         content: &str,
         reasoning: Option<&str>,
+        attachments: Option<&[Attachment]>,
         token_usage: Option<&TokenUsage>,
     ) -> AppResult<MessageNode> {
         let usage_json = token_usage.map(serde_json::to_string).transpose()?;
+        let explicit_att_json = attachments.map(serde_json::to_string).transpose()?;
         self.in_tx(|tx| {
-            let (conv_id, att_json): (String, String) = query_one(
+            let (conv_id, existing_att_json): (String, String) = query_one(
                 tx,
                 "SELECT conversation_id, attachments_json FROM message_nodes WHERE id = ?1",
                 params![message_id],
@@ -319,20 +321,42 @@ impl SqliteStore {
                 MessageRole::Assistant,
                 content.into(),
             );
-            probe.attachments = serde_json::from_str(&att_json)?;
+            probe.attachments = match attachments {
+                Some(atts) => atts.to_vec(),
+                None => serde_json::from_str(&existing_att_json)?,
+            };
             let tokens = estimate_message_tokens(&probe)
                 .saturating_add(run_items_tokens(tx, message_id)?);
-            let rowid: i64 = tx
-                .query_row(
-                    "UPDATE message_nodes SET content = ?1, reasoning = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5 RETURNING rowid",
-                    params![content, reasoning, usage_json, i64::from(tokens), message_id],
-                    |r| r.get(0),
-                )
-                .db()?;
+            let rowid: i64 = match explicit_att_json.as_deref() {
+                Some(att_json) => tx
+                    .query_row(
+                        "UPDATE message_nodes SET content = ?1, attachments_json = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5 RETURNING rowid",
+                        params![content, att_json, usage_json, i64::from(tokens), message_id],
+                        |r| r.get(0),
+                    )
+                    .db()?,
+                None => tx
+                    .query_row(
+                        "UPDATE message_nodes SET content = ?1, reasoning = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5 RETURNING rowid",
+                        params![content, reasoning, usage_json, i64::from(tokens), message_id],
+                        |r| r.get(0),
+                    )
+                    .db()?,
+            };
             upsert_search_fts(tx, rowid, &conv_id, content)?;
             touch_conversation(tx, &conv_id, &now_iso())
         })?;
         self.get_message_node(message_id)
+    }
+
+    pub fn update_message_content_and_usage(
+        &self,
+        message_id: &str,
+        content: &str,
+        reasoning: Option<&str>,
+        token_usage: Option<&TokenUsage>,
+    ) -> AppResult<MessageNode> {
+        self.update_message_content_inner(message_id, content, reasoning, None, token_usage)
     }
 
     pub fn update_message_content_and_attachments(
@@ -340,38 +364,8 @@ impl SqliteStore {
         message_id: &str,
         content: &str,
         attachments: &[Attachment],
-        token_usage: Option<&TokenUsage>,
     ) -> AppResult<MessageNode> {
-        let usage_json = token_usage.map(serde_json::to_string).transpose()?;
-        let att_json = serde_json::to_string(attachments)?;
-        self.in_tx(|tx| {
-            let conv_id: String = query_one(
-                tx,
-                "SELECT conversation_id FROM message_nodes WHERE id = ?1",
-                params![message_id],
-                || format!("Message not found: {message_id}"),
-                |r| r.col(0),
-            )?;
-            let mut probe = blank_node(
-                message_id.into(),
-                conv_id.clone(),
-                MessageRole::Assistant,
-                content.into(),
-            );
-            probe.attachments = attachments.to_vec();
-            let tokens = estimate_message_tokens(&probe)
-                .saturating_add(run_items_tokens(tx, message_id)?);
-            let rowid: i64 = tx
-                .query_row(
-                    "UPDATE message_nodes SET content = ?1, attachments_json = ?2, token_usage_json = ?3, token_count = ?4 WHERE id = ?5 RETURNING rowid",
-                    params![content, att_json, usage_json, i64::from(tokens), message_id],
-                    |r| r.get(0),
-                )
-                .db()?;
-            upsert_search_fts(tx, rowid, &conv_id, content)?;
-            touch_conversation(tx, &conv_id, &now_iso())
-        })?;
-        self.get_message_node(message_id)
+        self.update_message_content_inner(message_id, content, None, Some(attachments), None)
     }
 
     pub fn update_message_reasoning_duration(

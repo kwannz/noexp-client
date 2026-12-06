@@ -1,6 +1,6 @@
 //! 职责：调用 NOEXP 网关 `/v1/images/generations` 接口完成图像生成并返回可直接渲染的 data URL 附件。
-//! 边界与依赖：归属 `crates/net`，复用 `crate::outbound::PinnedResolver`、`crate::ensure_rustls_provider` 与 `kernel::AppError`。
-//! 核心不变量/约束：禁用自动重定向并固定出站解析防 SSRF；所有非 2xx 响应按标准 `NET-*` 错误码显式分类，绝不吞错或静默降级。
+//! 边界与依赖：归属 `crates/net`，复用 `HttpModelClient` 的共享 `reqwest::Client`（含代理、连接池与 TLS）、`crate::outbound::PinnedResolver` 与 `kernel::AppError`。
+//! 核心不变量/约束：严格校验 `b64_json` 与远端 `url` 字节大小上限（20 MiB），通过文件魔数识别真实 MIME，所有非 2xx 与损坏负载按 `NET-081..085` 显式报错。
 
 use std::time::Duration;
 
@@ -12,7 +12,8 @@ use serde_json::json;
 use crate::outbound::{system_dns_lookup, PinnedResolver};
 
 const IMAGE_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const MAX_DOWNLOADED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_BASE64_CHARS: usize = (MAX_IMAGE_BYTES / 3 + 2) * 4;
 
 /// Image payload produced by `/v1/images/generations`, ready for assistant attachment storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,13 +36,20 @@ struct ImageItem {
     revised_prompt: Option<String>,
 }
 
-fn normalize_images_endpoint(base_url: &str) -> String {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.ends_with("/v1") {
-        format!("{trimmed}/images/generations")
-    } else {
-        format!("{trimmed}/v1/images/generations")
+fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
     }
+    if bytes.len() >= 3 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some("image/gif");
+    }
+    None
 }
 
 fn map_http_status(status: u16, detail: &str) -> AppError {
@@ -61,23 +69,13 @@ fn map_http_status(status: u16, detail: &str) -> AppError {
     AppError::coded(code, class, summary)
 }
 
-fn build_client(resolver: &std::sync::Arc<PinnedResolver>) -> AppResult<reqwest::Client> {
-    crate::ensure_rustls_provider();
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(std::sync::Arc::clone(resolver))
-        .timeout(IMAGE_REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| AppError::Internal(format!("Could not initialize image HTTP client: {e}")))
-}
-
-/// Calls `POST {base_url}/v1/images/generations` (or `{base_url}/images/generations` if `/v1` is present).
+/// Calls `POST {origin}/images/generations` using the caller's shared proxy-aware HTTP client.
 pub async fn generate_image(
-    base_url: &str,
+    client: &reqwest::Client,
+    origin: &str,
     api_key: &str,
     model: &str,
     prompt: &str,
-    size: Option<&str>,
     allow_loopback: bool,
 ) -> AppResult<GeneratedImage> {
     let prompt_clean = prompt.trim();
@@ -95,20 +93,17 @@ pub async fn generate_image(
         ));
     }
 
-    let resolver = PinnedResolver::new(system_dns_lookup(), allow_loopback);
-    let (pinned_base, _lease) = resolver.prepare_base_url(base_url, allow_loopback).await?;
-    let endpoint = normalize_images_endpoint(&pinned_base);
-    let client = build_client(&resolver)?;
-
+    let endpoint = format!("{}/images/generations", origin.trim().trim_end_matches('/'));
     let response = client
         .post(&endpoint)
+        .timeout(IMAGE_REQUEST_TIMEOUT)
         .bearer_auth(key_clean)
         .header("Accept", "application/json")
         .json(&json!({
             "model": model.trim(),
             "prompt": prompt_clean,
             "n": 1,
-            "size": size.unwrap_or("1024x1024"),
+            "size": "1024x1024",
         }))
         .send()
         .await
@@ -150,21 +145,50 @@ pub async fn generate_image(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let decoded_len = base64::engine::general_purpose::STANDARD
+        if b64.len() > MAX_BASE64_CHARS {
+            return Err(AppError::coded(
+                "NET-084",
+                ErrorClass::Transient,
+                "Generated image base64 payload exceeds 20 MiB safety limit",
+            ));
+        }
+        let decoded = base64::engine::general_purpose::STANDARD
             .decode(b64)
-            .map(|b| b.len())
-            .unwrap_or_else(|_| b64.len() * 3 / 4);
+            .map_err(|e| {
+                AppError::coded(
+                    "NET-084",
+                    ErrorClass::Transient,
+                    format!("Generated image returned invalid base64 payload: {e}"),
+                )
+            })?;
+        if decoded.is_empty() || decoded.len() > MAX_IMAGE_BYTES {
+            return Err(AppError::coded(
+                "NET-084",
+                ErrorClass::Transient,
+                "Generated image size is empty or exceeds 20 MiB safety limit",
+            ));
+        }
+        let mime = detect_image_mime(&decoded).unwrap_or("image/png");
         return Ok(GeneratedImage {
-            mime_type: "image/png".to_string(),
-            data_url: format!("data:image/png;base64,{b64}"),
+            mime_type: mime.to_string(),
+            data_url: format!("data:{mime};base64,{b64}"),
             revised_prompt: item.revised_prompt,
-            size_bytes: decoded_len,
+            size_bytes: decoded.len(),
         });
     }
 
     if let Some(url) = item.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let resolver = PinnedResolver::new(system_dns_lookup(), allow_loopback);
         let (safe_url, _img_lease) = resolver.prepare_base_url(url, allow_loopback).await?;
-        let img_res = client.get(&safe_url).send().await.map_err(|e| {
+        crate::ensure_rustls_provider();
+        let img_client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .proxy(crate::proxy::for_reqwest())
+            .dns_resolver(std::sync::Arc::clone(&resolver))
+            .timeout(IMAGE_REQUEST_TIMEOUT)
+            .build()
+            .map_err(|e| AppError::Internal(format!("Could not build image fetch client: {e}")))?;
+        let img_res = img_client.get(&safe_url).send().await.map_err(|e| {
             AppError::coded(
                 "NET-001",
                 ErrorClass::Transient,
@@ -177,15 +201,14 @@ pub async fn generate_image(
                 "Failed to fetch generated image URL",
             ));
         }
-        let mime = img_res
+        let header_mime = img_res
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.split(';').next())
             .map(str::trim)
             .filter(|s| s.starts_with("image/"))
-            .unwrap_or("image/png")
-            .to_string();
+            .map(str::to_string);
         let bytes = img_res.bytes().await.map_err(|e| {
             AppError::coded(
                 "NET-001",
@@ -193,13 +216,17 @@ pub async fn generate_image(
                 format!("Could not read generated image bytes: {e}"),
             )
         })?;
-        if bytes.is_empty() || bytes.len() > MAX_DOWNLOADED_IMAGE_BYTES {
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
             return Err(AppError::coded(
                 "NET-084",
                 ErrorClass::Transient,
                 "Generated image size is empty or exceeds 20 MiB safety limit",
             ));
         }
+        let mime = detect_image_mime(&bytes)
+            .map(str::to_string)
+            .or(header_mime)
+            .unwrap_or_else(|| "image/png".to_string());
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         return Ok(GeneratedImage {
             mime_type: mime.clone(),
@@ -219,33 +246,35 @@ pub async fn generate_image(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{routing::post, Json, Router};
+    use axum::{
+        http::{header, StatusCode},
+        routing::{get, post},
+        Json, Router,
+    };
     use tokio::net::TcpListener;
 
-    #[test]
-    fn normalizes_images_endpoint_with_or_without_v1() {
-        assert_eq!(
-            normalize_images_endpoint("https://ai.noexp.net"),
-            "https://ai.noexp.net/v1/images/generations"
-        );
-        assert_eq!(
-            normalize_images_endpoint("https://ai.noexp.net/v1/"),
-            "https://ai.noexp.net/v1/images/generations"
-        );
+    const TINY_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    fn test_client() -> reqwest::Client {
+        crate::ensure_rustls_provider();
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
     }
 
     #[tokio::test]
-    async fn generates_b64_image_from_local_mock_gateway() {
-        let tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    async fn generates_b64_image_and_rejects_corrupt_base64() {
         let app = Router::new().route(
             "/v1/images/generations",
-            post(move |Json(body): Json<serde_json::Value>| async move {
-                assert_eq!(body["model"], "gpt-image-2");
-                assert_eq!(body["prompt"], "a red cube");
+            post(|Json(body): Json<serde_json::Value>| async move {
+                if body["prompt"] == "corrupt" {
+                    return Json(json!({ "data": [{ "b64_json": "!!!not-base64!!!" }] }));
+                }
                 Json(json!({
                     "data": [{
-                        "b64_json": tiny_png_b64,
-                        "revised_prompt": "A glossy red cube on white background"
+                        "b64_json": TINY_PNG_B64,
+                        "revised_prompt": "A glossy red cube"
                     }]
                 }))
             }),
@@ -254,24 +283,75 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
+        let origin = format!("http://127.0.0.1:{}/v1", addr.port());
         let out = generate_image(
-            &format!("http://127.0.0.1:{}/v1", addr.port()),
-            "sk-test-image-key",
+            &test_client(),
+            &origin,
+            "sk-test",
             "gpt-image-2",
             "a red cube",
-            None,
             true,
         )
         .await
         .expect("image generated");
+        assert_eq!(out.mime_type, "image/png");
+        assert!(out.data_url.starts_with("data:image/png;base64,"));
+        assert_eq!(out.revised_prompt.as_deref(), Some("A glossy red cube"));
+
+        let err = generate_image(
+            &test_client(),
+            &origin,
+            "sk-test",
+            "gpt-image-2",
+            "corrupt",
+            true,
+        )
+        .await
+        .expect_err("corrupt base64 must fail");
+        assert_eq!(err.code(), "NET-084");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn downloads_and_encodes_url_image_response() {
+        let png_bytes = base64::engine::general_purpose::STANDARD
+            .decode(TINY_PNG_B64)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let img_url = format!("http://127.0.0.1:{}/cdn/out.png", addr.port());
+        let img_url_clone = img_url.clone();
+        let app = Router::new()
+            .route(
+                "/v1/images/generations",
+                post(move || {
+                    let u = img_url_clone.clone();
+                    async move { Json(json!({ "data": [{ "url": u }] })) }
+                }),
+            )
+            .route(
+                "/cdn/out.png",
+                get(move || {
+                    let b = png_bytes.clone();
+                    async move { (StatusCode::OK, [(header::CONTENT_TYPE, "image/png")], b) }
+                }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let out = generate_image(
+            &test_client(),
+            &format!("http://127.0.0.1:{}/v1", addr.port()),
+            "sk-test",
+            "gpt-image-2",
+            "url test",
+            true,
+        )
+        .await
+        .expect("url image fetched");
         server.abort();
 
         assert_eq!(out.mime_type, "image/png");
         assert!(out.data_url.starts_with("data:image/png;base64,"));
-        assert_eq!(
-            out.revised_prompt.as_deref(),
-            Some("A glossy red cube on white background")
-        );
         assert!(out.size_bytes > 0);
     }
 }

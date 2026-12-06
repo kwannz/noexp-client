@@ -26,7 +26,7 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
 }) {
   const { t } = useI18n();
   const {
-    activeTab, draft, submitting, submitError, lastSubmittedId, lastSubmittedReport, reports,
+    activeTab, draft, submitting, submitError, lastSubmittedReport, reports,
     loadingReports, listError, statusFilter, tagFilter, updatingId, retryingId,
     setActiveTab, updateDraft, clearErrorContext, setStatusFilter,
     setTagFilter, loadReports, submit, retryUpload, setReportStatus,
@@ -79,13 +79,13 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
 
       {activeTab === "compose" ? (
         <div className="space-y-3">
-          {lastSubmittedId && (
-            <InlineNotice tone={lastSubmittedReport?.remoteStatus === "failed" ? "error" : "success"}>
-              {lastSubmittedReport?.remoteTicketId
-                ? t("feedback.submittedRemoteBanner", { ticketId: lastSubmittedReport.remoteTicketId, id: lastSubmittedId })
-                : lastSubmittedReport?.remoteStatus === "failed"
-                  ? t("feedback.submittedLocalFallbackBanner", { id: lastSubmittedId })
-                  : t("feedback.submittedBanner", { id: lastSubmittedId })}
+          {lastSubmittedReport && (
+            <InlineNotice tone={lastSubmittedReport.remoteStatus === "failed" ? "error" : "success"}>
+              {lastSubmittedReport.remoteTicketId
+                ? t("feedback.submittedRemoteBanner", { ticketId: lastSubmittedReport.remoteTicketId, id: lastSubmittedReport.id })
+                : lastSubmittedReport.remoteStatus === "failed"
+                  ? t("feedback.submittedLocalFallbackBanner", { id: lastSubmittedReport.id })
+                  : t("feedback.submittedBanner", { id: lastSubmittedReport.id })}
             </InlineNotice>
           )}
           {hasErrorContext && (
@@ -229,6 +229,11 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
                       <span className="shrink-0 font-mono text-[10px] text-ink-muted">{rep.createdAt.slice(0, 16).replace("T", " ")}</span>
                     </div>
                     {rep.description && <p className="text-ink-secondary whitespace-pre-wrap break-words">{rep.description}</p>}
+                    {rep.remoteStatus === "failed" && rep.remoteError && (
+                      <p role="alert" className="rounded-md border border-accent-rose/30 bg-[var(--accent-rose-soft)]/50 px-2 py-1 text-[11px] text-accent-rose break-words">
+                        {rep.remoteError}
+                      </p>
+                    )}
                     {rep.tags.length > 0 && <div className="flex flex-wrap gap-1">{rep.tags.map((tag) => <Badge key={tag} variant="neutral">#{tag}</Badge>)}</div>}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2">
                       <div className="flex items-center gap-1">
@@ -246,7 +251,11 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
                           <button type="button" disabled={retryingId === rep.id} onClick={() => void retryUpload(rep.id)}
                             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-accent-warm hover:bg-subtle disabled:opacity-50">
                             {retryingId === rep.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
-                            {t(retryingId === rep.id ? "feedback.retryingUpload" : "feedback.retryUpload")}
+                            {t(retryingId === rep.id
+                              ? "feedback.retryingUpload"
+                              : rep.remoteStatus === "failed"
+                                ? "feedback.retryUpload"
+                                : "feedback.uploadNow")}
                           </button>
                         )}
                         <button type="button" onClick={() => void handleCopyDiag(`${rep.id}-md`, formatIssueFixBundle(rep))}

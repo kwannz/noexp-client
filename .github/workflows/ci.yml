@@ -52,13 +52,6 @@ jobs:
       - name: Production build
         run: pnpm build
 
-  installers:
-    name: Three-platform installers
-    uses: ./.github/workflows/release.yml
-    secrets: inherit
-    permissions:
-      contents: write
-
   rust:
     name: Rust check & tests (${{ matrix.os }})
     strategy:
@@ -89,6 +82,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Prepare verified pi sidecar bundle
+        run: node scripts/pi-sidecar.mjs --prepare-bundle
 
       - name: Cargo check (locked)
         run: cargo check --workspace --locked
@@ -122,6 +122,9 @@ jobs:
 
       - name: Fetch Rust dependencies (locked)
         run: cargo fetch --locked
+
+      - name: Prepare verified pi sidecar bundle
+        run: node scripts/pi-sidecar.mjs --prepare-bundle
 
       - name: Run strict benchmark (must-pass gate)
         env:

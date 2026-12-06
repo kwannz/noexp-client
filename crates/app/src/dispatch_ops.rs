@@ -72,7 +72,6 @@ fn normalize_task_role_alias(raw: &str) -> String {
 
 impl AppContext {
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn submit_feedback(
         &self,
         title: String,
@@ -132,6 +131,7 @@ impl AppContext {
             .into_iter()
             .map(|line| kernel::redact(&line))
             .collect();
+        let clean_email = non_empty_trimmed(contact_email);
         let diagnostics_json = serde_json::to_string(&json!({
             "schema": "noexp.feedback.diagnostics.v1",
             "capturedAt": now,
@@ -150,6 +150,7 @@ impl AppContext {
                 "status": "local_only",
                 "ticketId": Value::Null,
                 "error": Value::Null,
+                "contactEmail": clean_email,
             },
         }))?;
 
@@ -178,7 +179,7 @@ impl AppContext {
         let should_upload =
             upload_to_gateway.unwrap_or(true) && !kernel::env::TEST_MODE.get().unwrap_or(false);
         if should_upload {
-            saved = self.upload_feedback_report(&saved, contact_email).await?;
+            saved = self.upload_feedback_report(&saved, clean_email).await?;
         }
 
         let loc_note = match (&saved.source_file, saved.source_line) {
@@ -228,7 +229,18 @@ impl AppContext {
         if report.remote_status.as_deref() == Some("sent") && report.remote_ticket_id.is_some() {
             return Ok(report);
         }
-        self.upload_feedback_report(&report, contact_email).await
+        if kernel::env::TEST_MODE.get().unwrap_or(false) {
+            return Ok(report);
+        }
+        let persisted_email = serde_json::from_str::<Value>(&report.diagnostics_json)
+            .ok()
+            .and_then(|v| {
+                v.pointer("/remoteDelivery/contactEmail")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+        let effective_email = non_empty_trimmed(contact_email).or(persisted_email);
+        self.upload_feedback_report(&report, effective_email).await
     }
 
     async fn upload_feedback_report(
@@ -236,11 +248,24 @@ impl AppContext {
         report: &FeedbackReport,
         contact_email: Option<String>,
     ) -> AppResult<FeedbackReport> {
+        let diag_snapshot: Value = serde_json::from_str(&report.diagnostics_json)
+            .unwrap_or_else(|_| json!({ "schema": "noexp.feedback.diagnostics.v1" }));
+        let recent_summary = diag_snapshot
+            .pointer("/runTraceSummary/0/summary")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                diag_snapshot
+                    .pointer("/recentLogs")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| arr.last())
+                    .and_then(Value::as_str)
+            })
+            .map(str::to_string);
         let input = net::support::SupportFeedbackInput {
             request_id: report.id.clone(),
             title: report.title.clone(),
             description: report.description.clone(),
-            contact_email,
+            contact_email: contact_email.clone(),
             error_code: report.error_code.clone(),
             source_file: report.source_file.clone(),
             source_line: report.source_line,
@@ -249,10 +274,19 @@ impl AppContext {
             app_version: report.app_version.clone(),
             platform: report.platform.clone(),
             tags: report.tags.clone(),
+            recent_summary,
         };
-        let upload_res =
-            net::support::submit_support_request(kernel::GATEWAY_ORIGIN, &input, false).await;
-        let mut diag: Value = serde_json::from_str(&report.diagnostics_json)
+        let upload_res = self
+            .pi
+            .http_model_client()
+            .submit_support_request(&input)
+            .await;
+        // Re-read current record to prevent a late failed upload from overwriting an already-sent ticket.
+        let latest = self.store.get_feedback(&report.id)?;
+        if latest.remote_status.as_deref() == Some("sent") && latest.remote_ticket_id.is_some() {
+            return Ok(latest);
+        }
+        let mut diag: Value = serde_json::from_str(&latest.diagnostics_json)
             .unwrap_or_else(|_| json!({ "schema": "noexp.feedback.diagnostics.v1" }));
         match upload_res {
             Ok(receipt) => {
@@ -265,6 +299,7 @@ impl AppContext {
                     "status": "sent",
                     "ticketId": receipt.ticket_id,
                     "error": Value::Null,
+                    "contactEmail": contact_email,
                     "sentAt": Utc::now().to_rfc3339(),
                 });
             }
@@ -279,6 +314,7 @@ impl AppContext {
                     "status": "failed",
                     "ticketId": Value::Null,
                     "error": kernel::redact(&err.to_string()),
+                    "contactEmail": contact_email,
                     "attemptedAt": Utc::now().to_rfc3339(),
                 });
             }
