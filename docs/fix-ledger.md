@@ -3503,3 +3503,31 @@ HTTP 客户端在 pagehide 中止事件流及重试，pageshow 恢复订阅和�
 ### PE10-OUTBOUND-CONTRACT-01：出站安全基准逐字验证带修复指引的未知命令正文
 
 来源：PE10-INTEGRATION-01。非 quick 全量基准先复现 D8a 必过项失败：已删除的 telemetry 命令仍被拒绝，真实 canary 零命中且正向网关控制成功，但旧完整错误预期未包含 PE10-INPUT-01 的修复指引。只扩充该逐字相等预期，保留 HTTP 404、STO-404、地址策略、零 canary 与正向一请求断言。原 D 组真实服务/套接字复跑全部通过。生产代码和正式测试入口均未修改；8 个旧评分项失败与 4ecdfc6f 非 quick 基线相同，继续如实保留。
+
+
+<a id="purge-legacy-engine-01-a"></a>
+
+### PURGE-LEGACY-ENGINE-01-A：清理旧上下文与提示编排接口
+
+来源：PURGE-LEGACY-MERGE-01。合入 48cd2104。删除旧 FileTools、RunHistory 包装、恒定裁剪参数及无调用导出，保留压缩、摘要持久化、取消与祖先历史错误处理；生产净减 88 行，测试净减 36 行。切片已有真实路径回归；集成验证另见 PURGE-LEGACY-MERGE-01。
+
+
+<a id="purge-legacy-engine-01-b"></a>
+
+### PURGE-LEGACY-ENGINE-01-B：收拢在用工具目录并删除旧模式与冗余包装
+
+来源：PURGE-LEGACY-MERGE-01。合入 bc6d2d32。删除旧工具 schema、调度包装和重复导出，保留七个在用桥接工具、权限目录、截图授权与取消边界；净减 420 行，其中生产 270 行、测试 150 行。真实角色保存与生产截图入口回归继续覆盖拒绝和授权路径。
+
+
+<a id="purge-legacy-engine-01-c"></a>
+
+### PURGE-LEGACY-ENGINE-01-C：删除前端退役编辑路径并要求形式模型的非空可达性见证
+
+来源：PURGE-LEGACY-MERGE-01。合入 834c4b48。删除只读压缩设置中不可达的编辑分支与八个三语键，保留真实已存偏好与不可用说明。凭据模型改为 OAuthRefreshAndFile 并新增 CredentialFileCommit，四模型要求 35 条非空见证与 40 个必达动作；边界缩小和不安全提交的反向测试必须失败。原生 Kani/TLC 是否执行按本轮验证输出记录，不将 JS 镜像写成原生证明。
+
+
+<a id="purge-legacy-merge-01"></a>
+
+### PURGE-LEGACY-MERGE-01：三路旧引擎清理合入与同版验证交付
+
+来源：PURGE-LEGACY-MERGE-01。基于 13b81593 依次合入 A/B/C，保留 PE10、WS 与百场景修复。唯一文本冲突在三语目录快照测试注释，保留两侧说明；完整键集合与译文相等断言不变。三个指定不可变契约逐字节复核，沿用 Chromium 隔离参数。全量验证、下游文件树同步、五目标重打包和临时工作树清理的结果记录在忽略目录 bench/results/purge-legacy-engine/PURGE-LEGACY-MERGE-01-report.md；此条不预先宣称门禁或人工验收通过。

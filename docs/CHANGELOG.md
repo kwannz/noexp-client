@@ -4,6 +4,14 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-03 integration changes
 
+- **PURGE-LEGACY-MERGE-01, 2026-12-06.** 三路旧引擎清理合入与同版验证交付。[台账](fix-ledger.md#purge-legacy-merge-01)
+
+- **PURGE-LEGACY-ENGINE-01-C, 2026-12-06.** 删除前端退役编辑路径并要求形式模型的非空可达性见证。[台账](fix-ledger.md#purge-legacy-engine-01-c)
+
+- **PURGE-LEGACY-ENGINE-01-B, 2026-12-06.** 收拢在用工具目录并删除旧模式与冗余包装。[台账](fix-ledger.md#purge-legacy-engine-01-b)
+
+- **PURGE-LEGACY-ENGINE-01-A, 2026-12-06.** 清理旧上下文与提示编排接口。[台账](fix-ledger.md#purge-legacy-engine-01-a)
+
 - **PE10-OUTBOUND-CONTRACT-01, 2026-12-06.** 出站安全基准逐字验证带修复指引的未知命令正文。[台账](fix-ledger.md#pe10-outbound-contract-01)
 
 - **PE10-DEPENDENCY-01, 2026-12-06.** 主机名复用现有系统库，移除 drivers 的 gethostname 直接依赖。[台账](fix-ledger.md#pe10-dependency-01)

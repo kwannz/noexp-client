@@ -1,5 +1,13 @@
 # noexp
 
+三路旧引擎清理合入与同版验证交付。[PURGE-LEGACY-MERGE-01](docs/fix-ledger.md#purge-legacy-merge-01)
+
+删除前端退役编辑路径并要求形式模型的非空可达性见证。[PURGE-LEGACY-ENGINE-01-C](docs/fix-ledger.md#purge-legacy-engine-01-c)
+
+收拢在用工具目录并删除旧模式与冗余包装。[PURGE-LEGACY-ENGINE-01-B](docs/fix-ledger.md#purge-legacy-engine-01-b)
+
+清理旧上下文与提示编排接口。[PURGE-LEGACY-ENGINE-01-A](docs/fix-ledger.md#purge-legacy-engine-01-a)
+
 出站安全基准逐字验证带修复指引的未知命令正文。[PE10-OUTBOUND-CONTRACT-01](docs/fix-ledger.md#pe10-outbound-contract-01)
 
 主机名复用现有系统库，移除 drivers 的 gethostname 直接依赖。[PE10-DEPENDENCY-01](docs/fix-ledger.md#pe10-dependency-01)
