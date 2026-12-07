@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { GatewayPage } from "@/core/bindings";
-import { useI18n, type TranslationKey } from "@/core/i18n";
+import { useI18n, type Locale, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Button } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
@@ -14,6 +14,12 @@ import { SaveErrorNotice } from "./SaveErrorNotice";
 import { AccountOverview } from "./AccountOverview";
 import { canSignInHere, SIGN_IN_PHASE_KEYS, signInPending } from "@/core/account/accountFlow";
 import type { NoexpAccount } from "@/core/account/useNoexpAccount";
+
+const REGISTER_FOLLOWUP: Record<Locale, string> = {
+  en: 'Registration page opened in your browser. Once registered, click "Sign in" above to authorize this device.',
+  "zh-CN": "已在浏览器打开注册页。完成注册后，点击上方「登录」即可自动授权绑定本机。",
+  "zh-TW": "已在瀏覽器開啟註冊頁。完成註冊後，點擊上方「登入」即可自動授權綁定本機。",
+};
 
 interface AccountSectionProps {
   account: NoexpAccount;
@@ -25,7 +31,7 @@ interface AccountSectionProps {
 }
 
 export function AccountSection({ account, desktop, keyDraftDirty = false, settingsBusy = false, hostname = typeof location === "undefined" ? "" : location.hostname }: AccountSectionProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { status, loadError } = account;
   const [deviceName, setDeviceName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
@@ -34,12 +40,16 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
   const [failedLink, setFailedLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [clearAppKey, setClearAppKey] = useState(false);
+  const [registerOpened, setRegisterOpened] = useState(false);
   const local = canSignInHere(desktop, hostname);
   const pending = account.signIn !== null && signInPending(account.signIn.phase);
   const canOpenAuthorizationPage = status?.loginPending?.loginId === account.signIn?.loginId
     ? status?.loginPending?.canOpenAuthorizationPage : account.started !== null;
   const blocked = account.busy || pending || settingsBusy;
-  useEffect(() => { if (!status?.signedIn) setClearAppKey(false); }, [status?.signedIn]);
+  useEffect(() => {
+    if (!status?.signedIn) setClearAppKey(false);
+    else setRegisterOpened(false);
+  }, [status?.signedIn]);
   useEffect(() => {
     if (!nameEdited && status?.suggestedDeviceName) setDeviceName(status.suggestedDeviceName);
   }, [status?.suggestedDeviceName, nameEdited]);
@@ -55,11 +65,11 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
   };
   const copy = async (url: string) => { setCopied(await copyToClipboard(url)); };
   const linkClass = "inline-flex h-7 items-center rounded-[6px] border border-hairline px-2.5 text-xs font-medium text-ink-primary hover:bg-subtle hover:border-strong";
-  const page = (name: GatewayPage, label: TranslationKey) => {
+  const page = (name: GatewayPage, label: TranslationKey, onOpen?: () => void) => {
     const url = status?.pages[name];
     return url && (desktop
-      ? <Button key={name} variant="outline" size="sm" disabled={opening !== null} onClick={() => void openPage(name, url)}>{opening === name && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t(label)}</Button>
-      : <a key={name} href={url} target="_blank" rel="noopener noreferrer" className={linkClass}>{t(label)}</a>);
+      ? <Button key={name} variant="outline" size="sm" disabled={opening !== null} onClick={() => { onOpen?.(); void openPage(name, url); }}>{opening === name && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t(label)}</Button>
+      : <a key={name} href={url} target="_blank" rel="noopener noreferrer" onClick={onOpen} className={linkClass}>{t(label)}</a>);
   };
 
   return <section aria-busy={!status && !loadError} data-testid="account-section" className="rounded-xl bg-elevated/70 border border-hairline p-4 space-y-3">
@@ -70,18 +80,23 @@ export function AccountSection({ account, desktop, keyDraftDirty = false, settin
       <p className="text-xs text-ink-secondary">{status.signedIn ? t("account.signedIn") : t("account.signedOut")}</p>
       {status.hasApiKey && <p className="text-xs text-ink-secondary">{status.keySource === "app" ? t("account.appKey") : t("account.manualKey")}</p>}
       {!local && <p role="note" className="text-xs text-ink-secondary">{t("account.lanManual")}</p>}
-      {local && (!status.signedIn || status.setupNeeded) && <div className="space-y-2">
-        <label className="block text-xs text-ink-secondary">{t("account.deviceName")}
-          <input value={deviceName} disabled={blocked} maxLength={120} onChange={event => { setNameEdited(true); setDeviceName(event.target.value); }} className="mt-1 w-full rounded-md border border-hairline bg-subtle px-2 py-1.5 text-ink-primary focus:outline-none focus:ring-1 focus:ring-accent-warm" autoComplete="off" />
-        </label>
-        {keyDraftDirty && <p className="text-xs text-accent-warm">{t("account.unsavedKey")}</p>}
-        {status.hasApiKey && <p className="text-xs text-ink-secondary">{t("account.replaceKey")}</p>}
+      {local && (!status.signedIn || status.setupNeeded) && <div className="space-y-2.5">
         <div className="flex flex-wrap gap-2">
           {!status.signedIn && !pending && <Button variant="accent" size="sm" disabled={blocked || keyDraftDirty || !deviceName.trim()} onClick={() => void account.startSignIn(deviceName)}>{account.busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t("account.signIn")}</Button>}
-          {!status.signedIn && !pending && page("register", "account.register")}
+          {!status.signedIn && !pending && page("register", "account.register", () => setRegisterOpened(true))}
           {pending && <Button variant="outline" size="sm" disabled={account.busy || account.signIn?.phase === "setting_up"} onClick={() => void account.cancel()}>{t("account.cancel")}</Button>}
           {status.signedIn && status.setupNeeded && <Button variant="outline" size="sm" disabled={blocked || keyDraftDirty || !deviceName.trim()} onClick={() => void account.setup(deviceName)}>{t("account.setup")}</Button>}
         </div>
+        {registerOpened && !status.signedIn && !pending && (
+          <p role="status" data-testid="account-register-followup" className="rounded-lg border border-hairline bg-surface px-3 py-2 text-xs text-ink-secondary">
+            {REGISTER_FOLLOWUP[locale]}
+          </p>
+        )}
+        {keyDraftDirty && <p className="text-xs text-accent-warm">{t("account.unsavedKey")}</p>}
+        {status.hasApiKey && <p className="text-xs text-ink-secondary">{t("account.replaceKey")}</p>}
+        <label className="block text-xs text-ink-secondary">{t("account.deviceName")}
+          <input value={deviceName} disabled={blocked} maxLength={120} onChange={event => { setNameEdited(true); setDeviceName(event.target.value); }} className="mt-1 w-full rounded-md border border-hairline bg-subtle px-2 py-1.5 text-ink-primary focus:outline-none focus:ring-1 focus:ring-primary/30" autoComplete="off" />
+        </label>
       </div>}
       {account.signIn && <p role="status" aria-live="polite" className="text-xs text-ink-secondary">{t(SIGN_IN_PHASE_KEYS[account.signIn.phase])}</p>}
       {account.signIn?.errorCode && <SaveErrorNotice error={{ code: account.signIn.errorCode }} testId="account-sign-in-error" />}

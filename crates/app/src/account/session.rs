@@ -238,6 +238,7 @@ impl AccountService {
         self: &Arc<Self>,
         store: Arc<SqliteStore>,
     ) -> AppResult<AccountSummary> {
+        drivers::refresh_system_proxy();
         let service = Arc::clone(self);
         keep_running(async move {
             service
@@ -255,6 +256,7 @@ impl AccountService {
         store: Arc<SqliteStore>,
         device_name: &str,
     ) -> AppResult<()> {
+        drivers::refresh_system_proxy();
         let service = Arc::clone(self);
         let device_name = device_name.to_string();
         keep_running(async move {
@@ -294,6 +296,7 @@ impl AccountService {
         store: Arc<SqliteStore>,
         clear_app_key: bool,
     ) -> AppResult<SignOutResult> {
+        drivers::refresh_system_proxy();
         self.cancel_for_sign_out();
         let mut state = self.auth.lock().await;
         state.access = None;

@@ -68,7 +68,6 @@ interface ChatWorkspaceProps {
 export function ChatWorkspace({
   models,
   welcomeActions,
-  welcomeSecondary,
   conversationId, actions, account, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
   onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode,
@@ -213,12 +212,6 @@ export function ChatWorkspace({
       reasoningEffort={draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default"}
       model={models.find((model) => model.id === (tree?.conversation.activeModel ?? config?.defaultModel))}
       onChangeReasoningEffort={(reasoningEffort) => updateDraft(conversationId, { reasoningEffort })} />
-    {welcomeActions && <div className="workspace-home-shortcuts">
-      {welcomeActions()}
-      <div className="workspace-home-secondary">
-        {welcomeSecondary}
-        <details><summary>{t("home.examples")}</summary>{stream}</details>
-      </div>
-    </div>}
+    {welcomeActions && <div className="workspace-home-shortcuts">{welcomeActions()}</div>}
   </>;
 }

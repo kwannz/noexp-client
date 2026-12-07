@@ -1,11 +1,12 @@
 /**
- * 职责：中间聊天栏顶部导航栏（侧栏切换、CREAO 风格无边框模型与媒体选择、群聊房间标识、常驻账户余额与充值胶囊、注册表快捷工具、主题与右侧工作区开关）。
+ * 职责：中间聊天栏顶部导航栏（侧栏切换、CREAO 风格无边框模型与媒体选择、常驻账户登录/授权/余额与充值胶囊、注册表快捷工具、主题与右侧工作区开关）。
  * 边界与依赖：归属 `src/app/`，依赖 `@/core/account/accountFlow`、`@/core/layoutStore`、`@/core/transport` 与 `./toolRegistry`。
  * 核心不变量/约束：欢迎页未登录态不重复展示登录/状态胶囊；顶部图标保持低饱和单色；桌面与 390px 窄屏均常驻展示真实余额或显式不可用态。
  */
 import { useRef, useState } from "react";
-import { ChevronDown, Film, Image as ImageIcon, Moon, PanelLeft, PanelRight, Presentation, Sun, Users } from "lucide-react";
-import { canSignInHere, formatAccountMoney, resolveAccountDisplayState, type AccountState } from "@/core/account/accountFlow";
+import { ChevronDown, Film, Image as ImageIcon, Loader2, Moon, PanelLeft, PanelRight, Presentation, Sun } from "lucide-react";
+import { canSignInHere, formatAccountMoney, resolveAccountDisplayState, SIGN_IN_PHASE_KEYS, type AccountState } from "@/core/account/accountFlow";
+import type { NoexpAccount } from "@/core/account/useNoexpAccount";
 import type { GlobalConfig, ModelSpec, RunUsagePayload } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
@@ -21,6 +22,8 @@ import { cn, formatShortcut } from "@/ui/utils";
 import { NotificationsPopover } from "./NotificationsPopover";
 import { TOPNAV_BUTTON_TOOLS, openTool, toggleTool } from "@/app/toolRegistry";
 
+type TopNavAccount = AccountState & Partial<Pick<NoexpAccount, "busy" | "startSignIn" | "cancel">>;
+
 interface TopNavProps {
   sidebarOpen: boolean; sidebarSide?: "left" | "right"; compactViewport?: boolean; onToggleSidebar: () => void;
   activeModelId: string | null; activeModel: ModelSpec | null; modelCatalogStatus?: ModelCatalogStatus; modelCount?: number;
@@ -28,15 +31,9 @@ interface TopNavProps {
   onToggleSplit: () => void; config: GlobalConfig | null; resolvedTheme: ResolvedTheme; onToggleQuickTheme: () => void;
   usage?: RunUsagePayload | null; onShowAsk?: (conversationId: string) => void;
   onSelectMediaAction?: (action: "image" | "video" | "slides") => void;
-  pendingApprovalCount: number; gatewayConnected: boolean; account?: AccountState | null;
+  pendingApprovalCount: number; gatewayConnected: boolean; account?: TopNavAccount | null;
   isWelcomeHome?: boolean;
   isGroupRoom?: boolean;
-}
-
-function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
-  if (locale === "zh-CN") return zhCN;
-  if (locale === "zh-TW") return zhTW;
-  return en;
 }
 
 export function TopNav({
@@ -45,7 +42,7 @@ export function TopNav({
   onToggleModelPalette, hasMessages = false, splitOpen, hasReadyArtifact,
   onToggleSplit, config, resolvedTheme, onToggleQuickTheme, pendingApprovalCount, gatewayConnected,
   account = null, usage = null, onShowAsk, onSelectMediaAction,
-  isWelcomeHome = false, isGroupRoom = false,
+  isWelcomeHome = false,
 }: TopNavProps) {
   const { t, locale } = useI18n();
   const activeDrawer = useLayoutStore((s) => s.activeDrawer);
@@ -130,16 +127,6 @@ export function TopNav({
             )}
           </div>
         )}
-
-        {isGroupRoom && (
-          <span
-            data-testid="topnav-group-badge"
-            className="hidden sm:inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-[#e8e5df] dark:border-hairline bg-surface text-[11.5px] font-medium text-neutral-700 dark:text-ink-secondary shrink-0"
-          >
-            <Users className="h-3 w-3 text-neutral-500 dark:text-ink-muted" strokeWidth={1.7} aria-hidden="true" />
-            <span>{tr(locale, "Group Room", "群聊房间", "群聊房間")}</span>
-          </span>
-        )}
       </div>
 
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -151,20 +138,73 @@ export function TopNav({
 
         {!hideWelcomeSignedOutPills && accountView && accountView.kind === "signed_out" && (
           <div data-testid="topnav-auth-pill" className="hidden sm:inline-flex items-center h-8 rounded-full border border-[#e8e5df] dark:border-hairline bg-surface text-xs overflow-hidden shrink-0">
-            <button type="button" onClick={() => openTool("settings")} className={cn("inline-flex items-center h-full px-3 text-neutral-700 hover:text-neutral-900 hover:bg-black/5 dark:text-ink-secondary dark:hover:text-ink-primary dark:hover:bg-subtle duration-fast", PRESS_TRANSITION)}>
-              {t("account.signInHero")}
+            <button
+              type="button"
+              data-testid="topnav-sign-in-btn"
+              disabled={Boolean(account?.local && account.busy)}
+              onClick={() => {
+                if (account && account.local && account.startSignIn) {
+                  void account.startSignIn(account.status?.suggestedDeviceName?.trim() || t("account.defaultDeviceName"));
+                } else {
+                  openTool("settings");
+                }
+              }}
+              className={cn("inline-flex items-center gap-1.5 h-full px-3 text-neutral-700 hover:text-neutral-900 hover:bg-black/5 dark:text-ink-secondary dark:hover:text-ink-primary dark:hover:bg-subtle disabled:opacity-60 duration-fast", PRESS_TRANSITION)}
+            >
+              {account?.local && account.busy && <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />}
+              <span>{t("account.signInHero")}</span>
             </button>
             {account?.status?.pages.register && (
               <>
                 <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />
                 {desktop ? (
-                  <button type="button" className={topUpClass}
+                  <button type="button" data-testid="topnav-register-btn" className={topUpClass}
                     onClick={() => void ipc.openNoexpPage("register").catch((err) => { logWarn("account", "topnav_open_register_failed", err); openTool("settings"); })}>
                     {t("account.register")}
                   </button>
-                ) : <a href={account.status.pages.register} target="_blank" rel="noopener noreferrer" className={topUpClass}>{t("account.register")}</a>}
+                ) : <a data-testid="topnav-register-btn" href={account.status.pages.register} target="_blank" rel="noopener noreferrer" className={topUpClass}>{t("account.register")}</a>}
               </>
             )}
+          </div>
+        )}
+
+        {!isWelcomeHome && accountView?.kind === "signing_in" && account && (
+          <div data-testid="topnav-signing-in-pill" className="h-8 rounded-full border border-[#e8e5df] dark:border-hairline bg-surface text-xs overflow-hidden shrink-0 inline-flex items-center">
+            {desktop ? (
+              <button
+                type="button"
+                disabled={!accountView.canOpen || accountView.phase !== "waiting_browser"}
+                onClick={() => void ipc.noexpSignInOpen(accountView.loginId).catch((err) => { logWarn("account", "topnav_reopen_failed", err); openTool("settings"); })}
+                className={cn("inline-flex items-center gap-1.5 h-full px-2.5 text-neutral-700 hover:text-neutral-900 hover:bg-black/5 dark:text-ink-secondary dark:hover:text-ink-primary dark:hover:bg-subtle disabled:opacity-60 duration-fast", PRESS_TRANSITION)}
+              >
+                <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />
+                <span>{t("account.authorize")}</span>
+              </button>
+            ) : accountView.authorizeUrl ? (
+              <a
+                href={accountView.authorizeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn("inline-flex items-center gap-1.5 h-full px-2.5 text-neutral-700 hover:text-neutral-900 hover:bg-black/5 dark:text-ink-secondary dark:hover:text-ink-primary dark:hover:bg-subtle duration-fast", PRESS_TRANSITION)}
+              >
+                <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />
+                <span>{t("account.authorize")}</span>
+              </a>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 h-full px-2.5 text-neutral-700 dark:text-ink-secondary">
+                <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />
+                <span>{t(SIGN_IN_PHASE_KEYS[accountView.phase])}</span>
+              </span>
+            )}
+            <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />
+            <button
+              type="button"
+              disabled={Boolean(account.busy) || accountView.phase === "setting_up" || !account.cancel}
+              onClick={() => void account.cancel?.()}
+              className={cn(topUpClass, "disabled:opacity-50")}
+            >
+              {t("account.cancel")}
+            </button>
           </div>
         )}
 

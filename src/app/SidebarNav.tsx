@@ -4,7 +4,7 @@
  * 核心不变量/约束：菜单内联展开避免滚动裁剪；支持方向键循环导航与 `Escape` 焦点归还；底部不暴露原始 `127.0.0.1` 调试端口；零 `as` 断言。
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronRight, Languages, MoreHorizontal, PanelLeft, PanelRight, RotateCcw, User } from "lucide-react";
+import { ChevronRight, Languages, Loader2, MoreHorizontal, PanelLeft, PanelRight, RotateCcw, User } from "lucide-react";
 import { LOCALE_OPTIONS, useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { isTauriRuntime } from "@/core/transport";
@@ -21,6 +21,13 @@ export interface SidebarAccountSummary {
   email?: string | null;
   balanceLabel?: string | null;
   signedIn: boolean;
+  canSignIn?: boolean;
+  signingIn?: boolean;
+  busy?: boolean;
+  registerUrl?: string | null;
+  onSignIn?: () => void;
+  onCancelSignIn?: () => void;
+  onRegister?: () => void;
 }
 
 interface SidebarFooterProps extends SidebarNavProps {
@@ -164,7 +171,11 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
 export function SidebarFooter({ beforeOpen, accountSummary }: SidebarFooterProps) {
   const { t, locale } = useI18n();
   const activeDrawer = useLayoutStore((s) => s.activeDrawer ?? s.activePage);
+  const desktop = isTauriRuntime();
   const signedIn = Boolean(accountSummary?.signedIn);
+  const canDirectSignIn = Boolean(!signedIn && accountSummary?.canSignIn && accountSummary?.onSignIn);
+  const signingIn = Boolean(canDirectSignIn && accountSummary?.signingIn);
+  const busy = Boolean(accountSummary?.busy);
   const email = accountSummary?.email?.trim() || null;
   const balanceLabel = accountSummary?.balanceLabel?.trim() || null;
   const initial = signedIn && email ? email.charAt(0).toUpperCase() : null;
@@ -173,34 +184,93 @@ export function SidebarFooter({ beforeOpen, accountSummary }: SidebarFooterProps
     : tr(locale, "Sign in", "登录 NOEXP", "登入 NOEXP");
   const secondaryLabel = signedIn
     ? (balanceLabel ?? tr(locale, "NOEXP Account", "NOEXP 账号", "NOEXP 帳號"))
-    : (isTauriRuntime()
+    : (desktop
       ? t("nav.runsInDesktop")
       : tr(locale, "Connect account & balance", "连接账号与实时余额", "連結帳號與即時餘額"));
 
   return (
-    <div className="shrink-0 flex items-center gap-2.5 border-t border-hairline/70 px-3 py-2.5 bg-sidebar">
-      <button
-        type="button"
-        data-testid="sidebar-account-summary"
-        onClick={() => { beforeOpen(); toggleTool("settings"); }}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-0.5 text-left hover:bg-sidebar-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
-      >
-        <span
-          className={cn(
-            "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold",
-            signedIn
-              ? "bg-[#1f1f1f] text-white dark:bg-primary dark:text-primary-ink"
-              : "border border-[#e5e2dc] dark:border-hairline bg-surface text-neutral-600 dark:text-ink-sidebar-active",
-          )}
-          aria-hidden="true"
+    <div className="shrink-0 flex items-center gap-2 border-t border-hairline/70 px-3 py-2.5 bg-sidebar">
+      {signingIn ? (
+        <div
+          data-testid="sidebar-account-summary"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-0.5 text-left"
         >
-          {initial ?? <User className="h-3.5 w-3.5" strokeWidth={1.6} />}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-ink-sidebar-active">{primaryLabel}</span>
-          <span className="block truncate text-[11px] text-ink-muted tabular-nums" title={secondaryLabel}>{secondaryLabel}</span>
-        </span>
-      </button>
+          <span
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[#e5e2dc] dark:border-hairline bg-surface text-neutral-600 dark:text-ink-sidebar-active"
+            aria-hidden="true"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.6} />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink-sidebar-active">
+            {tr(locale, "Waiting for browser…", "等待浏览器授权…", "等待瀏覽器授權…")}
+          </span>
+          {accountSummary?.onCancelSignIn && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => accountSummary.onCancelSignIn?.()}
+              className="shrink-0 h-6 px-2 rounded-md border border-hairline bg-surface text-[11px] font-medium text-ink-secondary hover:bg-sidebar-hover hover:text-ink-primary disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
+            >
+              {t("account.cancel")}
+            </button>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          data-testid="sidebar-account-summary"
+          disabled={canDirectSignIn && busy}
+          onClick={() => {
+            if (canDirectSignIn) {
+              accountSummary?.onSignIn?.();
+            } else {
+              beforeOpen();
+              toggleTool("settings");
+            }
+          }}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-0.5 text-left hover:bg-sidebar-hover disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
+        >
+          <span
+            className={cn(
+              "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold",
+              signedIn
+                ? "bg-[#1f1f1f] text-white dark:bg-primary dark:text-primary-ink"
+                : "border border-[#e5e2dc] dark:border-hairline bg-surface text-neutral-600 dark:text-ink-sidebar-active",
+            )}
+            aria-hidden="true"
+          >
+            {canDirectSignIn && busy
+              ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.6} />
+              : (initial ?? <User className="h-3.5 w-3.5" strokeWidth={1.6} />)}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-medium text-ink-sidebar-active">{primaryLabel}</span>
+            <span className="block truncate text-[11px] text-ink-muted tabular-nums" title={secondaryLabel}>{secondaryLabel}</span>
+          </span>
+        </button>
+      )}
+      {canDirectSignIn && !signingIn && accountSummary?.registerUrl && (
+        desktop ? (
+          <button
+            type="button"
+            data-testid="sidebar-register-btn"
+            onClick={() => { beforeOpen(); accountSummary.onRegister?.(); }}
+            className="shrink-0 h-6 px-2 rounded-md border border-hairline bg-surface text-[11px] font-medium text-ink-secondary hover:bg-sidebar-hover hover:text-ink-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
+          >
+            {t("account.register")}
+          </button>
+        ) : (
+          <a
+            data-testid="sidebar-register-btn"
+            href={accountSummary.registerUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 inline-flex items-center h-6 px-2 rounded-md border border-hairline bg-surface text-[11px] font-medium text-ink-secondary hover:bg-sidebar-hover hover:text-ink-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
+          >
+            {t("account.register")}
+          </a>
+        )
+      )}
       {SIDEBAR_FOOTER_TOOLS.map((tool) => (
         <tool.button key={tool.id} tool={tool} active={activeDrawer === tool.id} tooltipSide="top"
           onClick={() => { beforeOpen(); toggleTool(tool.id); }} />

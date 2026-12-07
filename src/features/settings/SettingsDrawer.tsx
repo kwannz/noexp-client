@@ -258,106 +258,13 @@ export function SettingsDrawer({
 
         {draftMemoryFailed && <p role="alert" className="text-sm text-accent-rose">{t("settings.draftMemoryFailed")}</p>}
 
-        <div className="rounded-lg bg-elevated/60 border border-hairline p-3 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[12.5px] font-medium text-ink-primary">{t("settings.appearance")}</div>
-              <div className="text-[11px] text-ink-muted">{t("settings.appearanceDesc")}</div>
-            </div>
-            <SegmentedControl size="xs" value={theme} onChange={onThemeChange} options={[
-              { value: "system", label: t("settings.theme.system"), icon: <Monitor className="h-3 w-3" strokeWidth={1.5} /> },
-              { value: "light", label: t("settings.theme.light"), icon: <Sun className="h-3 w-3" strokeWidth={1.5} /> },
-              { value: "dark", label: t("settings.theme.dark"), icon: <Moon className="h-3 w-3" strokeWidth={1.5} /> },
-            ]} />
-          </div>
-
-          {onThemePresetChange && (
-            <div className="pt-2.5 border-t border-hairline space-y-2">
-              <div>
-                <div className="text-[12px] font-medium text-ink-primary">{t("settings.themePreset")}</div>
-                <div className="text-[11px] text-ink-muted">{t("settings.themePresetDesc")}</div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label={t("settings.themePreset")}>
-                {THEME_PRESETS.map((presetId) => {
-                  const selected = themePreset === presetId;
-                  return (
-                    <button key={presetId} type="button" role="radio" aria-checked={selected} data-testid={`theme-preset-${presetId}`}
-                      onClick={() => onThemePresetChange(presetId)}
-                      className={cn(
-                        "flex flex-col items-start text-left rounded-[6px] border p-2.5 duration-fast active:scale-[0.98]",
-                        PRESS_TRANSITION,
-                        selected ? "bg-surface border-accent-warm/60 ring-1 ring-accent-warm/25" : "bg-canvas/70 border-hairline hover:bg-surface hover:border-strong",
-                      )}>
-                      <div className="flex items-center justify-between w-full mb-1.5">
-                        <span className="inline-flex items-center gap-1">
-                          {PRESET_SWATCHES[presetId].map((hex) => (
-                            <span key={hex} className="h-3 w-3 rounded-full border border-hairline" style={{ backgroundColor: hex }} />
-                          ))}
-                        </span>
-                        {selected && <Check className="h-3 w-3 text-accent-warm shrink-0" strokeWidth={2} />}
-                      </div>
-                      <div className="text-[11.5px] font-medium text-ink-primary leading-tight">{t(`settings.preset.${presetId}`)}</div>
-                      <div className="text-[10px] text-ink-muted leading-snug mt-0.5 line-clamp-2">{t(`settings.preset.${presetId}Desc`)}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {draft.gatewayMigrationNotice && <p role="status" className="rounded-lg border border-hairline p-3 text-sm text-ink-secondary">{t("settings.gatewayMigrated")}</p>}
-
-        <div className="rounded-xl bg-elevated/70 border border-hairline p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] uppercase tracking-wider text-ink-muted">{t("settings.gatewayUrl")}</span>
-              <Badge variant="cool" className="text-[9.5px] font-mono">
-                {t(isNativeTauri ? "settings.transportTauri" : "settings.transportWeb")}
-              </Badge>
-              {draft.gatewayGray && (
-                <Badge variant="warm" data-testid="gray-build-badge" aria-label={t("nav.grayAria", { host: new URL(draft.gatewayBaseUrl).host })} className="text-[9.5px]">
-                  {t("nav.grayBadge")}
-                </Badge>
-              )}
-            </div>
-            <div className="font-mono text-[13px] font-medium text-ink-primary truncate mt-1">{draft.gatewayBaseUrl}</div>
-          </div>
-          <Button variant="outline" size="sm" disabled={testing || (!draft.hasApiKey && !draft.apiKey.trim())} onClick={() => void handleTest()}>
-            {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-cool" /> : <Wifi className="h-3.5 w-3.5 text-accent-emerald" />}
-            {t("settings.test")}
-          </Button>
-        </div>
-
-        {testResult && (
-          <div className={cn(
-            "rounded-xl border px-3.5 py-2.5 text-[12px] flex items-start gap-2 animate-surface-enter",
-            testResult.ok ? "bg-[var(--accent-emerald-soft)] border-accent-emerald/35 text-ink-primary" : "bg-[var(--accent-rose-soft)] border-accent-rose/35 text-accent-rose",
-          )}>
-            {testResult.ok ? <CheckCircle2 className="h-4 w-4 text-accent-emerald shrink-0 mt-0.5" /> : <AlertCircle className="h-4 w-4 text-accent-rose shrink-0 mt-0.5" />}
-            <div className="min-w-0">
-              {testResult.ok ? (
-                <span>
-                  {t("settings.testSuccessBeforeLatency")}
-                  <strong className="font-mono tabular-nums">{testResult.latencyMs}ms</strong>
-                  {t("settings.testSuccessBetween")}
-                  <strong className="font-mono tabular-nums">{testResult.modelCount}</strong>
-                  {t(testResult.modelCount === 1 ? "settings.testSuccessAfterOne" : "settings.testSuccessAfterOther")}
-                </span>
-              ) : (
-                <span className="break-words">{describeErrorSummary(testResult.error, t)}</span>
-              )}
-            </div>
-          </div>
-        )}
-
         <AccountSection account={account} desktop={isNativeTauri} settingsBusy={saving}
           keyDraftDirty={Boolean(config && (draft.apiKey !== config.apiKey || draft.hasApiKey !== config.hasApiKey))} />
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
-              <KeyRound className="h-3.5 w-3.5 text-accent-warm" />{t("settings.apiKey")}
+              <KeyRound className="h-3.5 w-3.5 text-ink-secondary" />{t("settings.apiKey")}
             </label>
             <div className="flex items-center gap-1">
               {draft.hasApiKey && (
@@ -389,12 +296,57 @@ export function SettingsDrawer({
           <input ref={apiKeyInputRef} disabled={account.credentialsBusy || saving} type={showKey ? "text" : "password"}
             value={draft.apiKey} onChange={(e) => patchDraft({ apiKey: e.target.value })}
             placeholder={t(draft.hasApiKey && !draft.apiKey ? "settings.keyReplacePlaceholder" : "settings.apiKeyPlaceholder")}
-            className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 transition-colors" />
+            className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong transition-colors" />
           {saveError && <SaveErrorNotice error={saveError.error} />}
           <p className="text-[11px] text-ink-muted flex items-start gap-1.5">
             <Shield className="h-3.5 w-3.5 shrink-0 mt-0.5" /><span>{t("settings.localCredentialStorage")}</span>
           </p>
         </div>
+
+        {draft.gatewayMigrationNotice && <p role="status" className="rounded-lg border border-hairline p-3 text-sm text-ink-secondary">{t("settings.gatewayMigrated")}</p>}
+
+        <div className="rounded-xl bg-elevated/70 border border-hairline px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] uppercase tracking-wider text-ink-muted">{t("settings.gatewayUrl")}</span>
+              <Badge variant="cool" className="text-[9.5px] font-mono">
+                {t(isNativeTauri ? "settings.transportTauri" : "settings.transportWeb")}
+              </Badge>
+              {draft.gatewayGray && (
+                <Badge variant="warm" data-testid="gray-build-badge" aria-label={t("nav.grayAria", { host: new URL(draft.gatewayBaseUrl).host })} className="text-[9.5px]">
+                  {t("nav.grayBadge")}
+                </Badge>
+              )}
+            </div>
+            <div className="font-mono text-[12.5px] font-medium text-ink-primary truncate mt-0.5">{draft.gatewayBaseUrl}</div>
+          </div>
+          <Button variant="outline" size="sm" disabled={testing || (!draft.hasApiKey && !draft.apiKey.trim())} onClick={() => void handleTest()}>
+            {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-cool" /> : <Wifi className="h-3.5 w-3.5 text-accent-emerald" />}
+            {t("settings.test")}
+          </Button>
+        </div>
+
+        {testResult && (
+          <div className={cn(
+            "rounded-xl border px-3.5 py-2.5 text-[12px] flex items-start gap-2 animate-surface-enter",
+            testResult.ok ? "bg-[var(--accent-emerald-soft)] border-accent-emerald/35 text-ink-primary" : "bg-[var(--accent-rose-soft)] border-accent-rose/35 text-accent-rose",
+          )}>
+            {testResult.ok ? <CheckCircle2 className="h-4 w-4 text-accent-emerald shrink-0 mt-0.5" /> : <AlertCircle className="h-4 w-4 text-accent-rose shrink-0 mt-0.5" />}
+            <div className="min-w-0">
+              {testResult.ok ? (
+                <span>
+                  {t("settings.testSuccessBeforeLatency")}
+                  <strong className="font-mono tabular-nums">{testResult.latencyMs}ms</strong>
+                  {t("settings.testSuccessBetween")}
+                  <strong className="font-mono tabular-nums">{testResult.modelCount}</strong>
+                  {t(testResult.modelCount === 1 ? "settings.testSuccessAfterOne" : "settings.testSuccessAfterOther")}
+                </span>
+              ) : (
+                <span className="break-words">{describeErrorSummary(testResult.error, t)}</span>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
@@ -402,7 +354,7 @@ export function SettingsDrawer({
             <Button variant="outline" size="xs"
               disabled={account.credentialsBusy || saving || isSyncingModels || (!draft.hasApiKey && !draft.apiKey.trim())}
               onClick={() => void handleSyncClick()}>
-              <RefreshCw className={cn("h-3 w-3 text-accent-warm", isSyncingModels && "animate-spin")} />
+              <RefreshCw className={cn("h-3 w-3 text-ink-secondary", isSyncingModels && "animate-spin")} />
               {t(isSyncingModels ? "settings.syncing" : "settings.syncModels")}
             </Button>
           </div>
@@ -428,11 +380,56 @@ export function SettingsDrawer({
               </span>
             </div>
           ) : modelCatalogStatus === "unconfigured" ? (
-            <p className="text-[11px] text-accent-warm">{t("models.unconfiguredTitle")} · {t("models.unconfiguredDesc")}</p>
+            <p className="text-[11px] text-ink-secondary">{t("models.unconfiguredTitle")} · {t("models.unconfiguredDesc")}</p>
           ) : null)}
         </div>
 
         <ModelRoutingSection draft={draft} model={models.find((model) => model.id === draft.defaultModel)} onChange={patchDraft} />
+
+        <div className="rounded-lg bg-elevated/60 border border-hairline p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[12.5px] font-medium text-ink-primary">{t("settings.appearance")}</div>
+              <div className="text-[11px] text-ink-muted">{t("settings.appearanceDesc")}</div>
+            </div>
+            <SegmentedControl size="xs" value={theme} onChange={onThemeChange} options={[
+              { value: "system", label: t("settings.theme.system"), icon: <Monitor className="h-3 w-3" strokeWidth={1.5} /> },
+              { value: "light", label: t("settings.theme.light"), icon: <Sun className="h-3 w-3" strokeWidth={1.5} /> },
+              { value: "dark", label: t("settings.theme.dark"), icon: <Moon className="h-3 w-3" strokeWidth={1.5} /> },
+            ]} />
+          </div>
+
+          {onThemePresetChange && (
+            <div className="pt-2 border-t border-hairline space-y-1.5">
+              <div className="text-[11.5px] font-medium text-ink-secondary">{t("settings.themePreset")}</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5" role="radiogroup" aria-label={t("settings.themePreset")}>
+                {THEME_PRESETS.map((presetId) => {
+                  const selected = themePreset === presetId;
+                  return (
+                    <button key={presetId} type="button" role="radio" aria-checked={selected} data-testid={`theme-preset-${presetId}`}
+                      title={t(`settings.preset.${presetId}Desc`)}
+                      onClick={() => onThemePresetChange(presetId)}
+                      className={cn(
+                        "flex flex-col items-start text-left rounded-[6px] border p-2 duration-fast active:scale-[0.98]",
+                        PRESS_TRANSITION,
+                        selected ? "bg-surface border-primary ring-1 ring-primary/20" : "bg-canvas/70 border-hairline hover:bg-surface hover:border-strong",
+                      )}>
+                      <div className="flex items-center justify-between w-full mb-1">
+                        <span className="inline-flex items-center gap-1">
+                          {PRESET_SWATCHES[presetId].map((hex) => (
+                            <span key={hex} className="h-2.5 w-2.5 rounded-full border border-hairline" style={{ backgroundColor: hex }} />
+                          ))}
+                        </span>
+                        {selected && <Check className="h-3 w-3 text-ink-primary shrink-0" strokeWidth={2} />}
+                      </div>
+                      <div className="text-[11px] font-medium text-ink-primary leading-tight truncate w-full">{t(`settings.preset.${presetId}`)}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="space-y-1.5">
           <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
@@ -441,7 +438,7 @@ export function SettingsDrawer({
           <p className="text-[11.5px] text-ink-muted">{t("settings.customInstructionsDesc")}</p>
           <textarea rows={4} value={draft.globalUserRules} onChange={(e) => patchDraft({ globalUserRules: e.target.value })}
             placeholder={t("settings.customInstructionsPlaceholder")}
-            className="w-full p-3 rounded-lg bg-elevated border border-hairline text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 resize-y transition-colors" />
+            className="w-full p-3 rounded-lg bg-elevated border border-hairline text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong resize-y transition-colors" />
         </div>
 
         <CompactionSection settings={draft.compaction} />
@@ -465,7 +462,7 @@ export function SettingsDrawer({
             </div>
             <input type="number" min={0} max={5} value={draft.maxSelfHealRetries}
               onChange={(e) => patchDraft({ maxSelfHealRetries: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })}
-              className="w-16 text-right font-mono tabular-nums h-8 px-2 rounded-lg bg-canvas border border-hairline text-[13px] text-ink-primary focus:outline-none focus:border-accent-warm/60" />
+              className="w-16 text-right font-mono tabular-nums h-8 px-2 rounded-lg bg-canvas border border-hairline text-[13px] text-ink-primary focus:outline-none focus:border-strong" />
           </div>
         </details>
 

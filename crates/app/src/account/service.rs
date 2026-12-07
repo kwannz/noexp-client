@@ -221,6 +221,7 @@ impl AccountService {
         }
         let login_id = Uuid::new_v4().to_string();
         emit(sink.as_ref(), &login_id, SignInPhase::Opening, None);
+        drivers::refresh_system_proxy();
         let prepared = self.prepare(&login_id, generation, device_name).await;
         let (flow, listener, authorize_url) = match prepared {
             Ok(prepared) => prepared,
@@ -365,6 +366,7 @@ impl AccountService {
             active.authorize_url.take();
         }
         emit(sink, &flow.login_id, SignInPhase::Exchanging, None);
+        drivers::refresh_system_proxy();
         // Finish an exchange already sent to the gateway. If cancelled, revoke the returned
         // grant rather than abandoning a token response and leaving an invisible live login.
         let exchanged = self

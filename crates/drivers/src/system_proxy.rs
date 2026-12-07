@@ -1,12 +1,106 @@
-//! 职责：在 macOS 桌面端启动早期从系统代理设置（`scutil --proxy`）向当前进程注入标准代理环境变量。
-//! 边界与依赖：归属 `crates/drivers`，仅通过 `crate::process::run_blocking` 执行 `/usr/sbin/scutil`，供 `desktop` 壳层经 `app` 调用。
-//! 核心不变量/约束：测试模式（`NOEXP_TEST_MODE`）及用户已显式配置任一代理变量时跳过；过滤 `ExceptionsList` 中的 `198.18.0.0/15` 避免 Fake-IP 旁路冲突。
+//! 职责：在 macOS 桌面端启动早期及运行期从系统代理设置（`scutil --proxy`）动态同步当前进程的标准代理环境变量。
+//! 边界与依赖：归属 `crates/drivers`，仅通过 `crate::process::run_blocking` 执行 `/usr/sbin/scutil`，供 `desktop` 壳层与 `app` 调用。
+//! 核心不变量/约束：测试模式（`NOEXP_TEST_MODE`）及用户启动前已显式配置任一代理变量时永不改写；仅移除由本模块注入且已关闭的代理变量；过滤 `ExceptionsList` 中的 `198.18.0.0/15` 避免 Fake-IP 旁路冲突。
 
+#[cfg(any(target_os = "macos", test))]
+use std::collections::HashSet;
 #[cfg(target_os = "macos")]
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+#[cfg(target_os = "macos")]
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 use crate::process::{self, ProcessSpec};
+
+#[cfg(target_os = "macos")]
+const REFRESH_THROTTLE: Duration = Duration::from_secs(2);
+
+#[cfg(target_os = "macos")]
+const USER_PROXY_ENV_KEYS: &[&str] = &[
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Default)]
+struct ProxyHydrationState {
+    initialized: bool,
+    #[cfg(target_os = "macos")]
+    last_checked: Option<Instant>,
+    user_supplied_proxy: bool,
+    hydrated_keys: HashSet<&'static str>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct EnvTransition {
+    set: Vec<(&'static str, String)>,
+    remove: Vec<&'static str>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl ProxyHydrationState {
+    fn initialize(&mut self, has_user_proxy: bool) {
+        if self.initialized {
+            return;
+        }
+        self.initialized = true;
+        self.user_supplied_proxy = has_user_proxy;
+    }
+
+    fn compute_transition(
+        &mut self,
+        parsed: &ParsedSystemProxy,
+        has_existing_no_proxy: bool,
+    ) -> EnvTransition {
+        if self.user_supplied_proxy {
+            return EnvTransition::default();
+        }
+
+        let mut transition = EnvTransition::default();
+        for (key, value) in [
+            ("HTTP_PROXY", parsed.http_proxy.as_deref()),
+            ("HTTPS_PROXY", parsed.https_proxy.as_deref()),
+            ("ALL_PROXY", parsed.all_proxy.as_deref()),
+        ] {
+            match value {
+                Some(val) => {
+                    self.hydrated_keys.insert(key);
+                    transition.set.push((key, val.to_owned()));
+                }
+                None => {
+                    if self.hydrated_keys.remove(key) {
+                        transition.remove.push(key);
+                    }
+                }
+            }
+        }
+
+        let any_proxy_active = parsed.http_proxy.is_some()
+            || parsed.https_proxy.is_some()
+            || parsed.all_proxy.is_some();
+        if any_proxy_active && !parsed.no_proxy.is_empty() {
+            if self.hydrated_keys.contains("NO_PROXY") || !has_existing_no_proxy {
+                self.hydrated_keys.insert("NO_PROXY");
+                transition.set.push(("NO_PROXY", parsed.no_proxy.join(",")));
+            }
+        } else if self.hydrated_keys.remove("NO_PROXY") {
+            transition.remove.push("NO_PROXY");
+        }
+
+        transition
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hydration_state() -> &'static Mutex<ProxyHydrationState> {
+    static STATE: OnceLock<Mutex<ProxyHydrationState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(ProxyHydrationState::default()))
+}
 
 #[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -23,33 +117,51 @@ struct ParsedSystemProxy {
 /// Must be called once at desktop startup before `AppContext` / `HttpModelClient` is created.
 pub fn hydrate_system_proxy() {
     #[cfg(target_os = "macos")]
-    hydrate_macos_system_proxy();
+    sync_macos_system_proxy(true);
+}
+
+/// Refreshes process-level proxy env vars from macOS `scutil --proxy` (throttled to at most once
+/// every 2 seconds outside `TEST_MODE`). Preserves any user-supplied proxy env vars that were
+/// already present before initial hydration, and removes previously hydrated env vars when the
+/// corresponding macOS system proxy is turned off.
+pub fn refresh_system_proxy() {
+    #[cfg(target_os = "macos")]
+    sync_macos_system_proxy(false);
 }
 
 #[cfg(target_os = "macos")]
-fn hydrate_macos_system_proxy() {
+fn sync_macos_system_proxy(force: bool) {
     match kernel::env::TEST_MODE.get() {
         Ok(true) => return,
         Ok(false) => {}
         Err(err) => {
             tracing::warn!(
                 error = %err,
-                "Failed to read TEST_MODE; skipping macOS system proxy hydration"
+                "Failed to read TEST_MODE; skipping macOS system proxy synchronization"
             );
             return;
         }
     }
 
-    if has_any_non_empty_env(&[
-        "HTTP_PROXY",
-        "http_proxy",
-        "HTTPS_PROXY",
-        "https_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ]) {
+    let mut state = hydration_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !state.initialized {
+        state.initialize(has_any_non_empty_env(USER_PROXY_ENV_KEYS));
+    }
+    if state.user_supplied_proxy {
         return;
     }
+
+    let now = Instant::now();
+    if !force
+        && state
+            .last_checked
+            .is_some_and(|checked| now.saturating_duration_since(checked) < REFRESH_THROTTLE)
+    {
+        return;
+    }
+    state.last_checked = Some(now);
 
     let spec = ProcessSpec::new("/usr/sbin/scutil").arg("--proxy");
     let raw_output = match process::run_blocking(spec, Some(Duration::from_secs(2))) {
@@ -91,30 +203,29 @@ fn hydrate_macos_system_proxy() {
     };
 
     let parsed = parse_scutil_proxy(&text);
-    let mut hydrated = false;
-    if let Some(ref http) = parsed.http_proxy {
-        std::env::set_var("HTTP_PROXY", http);
-        hydrated = true;
+    let has_existing_no_proxy = has_any_non_empty_env(&["NO_PROXY", "no_proxy"]);
+    let transition = state.compute_transition(&parsed, has_existing_no_proxy);
+
+    let mut changed = false;
+    for (key, value) in &transition.set {
+        if std::env::var(key).ok().as_deref() != Some(value.as_str()) {
+            std::env::set_var(key, value);
+            changed = true;
+        }
     }
-    if let Some(ref https) = parsed.https_proxy {
-        std::env::set_var("HTTPS_PROXY", https);
-        hydrated = true;
+    for key in &transition.remove {
+        std::env::remove_var(key);
+        changed = true;
     }
-    if let Some(ref all) = parsed.all_proxy {
-        std::env::set_var("ALL_PROXY", all);
-        hydrated = true;
-    }
-    if hydrated && !parsed.no_proxy.is_empty() && !has_any_non_empty_env(&["NO_PROXY", "no_proxy"])
-    {
-        std::env::set_var("NO_PROXY", parsed.no_proxy.join(","));
-    }
-    if hydrated {
+
+    if changed {
         tracing::info!(
             has_http = parsed.http_proxy.is_some(),
             has_https = parsed.https_proxy.is_some(),
             has_all = parsed.all_proxy.is_some(),
+            removed_keys = transition.remove.len(),
             no_proxy_entries = parsed.no_proxy.len(),
-            "Hydrated process proxy environment from macOS system proxy settings"
+            "Synchronized process proxy environment from macOS system proxy settings"
         );
     }
 }
@@ -317,5 +428,104 @@ mod tests {
         assert_eq!(parsed.http_proxy, None);
         assert_eq!(parsed.https_proxy, None);
         assert_eq!(parsed.all_proxy, None);
+    }
+
+    #[test]
+    fn state_transition_handles_turn_on_port_change_and_turn_off() {
+        let mut state = ProxyHydrationState::default();
+        state.initialize(false);
+
+        // Turn on HTTP + HTTPS + NO_PROXY
+        let on = ParsedSystemProxy {
+            http_proxy: Some("http://127.0.0.1:7890".into()),
+            https_proxy: Some("http://127.0.0.1:7890".into()),
+            all_proxy: None,
+            no_proxy: vec![".local".into(), "localhost".into()],
+        };
+        let t1 = state.compute_transition(&on, false);
+        assert_eq!(
+            t1.set,
+            vec![
+                ("HTTP_PROXY", "http://127.0.0.1:7890".to_string()),
+                ("HTTPS_PROXY", "http://127.0.0.1:7890".to_string()),
+                ("NO_PROXY", ".local,localhost".to_string()),
+            ]
+        );
+        assert!(t1.remove.is_empty());
+
+        // Port change + enable SOCKS5 while NO_PROXY is now present from our own hydration
+        let changed = ParsedSystemProxy {
+            http_proxy: Some("http://127.0.0.1:1082".into()),
+            https_proxy: Some("http://127.0.0.1:1082".into()),
+            all_proxy: Some("socks5://127.0.0.1:1083".into()),
+            no_proxy: vec![".local".into(), "10.0.0.0/8".into()],
+        };
+        let t2 = state.compute_transition(&changed, true);
+        assert_eq!(
+            t2.set,
+            vec![
+                ("HTTP_PROXY", "http://127.0.0.1:1082".to_string()),
+                ("HTTPS_PROXY", "http://127.0.0.1:1082".to_string()),
+                ("ALL_PROXY", "socks5://127.0.0.1:1083".to_string()),
+                ("NO_PROXY", ".local,10.0.0.0/8".to_string()),
+            ]
+        );
+        assert!(t2.remove.is_empty());
+
+        // Turn off all proxies (even if scutil still reports ExceptionsList)
+        let off = ParsedSystemProxy {
+            http_proxy: None,
+            https_proxy: None,
+            all_proxy: None,
+            no_proxy: vec![".local".into()],
+        };
+        let t3 = state.compute_transition(&off, true);
+        assert!(t3.set.is_empty());
+        assert_eq!(
+            t3.remove,
+            vec!["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]
+        );
+
+        // Second refresh while still off is a no-op
+        let t4 = state.compute_transition(&off, false);
+        assert_eq!(t4, EnvTransition::default());
+    }
+
+    #[test]
+    fn state_transition_preserves_user_supplied_proxy_and_no_proxy() {
+        let mut user_state = ProxyHydrationState::default();
+        user_state.initialize(true);
+        let parsed = ParsedSystemProxy {
+            http_proxy: Some("http://127.0.0.1:7890".into()),
+            https_proxy: Some("http://127.0.0.1:7890".into()),
+            all_proxy: Some("socks5://127.0.0.1:7891".into()),
+            no_proxy: vec![".local".into()],
+        };
+        assert_eq!(
+            user_state.compute_transition(&parsed, false),
+            EnvTransition::default()
+        );
+        assert_eq!(
+            user_state.compute_transition(&ParsedSystemProxy::default(), true),
+            EnvTransition::default()
+        );
+
+        // User had NO_PROXY set (without HTTP_PROXY): proxy keys are managed, NO_PROXY untouched.
+        let mut no_proxy_user_state = ProxyHydrationState::default();
+        no_proxy_user_state.initialize(false);
+        let t_on = no_proxy_user_state.compute_transition(&parsed, true);
+        assert_eq!(
+            t_on.set,
+            vec![
+                ("HTTP_PROXY", "http://127.0.0.1:7890".to_string()),
+                ("HTTPS_PROXY", "http://127.0.0.1:7890".to_string()),
+                ("ALL_PROXY", "socks5://127.0.0.1:7891".to_string()),
+            ]
+        );
+        assert!(t_on.remove.is_empty());
+
+        let t_off = no_proxy_user_state.compute_transition(&ParsedSystemProxy::default(), true);
+        assert!(t_off.set.is_empty());
+        assert_eq!(t_off.remove, vec!["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]);
     }
 }

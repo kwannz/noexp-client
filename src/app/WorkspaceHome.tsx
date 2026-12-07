@@ -119,12 +119,17 @@ export function WorkspaceHomeActions({
   const usageUrl = account.status?.pages.usage ?? null;
 
   const [authUi, setAuthUi] = useState({ copied: false, opening: false });
+  const [registerOpened, setRegisterOpened] = useState(false);
   const [keyUi, setKeyUi] = useState<{ value: string; saving: boolean; error: string | null }>({ value: "", saving: false, error: null });
   const [recipe, setRecipe] = useState<{ open: boolean; text: string; busy: boolean; error: string | null }>({ open: false, text: "", busy: false, error: null });
   const [readinessCollapsed, setReadinessCollapsed] = useState(() => readStoredFlag(READINESS_COLLAPSED_KEY));
   const [cardsHidden, setCardsHidden] = useState(() => readStoredFlag(CARDS_HIDDEN_KEY));
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualKeyDetailsRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    if (view.kind !== "signed_out") setRegisterOpened(false);
+  }, [view.kind]);
 
   useEffect(() => {
     if (config?.hasApiKey && manualKeyDetailsRef.current) {
@@ -282,11 +287,11 @@ export function WorkspaceHomeActions({
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {registerUrl && (desktop ? (
-                <Button size="sm" variant="outline" data-testid="home-register-btn" className="rounded-full" onClick={() => void ipc.openNoexpPage("register").catch((err) => showToast(err, "error"))}>
+                <Button size="sm" variant="outline" data-testid="home-register-btn" className="rounded-full" onClick={() => { setRegisterOpened(true); void ipc.openNoexpPage("register").catch((err) => showToast(err, "error")); }}>
                   {t("account.register")}
                 </Button>
               ) : (
-                <a data-testid="home-register-btn" href={registerUrl} target="_blank" rel="noopener noreferrer" className={LINK_BUTTON}>
+                <a data-testid="home-register-btn" href={registerUrl} target="_blank" rel="noopener noreferrer" onClick={() => setRegisterOpened(true)} className={LINK_BUTTON}>
                   {t("account.register")}
                 </a>
               ))}
@@ -295,6 +300,16 @@ export function WorkspaceHomeActions({
               </button>
             </div>
           </div>
+          {registerOpened && (
+            <p data-testid="home-register-followup" role="status" aria-live="polite" className="text-xs text-ink-secondary bg-subtle/60 rounded-lg px-2.5 py-1.5">
+              {tr(
+                locale,
+                'Registration page opened in your browser. Once registered, click "Sign in with NOEXP" above to bind this device.',
+                "已在浏览器打开注册页。完成注册后，点击上方「使用 NOEXP 一键登录」即可自动授权绑定本机。",
+                "已在瀏覽器開啟註冊頁。完成註冊後，點擊上方「使用 NOEXP 一鍵登入」即可自動授權綁定本機。",
+              )}
+            </p>
+          )}
           <details ref={manualKeyDetailsRef} data-testid="home-manual-key-disclosure" className="pt-1.5 border-t border-hairline/60 text-xs">
             <summary className="cursor-pointer select-none text-ink-muted hover:text-ink-secondary list-none inline-flex items-center gap-1.5">
               <KeyRound className="h-3 w-3" /><span>{t("account.manualKeyDisclosure")}</span>
@@ -471,36 +486,33 @@ export function WorkspaceHomeActions({
       )}
 
       {!cardsHidden && (
-        <>
-          <div className="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-3 max-sm:grid-cols-1">
-            {points.map((point) => (
-              <article
-                key={point.id}
-                data-home-start={point.id}
-                className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e8e5df] dark:border-hairline bg-surface hover:border-[#d5d0c7] dark:hover:border-strong hover:shadow-card-hover transition-[border-color,box-shadow] duration-base"
-              >
-                <div aria-hidden="true" className="flex h-16 items-center justify-center gap-2 bg-[#f6f5f2] dark:bg-sidebar-active/60">
-                  {point.steps.map((Step, index) => (
-                    <span key={index} className="flex items-center gap-2">
-                      {index > 0 && <ArrowRight className="h-3 w-3 text-ink-muted" strokeWidth={1.5} />}
-                      <span className="grid h-7 w-7 place-items-center rounded-lg border border-[#e8e5df] dark:border-hairline bg-surface text-neutral-600 dark:text-ink-secondary">
-                        <Step className="h-3.5 w-3.5" strokeWidth={1.6} />
-                      </span>
+        <div className="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-3 max-sm:grid-cols-1">
+          {points.map((point) => (
+            <article
+              key={point.id}
+              data-home-start={point.id}
+              className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e8e5df] dark:border-hairline bg-surface hover:border-[#d5d0c7] dark:hover:border-strong hover:shadow-card-hover transition-[border-color,box-shadow] duration-base"
+            >
+              <div aria-hidden="true" className="flex h-16 items-center justify-center gap-2 bg-[#f6f5f2] dark:bg-sidebar-active/60">
+                {point.steps.map((Step, index) => (
+                  <span key={index} className="flex items-center gap-2">
+                    {index > 0 && <ArrowRight className="h-3 w-3 text-ink-muted" strokeWidth={1.5} />}
+                    <span className="grid h-7 w-7 place-items-center rounded-lg border border-[#e8e5df] dark:border-hairline bg-surface text-neutral-600 dark:text-ink-secondary">
+                      <Step className="h-3.5 w-3.5" strokeWidth={1.6} />
                     </span>
-                  ))}
-                </div>
-                <div className="flex flex-1 flex-col p-3.5">
-                  <h3 className="text-[13px] font-semibold text-ink-primary">{t(point.title)}</h3>
-                  <p className="mt-1 line-clamp-2 flex-1 text-xs leading-relaxed text-ink-secondary">{t(point.description)}</p>
-                  <button type="button" onClick={point.onClick} className={cn(NEUTRAL_PILL_BUTTON, "mt-3 self-start")}>
-                    {t(point.action)}<ArrowRight className="h-3 w-3 text-ink-muted" strokeWidth={1.7} aria-hidden="true" />
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-          <p className="mt-3 text-center text-[11.5px] text-ink-muted">{t("home.slashStudioHint")}</p>
-        </>
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-1 flex-col p-3.5">
+                <h3 className="text-[13px] font-semibold text-ink-primary">{t(point.title)}</h3>
+                <p className="mt-1 line-clamp-2 flex-1 text-xs leading-relaxed text-ink-secondary">{t(point.description)}</p>
+                <button type="button" onClick={point.onClick} className={cn(NEUTRAL_PILL_BUTTON, "mt-3 self-start")}>
+                  {t(point.action)}<ArrowRight className="h-3 w-3 text-ink-muted" strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
       )}
     </section>
   </>;

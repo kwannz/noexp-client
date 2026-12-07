@@ -368,9 +368,15 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 
 /// Builds a `reqwest::Proxy` backed by [`SystemProxy::read`], replacing reqwest's built-in env
 /// matcher so HTTP clients and the Responses WebSocket share one proxy decision.
+///
+/// Reads proxy environment variables dynamically on every request so mid-session macOS system
+/// proxy toggles take effect without recreating the `reqwest::Client`.
 pub(crate) fn for_reqwest() -> reqwest::Proxy {
-    let system = SystemProxy::read();
-    reqwest::Proxy::custom(move |url| system.intercept(url).map(MatchedProxy::into_reqwest_url))
+    reqwest::Proxy::custom(move |url| {
+        SystemProxy::read()
+            .intercept(url)
+            .map(MatchedProxy::into_reqwest_url)
+    })
 }
 
 #[cfg(test)]
@@ -448,5 +454,85 @@ mod tests {
             Some("127.0.0.1:8443")
         );
         assert_eq!(matched.basic_auth(), Some("Basic bm9leHA6dHVubmVsIHBhc3M="));
+    }
+
+    struct EnvVarGuard {
+        saved: Vec<(&'static str, Option<String>)>,
+    }
+
+    impl EnvVarGuard {
+        fn capture(keys: &[&'static str]) -> Self {
+            let saved = keys
+                .iter()
+                .map(|&key| (key, std::env::var(key).ok()))
+                .collect();
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvVarGuard {
+        fn drop(&mut self) {
+            for (key, value) in &self.saved {
+                match value {
+                    Some(val) => std::env::set_var(key, val),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_system_proxy_read_tracks_env_updates_and_removals() {
+        let _guard = EnvVarGuard::capture(&[
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ]);
+        for key in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ] {
+            std::env::remove_var(key);
+        }
+
+        let target = Url::parse("https://ai.noexp.net/v1/models").expect("url");
+        let resolve = |url: &Url| {
+            SystemProxy::read()
+                .intercept(url)
+                .map(MatchedProxy::into_reqwest_url)
+        };
+
+        assert_eq!(resolve(&target), None);
+
+        std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:7890");
+        assert_eq!(
+            resolve(&target).as_ref().map(Url::as_str),
+            Some("http://127.0.0.1:7890/")
+        );
+
+        std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:1082");
+        assert_eq!(
+            resolve(&target).as_ref().map(Url::as_str),
+            Some("http://127.0.0.1:1082/")
+        );
+
+        std::env::remove_var("HTTPS_PROXY");
+        assert_eq!(resolve(&target), None);
+
+        let _client = reqwest::Client::builder()
+            .proxy(for_reqwest())
+            .build()
+            .expect("client with dynamic proxy");
     }
 }

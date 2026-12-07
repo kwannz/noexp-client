@@ -4,7 +4,7 @@
  * 核心不变量/约束：零固定左侧聊天假设（M17）；语言切换不重跑启动引导；同一标签页刷新恢复当前会话（CREAO-11）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
-import { formatAccountMoney } from "@/core/account/accountFlow";
+import { formatAccountMoney, signInPending } from "@/core/account/accountFlow";
 import { useNoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { Attachment, Conversation, ConversationTreeView, GlobalConfig, GroupBot, Skill } from "@/core/bindings";
@@ -19,7 +19,7 @@ import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { keepSlideDraftsOf } from "@/core/slideDrafts";
 import { readTabValue, writeTabValue } from "@/core/tabStorage";
 import { useTheme } from "@/core/theme";
-import { ipc, isGatewayConfigured } from "@/core/transport";
+import { ipc, isGatewayConfigured, isTauriRuntime } from "@/core/transport";
 import { EntityPages, useEntityNavigation } from "@/app/EntityPages";
 import { SidebarRail } from "@/app/SidebarRail";
 import { AppDrawers } from "@/app/AppDrawers";
@@ -429,13 +429,50 @@ export function App() {
   });
   const sidebarAccountSummary = useMemo(() => {
     const status = account.status;
-    if (!status?.signedIn) return { signedIn: false, email: null, balanceLabel: null };
+    const signingIn = Boolean(account.signIn && signInPending(account.signIn.phase));
+    const onSignIn = () => {
+      void account.startSignIn(status?.suggestedDeviceName?.trim() || t("account.defaultDeviceName"));
+    };
+    const onCancelSignIn = () => {
+      void account.cancel();
+    };
+    const onRegister = () => {
+      if (isTauriRuntime()) {
+        void ipc.openNoexpPage("register").catch((err) => showToast(err, "error"));
+      }
+    };
+    const registerUrl = status?.pages.register ?? null;
+    if (!status?.signedIn) {
+      return {
+        signedIn: false,
+        email: null,
+        balanceLabel: null,
+        canSignIn: account.local,
+        signingIn,
+        busy: account.busy,
+        registerUrl,
+        onSignIn,
+        onCancelSignIn,
+        onRegister,
+      };
+    }
     const usd = account.summary?.balance;
     const balanceLabel = typeof usd === "number" && Number.isFinite(usd)
       ? formatAccountMoney(usd, account.summary?.currency ?? "USD", locale)
       : null;
-    return { signedIn: true, email: null, balanceLabel };
-  }, [account.status, account.summary, locale]);
+    return {
+      signedIn: true,
+      email: null,
+      balanceLabel,
+      canSignIn: account.local,
+      signingIn,
+      busy: account.busy,
+      registerUrl,
+      onSignIn,
+      onCancelSignIn,
+      onRegister,
+    };
+  }, [account, locale, showToast, t]);
 
   const handleCreateGroupRoom = useCallback(async (title: string, bots: GroupBot[]) => {
     const primaryModel = bots[0]?.modelId || activeModelId || undefined;
@@ -620,13 +657,15 @@ export function App() {
           }}
         />
       )}
-      <WorkspaceEnvironment welcome={welcome} onWorkspaceCreated={actions.handleWorkspaceCreated}
-        conversationId={activeConvId} workspaceRoot={actions.activeWorkspaceCwd}
-        folderPickerOpen={folderPickerOpen} onFolderPickerChange={setFolderPickerOpen}
-        onRequireConversation={async (forceNew = false) => forceNew ? await actions.handleNewChat(null, true) : activeConvId || await actions.handleNewChat()}
-        onWorkspaceChanged={(id) => void actions.loadConversationTree(id, false)}
-        onOpenPane={(tab) => { setSplitTab(tab); setSplitOpen(true); }}
-        onOpenFanout={() => setFanoutLauncherOpen(true)} onOpenForwardPreview={openForwardPreview} />
+      {(!isGroupRoom || Boolean(actions.activeWorkspaceCwd) || folderPickerOpen) && (
+        <WorkspaceEnvironment welcome={welcome} onWorkspaceCreated={actions.handleWorkspaceCreated}
+          conversationId={activeConvId} workspaceRoot={actions.activeWorkspaceCwd}
+          folderPickerOpen={folderPickerOpen} onFolderPickerChange={setFolderPickerOpen}
+          onRequireConversation={async (forceNew = false) => forceNew ? await actions.handleNewChat(null, true) : activeConvId || await actions.handleNewChat()}
+          onWorkspaceChanged={(id) => void actions.loadConversationTree(id, false)}
+          onOpenPane={(tab) => { setSplitTab(tab); setSplitOpen(true); }}
+          onOpenFanout={() => setFanoutLauncherOpen(true)} onOpenForwardPreview={openForwardPreview} />
+      )}
       {!splitOpen && (
         <FanoutComparisonBar conversationId={activeConvId} className="mx-3 mt-2"
           onWorkspaceMutated={() => { if (activeConvId) void actions.loadConversationTree(activeConvId, false); }} />
@@ -666,7 +705,6 @@ export function App() {
               onOpenSettings={commonChat.onOpenSettings}
               showToast={showToast} />
           ) : undefined}
-          welcomeSecondary={welcome ? chatActions : undefined}
           selectedPresetId={selectedPresetId} inputRef={composerInputRef}
           autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
           usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}

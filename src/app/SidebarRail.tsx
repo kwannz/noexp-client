@@ -3,7 +3,7 @@
  * 边界与依赖：仅消费现有工具注册表与布局状态，不另建功能入口清单。
  * 核心不变量：宽度恒定 50px；只在桌面折叠态挂载，与展开侧栏互斥；每个工具仅挂载唯一 `data-tool-entry`。
  */
-import { PanelLeft, PanelRight, Plus, Search, User, Users } from "lucide-react";
+import { Loader2, PanelLeft, PanelRight, Plus, Search, User, Users } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { BrandMark } from "@/ui/BrandMark";
@@ -31,6 +31,9 @@ export function SidebarRail({
   const active = useLayoutStore((state) => state.activeDrawer ?? state.activePage);
   const tooltipAlign = side === "right" ? "end" : "start";
   const ExpandIcon = side === "right" ? PanelRight : PanelLeft;
+  const canDirectSignIn = Boolean(!accountSummary?.signedIn && accountSummary?.canSignIn && accountSummary?.onSignIn);
+  const signingIn = Boolean(canDirectSignIn && accountSummary?.signingIn);
+  const showSpinner = canDirectSignIn && (signingIn || Boolean(accountSummary?.busy));
   const accountInitial = accountSummary?.signedIn && accountSummary.email?.trim()
     ? accountSummary.email.trim().charAt(0).toUpperCase()
     : null;
@@ -131,16 +134,25 @@ export function SidebarRail({
       <Tooltip label={accountLabel} align={tooltipAlign} side="top">
         <button
           type="button"
-          onClick={() => toggleTool("settings")}
+          disabled={canDirectSignIn && Boolean(accountSummary?.busy)}
+          onClick={() => {
+            if (canDirectSignIn && !signingIn) {
+              accountSummary?.onSignIn?.();
+            } else {
+              toggleTool("settings");
+            }
+          }}
           aria-label={accountLabel}
           className={cn(
-            "grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+            "grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-semibold transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
             accountSummary?.signedIn
               ? "bg-[#1f1f1f] text-white hover:bg-[#333333] dark:bg-primary dark:text-primary-ink"
               : "border border-[#e5e2dc] dark:border-hairline bg-surface text-neutral-600 hover:text-neutral-900 dark:text-ink-secondary",
           )}
         >
-          {accountInitial ?? <User className="h-3.5 w-3.5" strokeWidth={1.6} />}
+          {showSpinner
+            ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.6} />
+            : (accountInitial ?? <User className="h-3.5 w-3.5" strokeWidth={1.6} />)}
         </button>
       </Tooltip>
 
