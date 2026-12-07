@@ -10,7 +10,19 @@ import { useI18n } from "@/core/i18n";
 import { getRunPhaseLabel } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 
-export function LiveAgentTrace({ phase, contentLength, reasoningLength }: { phase: RunPhase; contentLength: number; reasoningLength: number }) {
+import { useChatStore } from "@/features/chat/store";
+
+export function LiveAgentTrace({
+  phase,
+  phaseDetail,
+  contentLength,
+  reasoningLength,
+}: {
+  phase: RunPhase;
+  phaseDetail?: string | null;
+  contentLength: number;
+  reasoningLength: number;
+}) {
   const { t } = useI18n();
   const startedAtRef = useRef<number>(Date.now());
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -23,7 +35,8 @@ export function LiveAgentTrace({ phase, contentLength, reasoningLength }: { phas
 
   const estTok = Math.max(1, Math.round((contentLength + reasoningLength) / 4));
   const secs = Math.max(0.2, elapsedMs / 1000);
-  const label = getRunPhaseLabel(phase, { hasContent: contentLength > 0, hasReasoning: reasoningLength > 0, t });
+  const baseLabel = getRunPhaseLabel(phase, { hasContent: contentLength > 0, hasReasoning: reasoningLength > 0, t });
+  const label = phase === "executing_tool" && phaseDetail ? `${baseLabel} · ${phaseDetail}` : baseLabel;
 
   return (
     <div className="mb-2.5 inline-flex items-center gap-2 rounded-[6px] bg-surface border border-hairline px-2.5 py-1 text-[11.5px] animate-surface-enter">
@@ -40,9 +53,19 @@ export function LiveAgentTrace({ phase, contentLength, reasoningLength }: { phas
 
 export function ReasoningCard({ reasoning, durationMs, isStreaming }: { reasoning: string; durationMs: number | null | undefined; isStreaming: boolean }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(isStreaming);
+  const globalExpanded = useChatStore((s) => s.thinkingBlocksExpanded);
+  const globalEpoch = useChatStore((s) => s.thinkingBlocksEpoch);
+  const [expanded, setExpanded] = useState(isStreaming || globalExpanded);
   const [elapsedMs, setElapsedMs] = useState<number>(durationMs ?? 0);
   const startedAtRef = useRef<number | null>(null);
+  const seenEpochRef = useRef<number>(globalEpoch);
+
+  useEffect(() => {
+    if (seenEpochRef.current !== globalEpoch) {
+      seenEpochRef.current = globalEpoch;
+      setExpanded(globalExpanded);
+    }
+  }, [globalExpanded, globalEpoch]);
 
   useEffect(() => {
     if (isStreaming) {

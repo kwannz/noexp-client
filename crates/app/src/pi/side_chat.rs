@@ -90,7 +90,7 @@ pub fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideReferenceBund
             entry.push_str(&format_attachment_index(&node.attachments));
             attachments.extend_from_slice(&node.attachments);
         }
-        let saved_tc = u32::try_from(node.token_count.max(0)).unwrap_or(0);
+        let saved_tc = node.token_count;
         extra_tokens =
             extra_tokens.saturating_add(saved_tc.saturating_sub(estimate_tokens(&node.content)));
         entries.push(entry);

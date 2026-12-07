@@ -1,7 +1,7 @@
 /**
- * 职责：问题反馈提交（含源码定位上下文与脱敏诊断预览）与本地反馈收件箱抽屉。
- * 边界与依赖：依赖 `@/ui/EntityDrawer`（`EntityDrawer`、`FilterSearchBar`、`TagListInput`）、`@/ui/primitives` 与 `./store`。
- * 核心不变量/约束：所有输入回车均经 `isImeComposing` 保护；收件箱支持按状态与标签筛选并原地流转状态。
+ * 职责：问题反馈提交（含源码定位上下文、脱敏诊断预览与账号邮箱对齐）、一键合并上报与本地反馈收件箱。
+ * 边界与依赖：依赖 `@/ui/EntityDrawer`、`@/ui/primitives`、`@/core/errors` 与 `./store`。
+ * 核心不变量/约束：所有输入回车均经 `isImeComposing` 保护；账号同步不覆盖用户手填邮箱；一键上报不重置草稿。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bug, Check, ChevronDown, ChevronRight, Copy, FileCode2, Loader2, RefreshCw, Send, ShieldCheck, Trash2 } from "lucide-react";
@@ -20,24 +20,27 @@ const STATUS_BADGE: Record<FeedbackStatus, "danger" | "warm" | "emerald"> = {
 };
 
 const CONTACT_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const FEEDBACK_TABS: readonly ("compose" | "inbox")[] = ["compose", "inbox"];
 
-function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
-  if (locale === "zh-CN") return zhCN;
-  if (locale === "zh-TW") return zhTW;
-  return en;
-}
-
-export function FeedbackDrawer({ open, onClose, embedded = false }: {
+export function FeedbackDrawer({
+  open, onClose, embedded = false, accountSignedIn = false, accountEmail = null,
+  activeConversationId = null, onQuickReportDone,
+}: {
   open: boolean;
   onClose: () => void;
   embedded?: boolean;
+  accountSignedIn?: boolean;
+  accountEmail?: string | null;
+  activeConversationId?: string | null;
+  onQuickReportDone?: (report: FeedbackReport) => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const {
     activeTab, draft, submitting, submitError, lastSubmittedReport, reports,
     loadingReports, listError, statusFilter, tagFilter, updatingId, retryingId, deletingId,
-    setActiveTab, updateDraft, clearErrorContext, setStatusFilter,
+    contactEmailEditedByUser, setActiveTab, updateDraft, clearErrorContext, setStatusFilter,
     setTagFilter, loadReports, submit, retryUpload, setReportStatus, removeReport,
+    syncAccountEmail, quickReportAndUpload,
   } = useFeedbackStore();
 
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -49,6 +52,15 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
   const sourceLocation = formatErrorSourceLocation(draft.sourceFile, draft.sourceLine);
   const hasErrorContext = Boolean(draft.errorCode || sourceLocation || draft.modulePath || draft.runId);
   const diagnosticPreview = useMemo(() => buildRedactedDiagnosticPreview(draft), [draft]);
+  const syncedEmail = accountEmail?.trim() || null;
+
+  useEffect(() => {
+    syncAccountEmail(accountEmail ?? null);
+  }, [accountEmail, syncAccountEmail]);
+
+  useEffect(() => {
+    if (open) void loadReports();
+  }, [open, loadReports]);
 
   const prevTagFilterRef = useRef(tagFilter);
   useEffect(() => {
@@ -70,10 +82,33 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
     if (!draft.description.trim()) return setValidationError(t("feedback.validationDescRequired"));
     const trimmedEmail = draft.contactEmail.trim();
     if (draft.uploadToGateway && trimmedEmail && !CONTACT_EMAIL_RE.test(trimmedEmail)) {
-      return setValidationError(tr(locale, "Please enter a valid contact email", "请输入有效的联系邮箱", "請輸入有效的聯絡電子郵件"));
+      return setValidationError(t("feedback.validationEmailInvalid"));
     }
     setValidationError(null);
     await submit();
+  };
+
+  const handleQuickReport = async () => {
+    setValidationError(null);
+    const draftEmail = draft.contactEmail.trim();
+    const preferredEmail = contactEmailEditedByUser ? (draftEmail || null) : (draftEmail || syncedEmail);
+    const report = await quickReportAndUpload({
+      title: draft.title.trim() || undefined,
+      description: draft.description.trim() || undefined,
+      errorCode: draft.errorCode,
+      sourceFile: draft.sourceFile,
+      sourceLine: draft.sourceLine,
+      modulePath: draft.modulePath,
+      runId: draft.runId,
+      conversationId: draft.conversationId ?? activeConversationId ?? null,
+      tags: draft.tags,
+      summary: draft.title.trim() || null,
+      nextStep: null,
+      diagnosticText: null,
+      contactEmail: preferredEmail,
+      fallbackTitle: draft.title.trim() || undefined,
+    });
+    if (report) onQuickReportDone?.(report);
   };
 
   const handleCopyDiag = async (id: string, jsonText: string) => {
@@ -85,10 +120,10 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
 
   return (
     <EntityDrawer open={open} onClose={onClose} embedded={embedded} title={t("feedback.title")}
-      subtitle={t("feedback.subtitle")} loading={loadingReports} onRefresh={() => void loadReports()}>
+      subtitle={t("feedback.subtitle")} loading={loadingReports}>
       <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2.5">
         <div className="flex items-center gap-1.5">
-          {(["compose", "inbox"] as const).map((tab) => (
+          {FEEDBACK_TABS.map((tab) => (
             <button key={tab} type="button" onClick={() => { setActiveTab(tab); if (tab === "inbox") void loadReports(); }}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === tab ? "bg-primary/10 text-ink-primary border border-primary/40"
@@ -108,7 +143,17 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
       {activeTab === "compose" ? (
         <div className="space-y-3">
           {lastSubmittedReport && (
-            <InlineNotice tone={lastSubmittedReport.remoteStatus === "failed" ? "error" : "success"}>
+            <InlineNotice tone={lastSubmittedReport.remoteStatus === "failed" ? "error" : "success"}
+              action={!lastSubmittedReport.remoteTicketId ? (
+                <Button data-testid="feedback-banner-retry-btn" size="xs" variant="outline"
+                  disabled={retryingId === lastSubmittedReport.id}
+                  onClick={() => void retryUpload(lastSubmittedReport.id)}>
+                  {retryingId === lastSubmittedReport.id
+                    ? <Loader2 className="h-3 w-3 animate-spin" />
+                    : <Send className="h-3 w-3" />}
+                  {t(retryingId === lastSubmittedReport.id ? "feedback.retryingUpload" : "feedback.retryUpload")}
+                </Button>
+              ) : undefined}>
               {lastSubmittedReport.remoteTicketId
                 ? t("feedback.submittedRemoteBanner", { ticketId: lastSubmittedReport.remoteTicketId, id: lastSubmittedReport.id })
                 : lastSubmittedReport.remoteStatus === "failed"
@@ -116,6 +161,14 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
                   : t("feedback.submittedBanner", { id: lastSubmittedReport.id })}
             </InlineNotice>
           )}
+          <div className="rounded-xl border border-accent-warm/35 bg-[var(--accent-warm-soft)]/40 p-3 space-y-2">
+            <Button data-testid="feedback-quick-report-btn" variant="accent" size="md"
+              className="w-full" disabled={submitting} onClick={() => void handleQuickReport()}>
+              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              {t(submitting ? "feedback.quickReportRunning" : "feedback.quickReportButton")}
+            </Button>
+            <p className="text-[11px] leading-relaxed text-ink-muted">{t("feedback.quickReportDesc")}</p>
+          </div>
           {hasErrorContext && (
             <div className="rounded-xl border border-accent-rose/30 bg-[var(--accent-rose-soft)]/50 p-3 text-xs">
               <div className="flex items-center justify-between gap-2">
@@ -173,7 +226,14 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
             </label>
             {draft.uploadToGateway && (
               <div className="space-y-1">
-                <label htmlFor="feedback-email-input" className="text-[11px] text-ink-secondary">{t("feedback.contactEmailLabel")}</label>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="feedback-email-input" className="text-[11px] text-ink-secondary">{t("feedback.contactEmailLabel")}</label>
+                  {accountSignedIn && (
+                    <Badge data-testid="feedback-account-badge" variant={syncedEmail ? "emerald" : "neutral"} className="text-[9.5px]">
+                      {t(syncedEmail ? "feedback.accountSynced" : "feedback.accountSignedInNoEmail")}
+                    </Badge>
+                  )}
+                </div>
                 <input
                   id="feedback-email-input"
                   type="email"

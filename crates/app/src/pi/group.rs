@@ -363,16 +363,16 @@ struct GroupRoundRunner {
 
 impl GroupRoundRunner {
     async fn run(mut self, mode: GroupMode) {
-        let dir_res = match self.ctx.runtime.store().get_config() {
-            Ok(cfg) => {
-                self.ctx
-                    .runtime
-                    .model_client()
-                    .sync_gateway_models(&cfg)
-                    .await
-            }
-            Err(e) => Err(e),
-        };
+        let dir_res = async {
+            let mut cfg = self.ctx.runtime.store().get_config()?;
+            crate::pi::credentials::attach_provider_keys(self.ctx.runtime.store(), &mut cfg)?;
+            self.ctx
+                .runtime
+                .model_client()
+                .sync_gateway_models(&cfg)
+                .await
+        }
+        .await;
         let stop = match dir_res {
             Err(error) => {
                 let reason = error.to_string();
@@ -425,7 +425,7 @@ impl GroupRoundRunner {
             "paused".to_owned()
         } else if !directory.iter().any(|spec| spec.id == bot.model_id) {
             format!(
-                "{} is not in the NOEXP model directory for this key",
+                "{} is not in the model directory for this key",
                 bot.model_id
             )
         } else if let Some(palace) = bot
@@ -649,7 +649,7 @@ impl GroupRoundRunner {
         if !self.check_available(&moderator, directory) {
             return GroupStop::ModeratorError {
                 message: format!(
-                    "{} is not in the NOEXP model directory for this key",
+                    "{} is not in the model directory for this key",
                     moderator.model_id
                 ),
             };

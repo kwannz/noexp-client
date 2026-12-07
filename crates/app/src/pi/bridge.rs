@@ -165,7 +165,8 @@ pub(crate) struct PiTurnBridgeContext {
     pub(crate) proxy_grant: PiProxyTokenGrant,
     pub(crate) conversation_id: String,
     pub(crate) workspace_cwd: PathBuf,
-    pub(crate) managed_skills_dir: Option<PathBuf>,
+    pub(crate) allowed_skill_roots: Vec<PathBuf>,
+    pub(crate) denied_skill_dirs: Vec<PathBuf>,
     pub(crate) has_bound_workspace: bool,
     pub(crate) mode_override: Option<PermissionMode>,
     pub(crate) group_bot_palace_id: Option<String>,
@@ -219,7 +220,8 @@ impl PiTurnBridgeContext {
             proxy_grant,
             conversation_id,
             workspace_cwd,
-            managed_skills_dir: None,
+            allowed_skill_roots: Vec::new(),
+            denied_skill_dirs: Vec::new(),
             has_bound_workspace,
             mode_override,
             group_bot_palace_id,
@@ -411,13 +413,12 @@ impl PiTurnBridgeContext {
                 let saved = self
                     .store
                     .save_git_checkpoint(&cp)
-                    .map(|s| {
+                    .inspect(|s| {
                         self.sequencer.record_trace(
                             "turn_checkpoint",
                             None,
                             &format!("turn={turn_idx} id={} files={}", s.id, s.files_changed),
                         );
-                        s
                     })
                     .unwrap_or(cp);
                 let bind = self
@@ -570,6 +571,30 @@ impl PiTurnBridgeContext {
         }
     }
 
+    fn resolve_skill_read_root(&self, tool_name: &str, target_path: &Path) -> Option<&Path> {
+        if !target_path.is_absolute() {
+            return None;
+        }
+        let is_read_only_tool = tool_name == PiBuiltinTool::Read.as_str()
+            || matches!(tool_name, "grep" | "find" | "ls");
+        if !is_read_only_tool {
+            return None;
+        }
+        if self.denied_skill_dirs.iter().any(|denied| {
+            core::guard::workspace_sandbox::resolve_sandboxed_path(denied, target_path, false)
+                .is_ok()
+        }) {
+            return None;
+        }
+        self.allowed_skill_roots
+            .iter()
+            .map(PathBuf::as_path)
+            .find(|sd| {
+                core::guard::workspace_sandbox::resolve_sandboxed_path(sd, target_path, false)
+                    .is_ok()
+            })
+    }
+
     pub(crate) async fn evaluate_before_tool_call(
         &self,
         op: PiBridgeOp,
@@ -686,18 +711,7 @@ impl PiTurnBridgeContext {
                 .unwrap_or(".");
             let target_path = Path::new(raw_path);
             let read_root = self
-                .managed_skills_dir
-                .as_deref()
-                .filter(|sd| {
-                    parsed.tool_name == PiBuiltinTool::Read.as_str()
-                        && target_path.is_absolute()
-                        && core::guard::workspace_sandbox::resolve_sandboxed_path(
-                            sd,
-                            target_path,
-                            false,
-                        )
-                        .is_ok()
-                })
+                .resolve_skill_read_root(&parsed.tool_name, target_path)
                 .unwrap_or(&self.workspace_cwd);
             let read_ctx = ModePolicyContext {
                 workspace_root: read_root,
@@ -727,6 +741,10 @@ impl PiTurnBridgeContext {
                 },
             );
             return self.verdict_to_decision(verdict, true).await;
+        }
+
+        if matches!(parsed.tool_name.as_str(), "tool_search" | "codemode") {
+            return BeforeToolCallDecision::new(true, None);
         }
 
         if parsed.tool_name.starts_with("mcp__") {

@@ -20,16 +20,14 @@ import { bundleHarness } from "./helpers/ssr.mjs";
 
 const TOOLS = '[data-workspace-region="tools"]';
 const DIALOG = 'div[role="dialog"][aria-modal="true"]';
-// CREAO-UI-01: the entry element of a tool: a sidebar row, a More menu item, the sidebar's bottom
-// row, or a TopNav button.
+// CREAO-UI-01: the entry element of a tool: a sidebar row, the sidebar's bottom row, or a TopNav button.
 const SIDEBAR_TOGGLE = '[data-testid="topnav-sidebar-toggle"]';
-const MORE_TRIGGER = '[data-testid="sidebar-more-trigger"]';
 const sidebarEntry = (id) => `aside [data-tool-entry="${id}"]`;
 const buttonEntry = (id) => `header [data-tool-entry="${id}"]`;
 // Every capability the shell offered before UI-04-REG, with the place it is reached now.
 const CAPABILITIES = {
-  drawers: ["skills", "memory", "plugins", "tasks", "budget", "diagnostics", "rules", "roles", "settings"],
-  hubTabs: { tasks: ["Tasks", "Workflows", "Schedules"], diagnostics: ["Trace", "Monitor", "Feedback"] },
+  drawers: ["skills", "memory", "plugins", "roles", "tasks", "budget", "feedback", "settings"],
+  hubTabs: { tasks: ["Tasks", "Workflows", "Schedules"] },
   // Desktop is native-only; the web shell never offered it.
   toolArea: ["files", "preview", "browser", "terminal", "review"],
 };
@@ -107,14 +105,6 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
         await clickElement(page, SIDEBAR_TOGGLE);
         await until(() => js(`(() => { const a = document.querySelector("aside"); const r = a?.getBoundingClientRect(); return !!r && r.left >= -0.5 && !a.closest("[inert]"); })()`), "The sidebar drawer opens");
       }
-      if (tool.entry === "sidebar-more") {
-        await clickElement(page, MORE_TRIGGER);
-        await until(() => visible(`[role="menu"] [data-tool-entry="${tool.id}"]`), `${tool.id} is listed in the More menu`);
-        const items = await js(`[...document.querySelectorAll('[role="menu"] [data-tool-entry]')].map((el) => el.dataset.toolEntry)`);
-        assert.deepEqual(items, drawers.filter((other) => other.entry === tool.entry).map((other) => other.id), "the More menu lists exactly its registry tools");
-        await clickElement(page, `[role="menu"] [data-tool-entry="${tool.id}"]`);
-        return narrow ? SIDEBAR_TOGGLE : MORE_TRIGGER;
-      }
       assert.ok(tool.entry === "sidebar" || tool.entry === "sidebar-footer", `${tool.id} has a known entry`);
       await clickElement(page, sidebarEntry(tool.id));
       return narrow ? SIDEBAR_TOGGLE : sidebarEntry(tool.id);
@@ -126,8 +116,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
 
       await t.test(`${width}px: every drawer tool opens from its single entry and closing returns focus to it`, async () => {
         for (const tool of drawers) {
-          if (tool.entry === "sidebar-more") assert.equal(await entryCount(tool.id), 0, `${tool.id} has no entry outside its closed menu`);
-          else assert.equal(await entryCount(tool.id), 1, `${tool.id} has one entry`);
+          assert.equal(await entryCount(tool.id), 1, `${tool.id} has one entry`);
           const trigger = await openDrawerTool(tool, width < 768);
           let drawer;
           if (tool.pagePath) {
@@ -181,18 +170,63 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
     }
 
     await page.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await t.test("1440px: the sidebar header flips the layout left to right and back, persisting both sides", async () => {
+      await until(() => js("innerWidth === 1440"), "The viewport is 1440px");
+      const expandedSidebar = () => js(`(() => {
+        const a = document.querySelector('[data-testid="sidebar-flip-side"]')?.closest("aside");
+        return !!a && __shown(a) && a.getBoundingClientRect().width > 100 && !a.closest("[inert]");
+      })()`);
+      await until(() => js(`!!document.querySelector('[data-testid="sidebar-flip-side"]')
+        || !!document.querySelector('[data-testid="sidebar-rail"]')`), "The wide layout settles before flipping");
+      if (!(await expandedSidebar())) {
+        await clickElement(page, SIDEBAR_TOGGLE);
+        await until(expandedSidebar, "The expanded sidebar opens for the flip control");
+      }
+      const sidebarSide = () => js(`(() => {
+        const a = document.querySelector('[data-testid="sidebar-flip-side"]')?.closest("aside");
+        if (!a || !__shown(a)) return null;
+        return a.getBoundingClientRect().left < innerWidth / 2 ? "left" : "right";
+      })()`);
+      const storedSide = () => js(`JSON.parse(localStorage.getItem("noexp-layout-v1-wide") ?? "null")?.sidebar?.side ?? null`);
+      assert.equal(await sidebarSide(), "left", "the sidebar starts on the left");
+      await clickElement(page, '[data-testid="sidebar-flip-side"]');
+      await until(async () => (await sidebarSide()) === "right", "the sidebar moves to the right");
+      assert.equal(await storedSide(), "right", "the right side is persisted in the wide layout");
+      await clickElement(page, '[data-testid="sidebar-flip-side"]');
+      await until(async () => (await sidebarSide()) === "left", "the sidebar flips back to the left");
+      assert.equal(await storedSide(), "left", "the left side is persisted in the wide layout");
+    });
+
     await t.test("the former duplicate entries are gone and their capabilities stay reachable", async () => {
+      assert.equal(await js(`document.querySelector('[data-testid="sidebar-more-trigger"]') === null`), true,
+        "the retired More menu trigger is absent from the real DOM");
       // The sidebar shows each of its registry tools once, and no other tool (CREAO-UI-01).
       const sidebarButtons = await js(`[...document.querySelectorAll('aside button')].map((b) => b.textContent.trim())`);
       for (const tool of drawers) {
         const count = sidebarButtons.filter((label) => label === tool.label).length;
         assert.equal(count, tool.entry === "sidebar" ? 1 : 0, `sidebar ${tool.label}`);
       }
-      // Settings no longer launches Rules, Roles or Plugins; those open from their own menu entries.
+      // Settings owns all five categories; Rules lives in Settings and Developer hosts Trace/Monitor.
       await clickElement(page, sidebarEntry("settings"));
       await until(dialogOpen, "Settings opens");
-      const settingsButtons = await js(`[...document.querySelector('${DIALOG}[aria-label="Settings"]').querySelectorAll('button')].map((b) => b.textContent.trim())`);
-      for (const label of ["Safety Rules", "Agent Roles", "MCP Plugins"]) assert.ok(!settingsButtons.includes(label), `settings ${label}`);
+      const settingsDialog = `${DIALOG}[aria-label="Settings"]`;
+      for (const section of ["account", "general", "instructions", "rules", "developer"]) {
+        await until(() => visible(`${settingsDialog} [data-testid="settings-nav-${section}"]`), `Settings exposes the ${section} category`);
+      }
+      const settingsButtons = await js(`[...document.querySelector('${settingsDialog}').querySelectorAll('button')].map((b) => b.textContent.trim())`);
+      for (const label of ["Agent Roles", "MCP Plugins"]) assert.ok(!settingsButtons.includes(label), `settings ${label}`);
+      await clickElement(page, `${settingsDialog} [data-testid="settings-nav-rules"]`);
+      await until(() => js(`document.querySelector(${JSON.stringify(settingsDialog)})?.textContent.includes("Fixed Safeguards (Read-only)")`), "Rules content renders in Settings");
+      await clickElement(page, `${settingsDialog} [data-testid="settings-nav-developer"]`);
+      await until(() => visible(`${settingsDialog} [data-testid="developer-diagnostics-tabs"]`), "Developer diagnostics tabs render");
+      const developerTabs = await js(`[...document.querySelectorAll('[data-testid="developer-diagnostics-tabs"] button')].map((b) => ({ label: b.textContent.trim(), pressed: b.getAttribute("aria-pressed") }))`);
+      assert.deepEqual(developerTabs.map((tab) => tab.label), ["Trace", "Monitor"], "Developer exposes only Trace and Monitor");
+      assert.deepEqual(developerTabs.map((tab) => tab.pressed), ["true", "false"], "Trace is selected by default");
+      assert.ok(!developerTabs.some((tab) => tab.label === "Feedback"), "Developer has no Feedback tab");
+      await clickButton(page, '[data-testid="developer-diagnostics-tabs"]', "Monitor");
+      await until(() => js(`[...document.querySelectorAll('[data-testid="developer-diagnostics-tabs"] button')].some((b) => b.textContent.trim() === "Monitor" && b.getAttribute("aria-pressed") === "true")`), "Monitor tab is selectable");
+      await clickButton(page, '[data-testid="developer-diagnostics-tabs"]', "Trace");
+      await until(() => js(`[...document.querySelectorAll('[data-testid="developer-diagnostics-tabs"] button')].some((b) => b.textContent.trim() === "Trace" && b.getAttribute("aria-pressed") === "true")`), "Trace tab is selectable");
       await key("Escape", "Escape");
       await until(async () => (await dialogOpen()) === null, "Settings closes");
       // The workspace bar's Diff action shows the changes in the right tool area, not a second drawer.

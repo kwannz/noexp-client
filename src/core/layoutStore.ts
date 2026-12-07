@@ -15,20 +15,25 @@ import {
   swapLayoutPanels,
   writePersistedLayout,
   type PanelKind,
+  type SidebarSide,
   type SplitPaneTab,
   type ViewportTier,
   type WorkspaceLayout,
 } from "@/core/layoutModel";
 
 export type EntityPageId = "roles" | "plugins" | "skills";
-export type DrawerId = "budget" | "memory" | "settings" | "rules" | "diagnostics" | "tasks";
-export type DiagnosticsHubTab = "trace" | "monitor" | "feedback";
+export type DrawerId = "budget" | "memory" | "settings" | "tasks" | "feedback";
+export type DiagnosticsHubTab = "trace" | "monitor";
 export type TasksHubTab = "tasks" | "workflows" | "schedules";
+export type SettingsSectionId = "account" | "general" | "instructions" | "rules" | "developer";
 
 interface LayoutStoreState {
   activeDrawer: DrawerId | null;
   activePage: EntityPageId | null;
+  settingsSection: SettingsSectionId;
   setActivePage: (page: EntityPageId | null) => void;
+  setSettingsSection: (section: SettingsSectionId) => void;
+  openSettingsSection: (section: SettingsSectionId, diagnosticsTab?: DiagnosticsHubTab) => void;
   modelPaletteOpen: boolean;
   diagnosticsTab: DiagnosticsHubTab;
   tasksTab: TasksHubTab;
@@ -43,7 +48,6 @@ interface LayoutStoreState {
   openDrawer: (id: DrawerId) => void;
   closeDrawer: () => void;
   setDiagnosticsTab: (tab: DiagnosticsHubTab) => void;
-  openDiagnosticsTab: (tab: DiagnosticsHubTab) => void;
   setTasksTab: (tab: TasksHubTab) => void;
   openTasksTab: (tab: TasksHubTab) => void;
   setModelPaletteOpen: (open: boolean) => void;
@@ -53,6 +57,7 @@ interface LayoutStoreState {
   setViewportWidth: (width: number) => void;
   swapPanels: () => void;
   flipSidebarSide: () => void;
+  setSidebarSide: (side: SidebarSide) => void;
   setSidebarOpen: (open: boolean) => void;
   setRegionWidths: (aWidth: number, bWidth: number, persist?: boolean) => void;
   resetLayout: () => void;
@@ -69,7 +74,15 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
   return {
     activeDrawer: null,
     activePage: null,
+    settingsSection: "account",
     setActivePage: (activePage) => set({ activePage }),
+    setSettingsSection: (settingsSection) => set({ settingsSection }),
+    openSettingsSection: (settingsSection, diagnosticsTab) => set({
+      activeDrawer: "settings",
+      settingsSection,
+      modelPaletteOpen: false,
+      ...(diagnosticsTab === undefined ? {} : { diagnosticsTab }),
+    }),
     modelPaletteOpen: false,
     diagnosticsTab: "trace",
     tasksTab: "tasks",
@@ -97,7 +110,6 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
     openDrawer: (id) => set({ activeDrawer: id, modelPaletteOpen: false }),
     closeDrawer: () => set({ activeDrawer: null }),
     setDiagnosticsTab: (diagnosticsTab) => set({ diagnosticsTab }),
-    openDiagnosticsTab: (diagnosticsTab) => set({ activeDrawer: "diagnostics", diagnosticsTab, modelPaletteOpen: false }),
     setTasksTab: (tasksTab) => set({ tasksTab }),
     openTasksTab: (tasksTab) => set({ activeDrawer: "tasks", tasksTab, modelPaletteOpen: false }),
     setModelPaletteOpen: (open) => set(open ? { modelPaletteOpen: true, activeDrawer: null } : { modelPaletteOpen: false }),
@@ -114,6 +126,11 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => {
       if (canSwapPanels(viewportTier)) commit(swapLayoutPanels(layout));
     },
     flipSidebarSide: () => commit(flipSidebarSideModel(get().layout)),
+    setSidebarSide: (side) => {
+      const { layout } = get();
+      if (layout.sidebar.side === side) return;
+      commit({ ...layout, sidebar: { ...layout.sidebar, side } });
+    },
     setSidebarOpen: (open) => {
       const { layout } = get();
       if (layout.sidebar.open !== open) commit({ ...layout, sidebar: { ...layout.sidebar, open } });

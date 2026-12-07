@@ -138,7 +138,6 @@ test("[UI-Redesign-4] every drawer tool opens from the registry and its words ex
     ui.toggleTool(tool.id);
     const current = ui.useLayoutStore.getState();
     assert.equal(tool.opens === "page" ? current.activePage : current.activeDrawer, tool.id, tool.id);
-    if (tool.id === "diagnostics") assert.equal(current.diagnosticsTab, "trace");
     ui.toggleTool(tool.id);
     assert.equal(tool.opens === "page" ? ui.useLayoutStore.getState().activePage : ui.useLayoutStore.getState().activeDrawer, null, tool.id + " closes from the same entry");
   }
@@ -148,7 +147,10 @@ test("[UI-Redesign-4] every drawer tool opens from the registry and its words ex
     for (const key of [
       "settings.themePreset", "settings.themePresetDesc", "settings.preset.paper", "settings.preset.paperDesc", "settings.preset.warm", "settings.preset.warmDesc",
       "settings.preset.codex", "settings.preset.codexDesc", "settings.preset.orchid", "settings.preset.orchidDesc",
-      "nav.toolsMenu", "nav.more", "nav.languageLabel", ...ui.SURFACE_TOOLS.map((tool) => tool.labelKey),
+      "nav.toolsMenu", "nav.languageLabel", "nav.feedbackTooltip",
+      "settings.section.account", "settings.section.general", "settings.section.instructions",
+      "settings.section.rules", "settings.section.developer",
+      ...ui.SURFACE_TOOLS.map((tool) => tool.labelKey),
     ]) {
       assert.ok(Object.hasOwn(dictionary, key), locale + " " + key);
       assert.equal(t(key), dictionary[key]);

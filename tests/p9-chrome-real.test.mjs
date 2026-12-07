@@ -49,6 +49,8 @@ test("[P9-CHROME] real trilingual shell has rail, centered settings, entity rout
   assert.ok(Math.abs(bounds.x + bounds.w / 2 - bounds.vw / 2) < 2, JSON.stringify(bounds));
   assert.ok(Math.abs(bounds.y + bounds.h / 2 - bounds.vh / 2) < 2, JSON.stringify(bounds));
   const beforeConfig = await client.command("get_config");
+  await clickElement(page, '[data-testid=settings-modal] [data-testid=settings-nav-instructions]');
+  await until(() => js('!!document.querySelector("[data-testid=settings-modal] textarea")'), "instructions editor is shown");
   await js('document.querySelector("[data-testid=settings-modal] textarea").focus()');
   await page.call("Input.insertText", { text: "unsaved acceptance instructions" });
   await pressKey(page, "Escape", "Escape");
@@ -64,6 +66,8 @@ test("[P9-CHROME] real trilingual shell has rail, centered settings, entity rout
   await clickElement(page, '[data-testid=sidebar-rail] [data-tool-entry=settings]');
   await until(() => js('!!document.querySelector("[data-testid=settings-modal]")'), "settings over the entity page");
   assert.equal(await js("location.pathname"), "/skills", "opening settings keeps the underlying route");
+  await clickElement(page, '[data-testid=settings-modal] [data-testid=settings-nav-instructions]');
+  await until(() => js('!!document.querySelector("[data-testid=settings-modal] textarea")'), "instructions editor is shown again");
   await js('document.querySelector("[data-testid=settings-modal] textarea").focus()');
   await page.call("Input.insertText", { text: "history-safe draft" });
   for (const [action, route] of [["back", "/integrations"], ["forward", "/skills"]]) {

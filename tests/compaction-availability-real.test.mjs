@@ -10,6 +10,7 @@ test("APP-QA-COMPACTION-STATUS-01 automatic compaction preferences are honestly 
   for (const [locale, notice] of [["en", "Automatic compaction is unavailable"], ["zh-CN", "当前版本不支持自动压缩"], ["zh-TW", "目前版本不支援自動壓縮"]]) {
     await navigate(app, locale);
     await clickElement(app.page, "[data-tool-entry=settings]");
+    await clickElement(app.page, "[data-testid=settings-nav-general]");
     await until(() => app.page.evaluate("!!document.querySelector('[data-testid=compaction-section]')"), "compaction preferences shown");
     const state = await app.page.evaluate(`(() => {
       const section=document.querySelector('[data-testid=compaction-section]');

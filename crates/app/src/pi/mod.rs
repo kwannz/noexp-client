@@ -17,12 +17,16 @@ mod group;
 mod history;
 mod image_turn;
 pub(crate) mod mcp;
-pub(crate) mod projector;
+pub(crate) mod profile_models;
+mod projector;
 mod queue;
 mod runner;
 pub mod runtime;
 pub(crate) mod sequencer;
+pub(crate) mod session_ops;
 pub(crate) mod side_chat;
+pub(crate) mod skills_discovery;
+pub mod system_skills;
 #[cfg(test)]
 mod tests;
 mod turn_exec;
@@ -35,4 +39,6 @@ pub(crate) use projector::{
     cleanup_deleted_conversation_sessions, migrate_legacy_conversations_on_startup,
     nearest_entry_message_id,
 };
+pub(crate) use runner::fallback_provider_model;
+pub use runner::proxy_binding;
 pub use runtime::PiRuntime;

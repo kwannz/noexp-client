@@ -48,7 +48,8 @@ pub use schedules::{
     ScheduleDefinition, ScheduleRunRecord, ScheduleVersion, ScheduleVersionHistory,
 };
 pub use secrets::{
-    GatewaySignIn, GatewaySlot, SecretBackendMode, SecretLastOp, SecretStore, SlotRecord,
+    normalize_origin, GatewaySignIn, GatewaySlot, SecretBackendMode, SecretLastOp, SecretStore,
+    SlotRecord,
 };
 pub use sqlite::{SqliteStore, StartupRecoveryReport};
 

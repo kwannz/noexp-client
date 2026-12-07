@@ -110,8 +110,8 @@ export function GroupMembersBar({
                 </span>
                 <span className="text-ink-primary font-medium">{bot.name}</span>
                 {meta.paused && <Pause className="h-2.5 w-2.5 text-ink-muted" />}
-                {!meta.paused && meta.specialty && (
-                  <span className="hidden lg:inline max-w-[110px] truncate text-[10.5px] text-ink-muted">{meta.specialty}</span>
+                {!meta.paused && (meta.specialty || bot.modelId) && (
+                  <span className="hidden lg:inline max-w-[110px] truncate text-[10.5px] text-ink-muted">{meta.specialty || bot.modelId}</span>
                 )}
                 {turn && (
                   <span className={cn("text-[10.5px]", turn.end.kind === "completed" ? "text-accent-emerald" : "text-accent-rose")}>

@@ -322,6 +322,7 @@ fn swr_model_catalog_serves_sub_millisecond_warm_lookups_and_revalidates_without
                 id: DEFAULT_MODEL_ID.to_owned(),
                 name: "Persisted Seed".to_owned(),
                 provider: "noexp".to_owned(),
+                provider_id: kernel::default_provider_id(),
                 context_window: Some(272_000),
                 kind: kernel::ModelKind::Chat,
                 is_estimated: false,

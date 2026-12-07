@@ -1,6 +1,6 @@
-// UI-04-REG, CREAO-UI-01: the sidebar's tool rows, its More menu and bottom row, the TopNav tool
-// buttons and the right tool area tabs are generated from the one tool registry, rendered through
-// the real components with the real layout store.
+// UI-04-REG, CREAO-UI-01: the sidebar's tool rows and footer, the TopNav tool buttons and the right
+// tool area tabs are generated from the one tool registry, rendered through the real components
+// with the real layout store.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
@@ -16,7 +16,8 @@ const outDir = await mkdtemp(path.join(cacheDir, "tool-registry-topnav-"));
 test.after(() => rm(outDir, { recursive: true, force: true }));
 const ui = await bundleHarness(outDir, "registry-topnav", [
   'export { TopNav } from "@/app/TopNav";',
-  'export { SidebarFooter, SidebarMoreMenu, SidebarToolRows } from "@/app/SidebarNav";',
+  'export { SidebarFooter, SidebarToolRows } from "@/app/SidebarNav";',
+  'export { Sidebar } from "@/features/sidebar/Sidebar";',
   'export { SURFACE_TOOLS, SIDEBAR_FOOTER_TOOLS, TOPNAV_BUTTON_TOOLS, toolAreaTabs, toolsWithEntry } from "@/app/toolRegistry";',
   'export { useShellStore } from "@/app/shellStore";',
   'export { useChatStore } from "@/features/chat/store";',
@@ -37,13 +38,21 @@ const navProps = {
 };
 const entriesIn = (html) => [...html.matchAll(/data-tool-entry="([a-z]+)"/g)].map((match) => match[1]);
 const itemFor = (html, id) => html.match(new RegExp(`<button[^>]*data-tool-entry="${id}"[^>]*>[\\s\\S]*?</button>`))?.[0];
+const testIdButton = (html, testId) => html.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>[\\s\\S]*?</button>`))?.[0];
+const sidebarProps = {
+  open: true, side: "left", isOverlay: false, onCloseOverlay: noop, onCollapse: noop, onFlipSide: noop,
+  conversations: [], activeConversationId: null, searchQuery: "", onOpenSearch: noop,
+  onSelectConversation: noop, onNewChat: noop, onNewChatInWorkspace: noop,
+  onRenameConversation: noop, onExportConversation: noop, onDeleteConversation: noop,
+};
 
-test("[CREAO-UI-01] the sidebar rows and its More menu list exactly the registry's sidebar tools, with their registry labels", (ctx) => {
+test("[CREAO-UI-01] the sidebar rows and footer list exactly the registry's sidebar and footer tools", (ctx) => {
   ctx.after(() => { ui.useLayoutStore.getState().closeAllOverlays(); ui.useLayoutStore.getState().setActivePage(null); });
   const rows = () => render(ui.SidebarToolRows, { beforeOpen: noop });
   const expected = ui.toolsWithEntry("sidebar");
-  assert.deepEqual(expected.map((tool) => tool.id), ["skills", "memory", "plugins"]);
+  assert.deepEqual(expected.map((tool) => tool.id), ["skills", "memory", "plugins", "roles"]);
   assert.deepEqual(entriesIn(rows()), expected.map((tool) => tool.id), "the sidebar rows come from the registry");
+  assert.deepEqual(ui.SIDEBAR_FOOTER_TOOLS.map((tool) => tool.id), ["feedback", "settings"]);
   for (const tool of expected) {
     assert.ok(itemFor(rows(), tool.id).includes(`>${en(tool.labelKey)}<`), `${tool.id} shows its registry label`);
     assert.match(itemFor(rows(), tool.id), /aria-pressed="false"/);
@@ -53,23 +62,61 @@ test("[CREAO-UI-01] the sidebar rows and its More menu list exactly the registry
   assert.match(itemFor(rows(), expected[0].id), /aria-pressed="true"/);
   assert.match(itemFor(rows(), expected[0].id), /bg-sidebar-active/);
   assert.match(itemFor(rows(), expected[1].id), /aria-pressed="false"/);
-
-  // The More menu is closed until its row is used: no item renders, its trigger says so.
-  const more = render(ui.SidebarMoreMenu, { beforeOpen: noop, side: "left" });
-  assert.deepEqual(entriesIn(more), []);
-  const trigger = more.match(/<button\b[^>]*data-testid="sidebar-more-trigger"[^>]*>/)?.[0];
-  assert.match(trigger, /aria-haspopup="menu"/);
-  assert.match(trigger, /aria-expanded="false"/);
-  assert.deepEqual(ui.toolsWithEntry("sidebar-more").map((tool) => tool.id), ["diagnostics", "rules", "roles"]);
 });
 
-test("[UI-04-REG] every registered tool has exactly one entry: a sidebar row, a More item, a TopNav button, the sidebar's bottom row, or a tool area tab", () => {
+test("[CREAO-UI-01] the Sidebar header offers the flip control only inline, and its action flips the live layout side", (ctx) => {
+  const original = ui.useLayoutStore.getState().layout;
+  ui.useLayoutStore.setState({ layout: { ...original, sidebar: { ...original.sidebar, side: "left", open: true } } });
+  ctx.after(() => {
+    ui.useLayoutStore.setState({ layout: original });
+    ui.useLayoutStore.getState().closeAllOverlays();
+  });
+
+  // The header's onClick is this callback; App wires it to the same store action.
+  let flips = 0;
+  const onFlipSide = () => { flips += 1; ui.useLayoutStore.getState().flipSidebarSide(); };
+  const renderSidebar = (overrides = {}) => render(ui.Sidebar, {
+    ...sidebarProps,
+    side: ui.useLayoutStore.getState().layout.sidebar.side,
+    onFlipSide,
+    ...overrides,
+  });
+
+  const inline = renderSidebar();
+  const flip = testIdButton(inline, "sidebar-flip-side");
+  assert.ok(flip, "the inline sidebar renders the flip control");
+  assert.match(flip, new RegExp(`aria-label="${en("layout.flipSidebar")}"`));
+  assert.match(flip, new RegExp(`title="${en("layout.flipSidebar")}"`));
+  assert.match(inline, /\bborder-r\b/, "the live layout starts with the sidebar on the left");
+
+  const overlay = renderSidebar({ isOverlay: true });
+  assert.equal(testIdButton(overlay, "sidebar-flip-side"), undefined, "an overlay sidebar omits the flip control");
+  assert.match(overlay, new RegExp(`aria-label="${en("sidebar.closeAria")}"`), "the overlay close control still renders");
+
+  const withoutHandler = renderSidebar({ onFlipSide: undefined });
+  assert.equal(testIdButton(withoutHandler, "sidebar-flip-side"), undefined, "a sidebar without the callback omits the flip control");
+  assert.ok(withoutHandler.includes(`aria-label="${en("nav.hideSidebar")}"`), "the inline collapse control still renders");
+
+  onFlipSide();
+  assert.equal(flips, 1, "the header action ran once");
+  assert.equal(ui.useLayoutStore.getState().layout.sidebar.side, "right", "the store now has the sidebar on the right");
+  const right = renderSidebar();
+  assert.ok(testIdButton(right, "sidebar-flip-side"), "the inline flip control remains after flipping");
+  assert.match(right, /\bborder-l\b/, "the re-render follows the store to the right side");
+
+  onFlipSide();
+  assert.equal(flips, 2, "the header action ran twice");
+  assert.equal(ui.useLayoutStore.getState().layout.sidebar.side, "left", "the store flips back to the left");
+  assert.match(renderSidebar(), /\bborder-r\b/, "the re-render follows the store back to the left side");
+});
+
+test("[UI-04-REG] every registered tool has exactly one entry: a sidebar row, a TopNav button, the sidebar's bottom row, or a tool area tab", () => {
   const nav = render(ui.TopNav, navProps);
   const buttonTools = ui.SURFACE_TOOLS.filter((tool) => tool.entry === "topnav-button").map((tool) => tool.id);
   assert.deepEqual(entriesIn(nav), buttonTools, "the TopNav buttons are the registry's topnav-button tools");
   const footer = render(ui.SidebarFooter, { beforeOpen: noop });
   assert.deepEqual(entriesIn(footer), ui.SIDEBAR_FOOTER_TOOLS.map((tool) => tool.id), "the bottom row holds the registry's sidebar-footer tools");
-  const navIds = ["sidebar", "sidebar-more"].flatMap((entry) => ui.toolsWithEntry(entry).map((tool) => tool.id));
+  const navIds = ui.toolsWithEntry("sidebar").map((tool) => tool.id);
   const footerIds = ui.SIDEBAR_FOOTER_TOOLS.map((tool) => tool.id);
   const drawerIds = ui.SURFACE_TOOLS.map((tool) => tool.id);
   assert.deepEqual([...navIds, ...buttonTools, ...footerIds].sort(), [...drawerIds].sort(), "each drawer tool sits in exactly one entry");

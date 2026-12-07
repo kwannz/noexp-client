@@ -11,6 +11,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify, parseArgs } from "node:util";
 import { assetFor, ensureSidecar, loadManifest, sha256Of, verifyFile, prepareBundle } from "./pi-sidecar.mjs";
+import {
+  isForbiddenReleaseName,
+  scanBufferSecrets,
+  verifyPstackBundle,
+  verifyPstackTree,
+} from "./sync-pstack-skills.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const execFileAsync = promisify(execFile);
@@ -58,22 +64,13 @@ async function filesUnder(dir, relative = "") {
   return result;
 }
 
-function forbiddenName(rel) {
-  return rel.split("/").some(name => /^(?:\.env(?:\..*)?|\.noexp_secret(?:\..*)?|\.noexp_palace_.*\.secret(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|\.ssh)$/i.test(name)
-    || /(?:\.log(?:\.\d+)?|\.pfx|\.p12|\.key|\.db(?:-wal|-shm)?)$/i.test(name));
-}
-
 async function scanContents(file, label, knownSecrets) {
   let tail = "";
   for await (const bytes of createReadStream(file)) {
     const raw = tail + bytes.toString("latin1");
     // Also inspect ASCII credential material encoded as UTF-16 in Windows payloads.
-    const text = raw.replaceAll("\0", "");
-    if (/-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----\s+[A-Za-z0-9+/=\r\n]{64,}/.test(text)) {
-      throw new Error(`private key in ${label}`);
-    }
-    if (/\b(?:sk-(?:proj-|ant-api\d+-)?[A-Za-z0-9_-]{24,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[A-Z0-9]{16})\b/.test(text)
-      || knownSecrets.some(secret => text.includes(secret))) throw new Error(`credential in ${label}`);
+    const hit = scanBufferSecrets(raw, knownSecrets);
+    if (hit) throw new Error(`${hit} in ${label}`);
     tail = raw.slice(-16384);
   }
 }
@@ -143,7 +140,7 @@ export async function auditPackage(dir, { knownSecrets = [], resources } = {}) {
     if (depth > 8) throw new Error("archive nesting exceeds safety limit");
     for (const entry of await filesUnder(folder)) {
       const label = path.basename(dir) + "/" + entry.path;
-      if (forbiddenName(entry.path)) throw new Error(`forbidden release file: ${label}`);
+      if (isForbiddenReleaseName(entry.path)) throw new Error(`forbidden release file: ${label}`);
       const file = path.join(folder, entry.path);
       if (entry.stat.isSymbolicLink()) {
         const link = await readlink(file);
@@ -159,6 +156,17 @@ export async function auditPackage(dir, { knownSecrets = [], resources } = {}) {
         const resourceRoot = path.resolve(path.dirname(file), "../..");
         for (const extension of resources.extensions) {
           await verifyFile(path.join(resourceRoot, "sidecar/pi-extension", extension.path), extension.sha256, "bundled pi extension");
+        }
+        if (resources.pstackManifestSha256) {
+          const pstackDir = path.join(resourceRoot, "pstack");
+          await verifyFile(path.join(pstackDir, "manifest.json"), resources.pstackManifestSha256, "bundled pstack manifest");
+          const pstackCheck = await verifyPstackTree(pstackDir);
+          if (!pstackCheck.ok) {
+            throw new Error(`bundled pstack tree verification failed: ${pstackCheck.findings.map(f => `${f.file}: ${f.message}`).join("; ")}`);
+          }
+          if (resources.pstackTreeSha256 && pstackCheck.manifest?.treeSha256 !== resources.pstackTreeSha256) {
+            throw new Error(`bundled pstack treeSha256 mismatch: expected ${resources.pstackTreeSha256}`);
+          }
         }
       }
       await scanContents(file, label, knownSecrets);
@@ -245,6 +253,10 @@ async function buildMacDiskImage(release, arch) {
 
 async function packageTarget(plan, options) {
   await checkVersions();
+  const pstackCheck = await verifyPstackBundle(root);
+  if (!pstackCheck.ok) {
+    throw new Error(`bundled pstack verification failed: ${pstackCheck.findings.map(f => `${f.file}: ${f.message}`).join("; ")}`);
+  }
   const manifest = await loadManifest(root);
   const asset = assetFor(manifest, plan.pi);
   const sidecar = await ensureSidecar({ root, key: plan.pi, cacheDir: options["pi-cache"] && path.resolve(options["pi-cache"]) });
@@ -274,6 +286,7 @@ async function packageTarget(plan, options) {
     await checkHeader(path.join(stage, server), plan);
     await cp(path.join(root, "dist"), path.join(stage, "dist"), { recursive: true });
     await cp(path.join(root, "sidecar/pi-extension"), path.join(stage, "sidecar/pi-extension"), { recursive: true });
+    await cp(path.join(root, "third_party/pstack"), path.join(stage, "pstack"), { recursive: true });
     await cp(sidecar.dir, path.join(stage, "pi/package"), { recursive: true });
     await cp(path.join(root, "third_party/pi/manifest.json"), path.join(stage, "pi/manifest.json"));
     await cp(path.join(root, "third_party/pi/LICENSE"), path.join(stage, "pi/LICENSE"));
@@ -293,15 +306,18 @@ async function packageTarget(plan, options) {
       extensions.push({ path: entry.path, sha256 });
       await verifyFile(path.join(stage, "sidecar/pi-extension", entry.path), sha256, entry.path);
     }
+    const pstackManifestSha256 = await sha256Of(path.join(root, "third_party/pstack/manifest.json"));
+    await verifyFile(path.join(stage, "pstack/manifest.json"), pstackManifestSha256, "bundled pstack manifest");
     await verifyFile(path.join(stage, "pi/package", asset.binary), asset.binarySha256, "bundled pi");
     const knownSecrets = Object.entries(process.env).filter(([k, v]) => /(?:TOKEN|PASSWORD|PRIVATE_KEY|API_KEY|SECRET)$/.test(k) && v.length >= 16).map(([, v]) => v);
-    const security = await auditPackage(stage, { knownSecrets, resources: { binary: asset.binary, sha256: asset.binarySha256, extensions } });
+    const security = await auditPackage(stage, { knownSecrets, resources: { binary: asset.binary, sha256: asset.binarySha256, extensions, pstackManifestSha256, pstackTreeSha256: pstackCheck.manifest.treeSha256 } });
     const git = await capture("git", ["rev-parse", "HEAD"], { cwd: root });
     const status = await capture("git", ["status", "--porcelain"], { cwd: root });
     await writeInventory(stage, { version: VERSION, target: plan.target, rustTarget: plan.triple,
       sourceCommit: git.stdout.trim(), sourceDirty: Boolean(status.stdout.trim()), build: "built-from-source",
       desktop: plan.native ? "native-installers-built; runtime-acceptance-separate" : "not-built; requires-native-OS-runner",
-      pi: { version: manifest.version, platform: plan.pi, archiveSha256: sidecar.archiveSha256, binarySha256: sidecar.binarySha256 }, security });
+      pi: { version: manifest.version, platform: plan.pi, archiveSha256: sidecar.archiveSha256, binarySha256: sidecar.binarySha256 },
+      pstack: { version: pstackCheck.manifest.version, treeSha256: pstackCheck.manifest.treeSha256, skillCount: pstackCheck.skillCount }, security });
     await verifyInventory(stage);
     const destination = path.join(outputRoot, plan.target);
     await rm(destination, { recursive: true, force: true });

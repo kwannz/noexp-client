@@ -10,7 +10,9 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
+  PersistedToolCall,
   ReasoningEffort,
+  RunToolExecutionPayload,
   StoredChatDraft,
 } from "@/core/bindings";
 import { isGatewayConfigured } from "@/core/transport";
@@ -23,15 +25,29 @@ export interface StreamingBufferEntry {
   seq: number;
 }
 
+export interface LiveToolExecutionItem {
+  toolCallId: string;
+  toolName: string;
+  status: "running" | "done" | "error";
+  argumentsJson: string | null;
+  output: string | null;
+  exitCode: number | null;
+  diff: string | null;
+}
+
 export interface StreamingBufferSlice {
   byMessageId: Record<string, StreamingBufferEntry>;
+  toolCallsByMessage: Record<string, LiveToolExecutionItem[]>;
   upsertBatch: (entries: ReadonlyArray<{ messageId: string; entry: StreamingBufferEntry }>) => void;
+  upsertToolExecution: (payload: RunToolExecutionPayload) => void;
+  clearToolCalls: (messageId: string) => void;
   removeMessage: (messageId: string) => void;
   resetAll: () => void;
 }
 
 export const useStreamingBufferStore = create<StreamingBufferSlice>((set) => ({
   byMessageId: {},
+  toolCallsByMessage: {},
   upsertBatch: (entries) => {
     if (entries.length === 0) return;
     set((state) => {
@@ -47,14 +63,64 @@ export const useStreamingBufferStore = create<StreamingBufferSlice>((set) => ({
       return next ? { byMessageId: next } : state;
     });
   },
+  upsertToolExecution: (payload) =>
+    set((state) => {
+      const list = state.toolCallsByMessage[payload.messageId] ?? [];
+      const idx = list.findIndex((item) => item.toolCallId === payload.toolCallId);
+      const nextList = list.slice();
+      if (idx === -1) {
+        nextList.push({
+          toolCallId: payload.toolCallId,
+          toolName: payload.toolName || "tool",
+          status: payload.phase === "end" ? (payload.isError ? "error" : "done") : "running",
+          argumentsJson: payload.argumentsJson ?? null,
+          output: payload.output ?? null,
+          exitCode: payload.exitCode ?? null,
+          diff: payload.diff ?? null,
+        });
+      } else {
+        const prev = nextList[idx];
+        nextList[idx] = {
+          toolCallId: prev.toolCallId,
+          toolName: payload.toolName || prev.toolName,
+          status: payload.phase === "end" ? (payload.isError ? "error" : "done") : prev.status,
+          argumentsJson: payload.argumentsJson ?? prev.argumentsJson,
+          output: payload.output ?? prev.output,
+          exitCode: payload.exitCode ?? prev.exitCode,
+          diff: payload.diff ?? prev.diff,
+        };
+      }
+      return {
+        toolCallsByMessage: {
+          ...state.toolCallsByMessage,
+          [payload.messageId]: nextList,
+        },
+      };
+    }),
+  clearToolCalls: (messageId) =>
+    set((state) => {
+      if (!(messageId in state.toolCallsByMessage)) return state;
+      const nextTools = { ...state.toolCallsByMessage };
+      delete nextTools[messageId];
+      return { toolCallsByMessage: nextTools };
+    }),
   removeMessage: (messageId) =>
     set((state) => {
-      if (!(messageId in state.byMessageId)) return state;
-      const next = { ...state.byMessageId };
-      delete next[messageId];
-      return { byMessageId: next };
+      const hasBuf = messageId in state.byMessageId;
+      const hasTools = messageId in state.toolCallsByMessage;
+      if (!hasBuf && !hasTools) return state;
+      const nextBuf = hasBuf ? { ...state.byMessageId } : state.byMessageId;
+      const nextTools = hasTools ? { ...state.toolCallsByMessage } : state.toolCallsByMessage;
+      if (hasBuf) delete nextBuf[messageId];
+      if (hasTools) delete nextTools[messageId];
+      return { byMessageId: nextBuf, toolCallsByMessage: nextTools };
     }),
-  resetAll: () => set((state) => (Object.keys(state.byMessageId).length === 0 ? state : { byMessageId: {} })),
+  resetAll: () =>
+    set((state) =>
+      Object.keys(state.byMessageId).length === 0 && Object.keys(state.toolCallsByMessage).length === 0
+        ? state
+        : { byMessageId: {}, toolCallsByMessage: {} },
+    ),
 }));
 
 export function mainConversations(conversations: Conversation[]) {
@@ -130,6 +196,14 @@ interface ChatStoreState {
   setPendingGatewaySend: (pending: PendingGatewaySend) => void;
   takeConfiguredGatewaySends: (saved: Pick<GlobalConfig, "apiKey" | "hasApiKey">) => PendingGatewaySend[];
   clearPendingGatewaySends: () => void;
+  toolOutputsExpanded: boolean;
+  toolOutputsEpoch: number;
+  toggleToolOutputsExpanded: () => void;
+  thinkingBlocksExpanded: boolean;
+  thinkingBlocksEpoch: number;
+  toggleThinkingBlocksExpanded: () => void;
+  persistedToolCalls: Record<string, Record<string, PersistedToolCall[]>>;
+  setPersistedToolCalls: (conversationId: string, items: PersistedToolCall[]) => void;
 }
 
 export const useChatStore = create<ChatStoreState>((set, get) => ({
@@ -181,6 +255,58 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     return pending;
   },
   clearPendingGatewaySends: () => set({ pendingGatewaySends: {} }),
+  toolOutputsExpanded: false,
+  toolOutputsEpoch: 0,
+  toggleToolOutputsExpanded: () => set((state) => ({
+    toolOutputsExpanded: !state.toolOutputsExpanded,
+    toolOutputsEpoch: state.toolOutputsEpoch + 1,
+  })),
+  thinkingBlocksExpanded: false,
+  thinkingBlocksEpoch: 0,
+  toggleThinkingBlocksExpanded: () => set((state) => ({
+    thinkingBlocksExpanded: !state.thinkingBlocksExpanded,
+    thinkingBlocksEpoch: state.thinkingBlocksEpoch + 1,
+  })),
+  persistedToolCalls: {},
+  setPersistedToolCalls: (conversationId, items) => set((state) => {
+    const prevConv = state.persistedToolCalls[conversationId];
+    const grouped: Record<string, PersistedToolCall[]> = {};
+    for (const item of items) {
+      const bucket = grouped[item.messageId] ?? [];
+      bucket.push(item);
+      grouped[item.messageId] = bucket;
+    }
+    let changed = !prevConv || Object.keys(prevConv).length !== Object.keys(grouped).length;
+    for (const [msgId, nextBucket] of Object.entries(grouped)) {
+      const prevBucket = prevConv?.[msgId];
+      if (
+        prevBucket &&
+        prevBucket.length === nextBucket.length &&
+        prevBucket.every((a, i) => {
+          const b = nextBucket[i];
+          return (
+            a.callId === b.callId &&
+            a.turn === b.turn &&
+            a.toolName === b.toolName &&
+            a.isError === b.isError &&
+            a.arguments === b.arguments &&
+            a.output === b.output
+          );
+        })
+      ) {
+        grouped[msgId] = prevBucket;
+      } else {
+        changed = true;
+      }
+    }
+    if (!changed) return state;
+    return {
+      persistedToolCalls: {
+        ...state.persistedToolCalls,
+        [conversationId]: grouped,
+      },
+    };
+  }),
 }));
 
 export interface SentDraft {

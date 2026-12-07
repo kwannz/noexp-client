@@ -14,7 +14,7 @@
 - **ADR-011**：Web/局域网免口令解锁，保留 HttpOnly Cookie、X-Noexp-Csrf、Host/Origin 校验。
 - **ADR-014**：草稿仅存纯文本；写文件运行时拒绝回滚、撤销、提交；重启不恢复 SSH 转发；M10 不引入账号/组织层级。
 - **ADR-017 / STO-NO-KEYCHAIN-01**：凭据仅存应用数据目录 `.noexp_secret`，按网关源分槽，同目录数据库共用，锁内重读、原子替换并同步；Qdrant 密钥仅由 PalaceSecretStore 存 `.noexp_palace_<id>.secret`，随宫殿删除。两类文件 Unix 权限 0600，密钥不入 SQLite。零 OS Keychain 读写，旧条目不读、不迁移、不删除；测试可显式用内存后端。
-- **ADR-018**：Safe pi v1.7.0 Option A-Hybrid 唯一内核，默认 Yolo；Plan 对超时、断连、加载异常、未知工具默认拒绝。网关原始凭据只在 Rust 内存，由 net 唯一 127.0.0.1 代理注入；回合 bearer 仅驻扩展闭包且从 bash 环境剥离。工具仅走既有 stdin/stdout JSONL，禁止新增特权环回端口。固定二进制须验 manifest SHA-256；仅 drivers/pi/sandbox.rs::spawn_confined 派生 pi，OS 沙箱阻断密钥文件与 ~/.ssh；其余进程统一经 drivers/process.rs。禁止抄录 GPL zed，MIT 移植保留署名。
+- **ADR-018**：Safe pi v1.8.0 Option A-Hybrid 唯一内核，默认 Yolo；Plan 对超时、断连、加载异常、未知工具默认拒绝。网关原始凭据只在 Rust 内存，由 net 唯一 127.0.0.1 代理注入；回合 bearer 仅驻扩展闭包且从 bash 环境剥离。工具仅走既有 stdin/stdout JSONL，禁止新增特权环回端口。固定二进制须验 manifest SHA-256；仅 drivers/pi/sandbox.rs::spawn_confined 派生 pi，OS 沙箱阻断密钥文件与 ~/.ssh；其余进程统一经 drivers/process.rs。禁止抄录 GPL zed，MIT 移植保留署名。
 
 ## 开发流程、版本与验收
 - 每项变更关联台账编号或阶段验收项；先失败测试再修，一问题一编号一提交；同树一个写入方。界面三语并遵循术语表。

@@ -51,6 +51,11 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
   toggleSidebar: () => void;
   onNewChat: () => Promise<void>;
   onSwapPanels?: () => void;
+  onToggleToolOutputs?: () => void;
+  onToggleThinkingBlocks?: () => void;
+  onCycleModel?: (delta: 1 | -1) => void;
+  onCopyLastReply?: () => void;
+  onEscapeStreaming?: () => void;
 }
 
 export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
@@ -72,25 +77,42 @@ export function useGlobalShortcuts(p: UseGlobalShortcutsParams) {
         return;
       }
       if (mod && !e.shiftKey && !e.altKey && key === "k") { e.preventDefault(); p.toggleModelPalette(); return; }
+      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "l") { e.preventDefault(); p.toggleModelPalette(); return; }
+      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "o" && p.onToggleToolOutputs) { e.preventDefault(); p.onToggleToolOutputs(); return; }
+      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "t" && p.onToggleThinkingBlocks) { e.preventDefault(); p.onToggleThinkingBlocks(); return; }
+      if (e.ctrlKey && !e.metaKey && !e.altKey && key === "p" && p.onCycleModel) { e.preventDefault(); p.onCycleModel(e.shiftKey ? -1 : 1); return; }
+      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "x" && p.onCopyLastReply) {
+        const sel = typeof window !== "undefined" ? window.getSelection()?.toString() ?? "" : "";
+        const target = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement ? e.target : null;
+        const inputHasSel = Boolean(target && target.selectionStart !== target.selectionEnd);
+        if (!sel && !inputHasSel) { e.preventDefault(); p.onCopyLastReply(); return; }
+      }
       if (mod && e.shiftKey && !e.altKey && key === "o") { e.preventDefault(); void p.onNewChat(); return; }
       if (mod && !e.shiftKey && ((!e.altKey && key === "b") || e.key === "\\")) { e.preventDefault(); p.toggleSidebar(); return; }
       const tool = toolForShortcut(e);
       if (tool) { e.preventDefault(); toggleTool(tool.id); return; }
       if (e.key === "Escape") {
         const top = resolveTopEscapeSurface(p);
-        if (!top) return;
-        e.preventDefault();
-        if (top === "modelPalette") p.setModelPaletteOpen(false);
-        else if (top === "compactSplit") p.setSplitOpen(false);
-        else if (top === "compactSidebar") p.setSidebarOpen(false);
-        else p.onCloseDrawer();
+        if (top) {
+          e.preventDefault();
+          if (top === "modelPalette") p.setModelPaletteOpen(false);
+          else if (top === "compactSplit") p.setSplitOpen(false);
+          else if (top === "compactSidebar") p.setSidebarOpen(false);
+          else p.onCloseDrawer();
+          return;
+        }
+        if (!e.defaultPrevented && p.onEscapeStreaming) {
+          e.preventDefault();
+          p.onEscapeStreaming();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    p.activeDrawer, p.activePage, p.isCompactViewport, p.modelPaletteOpen, p.onCloseDrawer, p.onNewChat,
-    p.onOpenSearch, p.onSwapPanels, p.searchOpen, p.setModelPaletteOpen, p.setSidebarOpen,
-    p.setSplitOpen, p.sidebarOpen, p.splitOpen, p.toggleModelPalette, p.toggleSidebar,
+    p.activeDrawer, p.activePage, p.isCompactViewport, p.modelPaletteOpen, p.onCloseDrawer, p.onCopyLastReply,
+    p.onCycleModel, p.onEscapeStreaming, p.onNewChat, p.onOpenSearch, p.onSwapPanels, p.onToggleThinkingBlocks,
+    p.onToggleToolOutputs, p.searchOpen, p.setModelPaletteOpen, p.setSidebarOpen, p.setSplitOpen,
+    p.sidebarOpen, p.splitOpen, p.toggleModelPalette, p.toggleSidebar,
   ]);
 }

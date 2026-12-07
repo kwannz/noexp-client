@@ -41,7 +41,13 @@ pub(crate) async fn aux_request(
     timeout: Option<Duration>,
     cancel_rx: Option<&mut watch::Receiver<bool>>,
 ) -> AppResult<StreamAttemptOutput> {
-    if req.config.api_key.trim().is_empty() {
+    if req.config.api_key.trim().is_empty()
+        && !req
+            .config
+            .providers
+            .iter()
+            .any(|provider| provider.enabled && !provider.api_key.trim().is_empty())
+    {
         return Err(AppError::coded(
             "NET-030",
             ErrorClass::UserFixable,

@@ -563,12 +563,12 @@ async fn model_directory_offers_every_text_and_image_model() {
         .sync_gateway_models(&config)
         .await
         .expect_err("a directory with no chat model");
-    assert_eq!(only_images.code(), "NET-011");
+    assert_eq!(only_images.code(), "NET-099");
     let retried = client
         .model_spec(&config, TERRA, false)
         .await
         .expect_err("a failed refresh invalidates the cached list");
-    assert_eq!(retried.code(), "NET-011");
+    assert_eq!(retried.code(), "NET-099");
     shutdown.send(()).expect("stop gateway");
 }
 

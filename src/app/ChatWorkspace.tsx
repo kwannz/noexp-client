@@ -8,11 +8,14 @@ import type { NoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { AskRequest, BrowserSpaceState, GlobalConfig, GroupBot, ModelSpec, PermissionMode, RunUsagePayload, Skill } from "@/core/bindings";
 import { selectConversationRunView, useRunStore } from "@/core/runStore";
+import { selectEnabledSystemSkills, useSystemSkillsCatalog } from "@/core/systemSkillsCatalog";
 import { useI18n } from "@/core/i18n";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
+import { nextReasoningEffort, type PiSlashCommandId } from "@/features/chat/composerPiHelpers";
 import { extractDelegateCardsFromContent, replyDeckArtifact, replyNarrationArtifact } from "@/features/chat/delegateEvidence";
 import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
+import { PiSessionFooter } from "@/features/chat/PiSessionFooter";
 import { videoStudioArtifact } from "@/features/preview/localVideo";
 import { transcriptionStudioArtifact } from "@/features/preview/transcription";
 import { UsageMeter } from "@/features/chat/UsageMeter";
@@ -23,8 +26,12 @@ import { CompactionIndicator } from "@/features/context/CompactionIndicator";
 import { GroupRoomEmptyState } from "@/features/chat/GroupMembersBar";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { AskBanner } from "@/features/ask/AskBanner";
+import { executePiSlashCommand } from "@/app/piSlashCommand";
+import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useQueueState } from "@/app/useQueueState";
 import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
+import { ipc } from "@/core/transport";
+import { copyToClipboard } from "@/ui/utils";
 
 type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
   "handleSend" | "handleCancel" | "handleRetryWithModel" | "handleToggleMute" | "handleDeleteMessage" | "handleEnhancePrompt" |
@@ -62,16 +69,20 @@ interface ChatWorkspaceProps {
   onMentionBot?: (name: string) => void;
   onOpenBotHomeChat?: (bot: GroupBot) => void;
   onManageGroupRoom?: () => void;
+  workspaceBranch?: string | null;
+  onOpenModelPalette?: () => void;
+  onNewChat?: () => void;
   showToast: Parameters<typeof useQueueState>[0]["showToast"];
 }
 
 export function ChatWorkspace({
   models,
   welcomeActions,
+  welcomeSecondary,
   conversationId, actions, account, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
   onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode,
-  onMentionBot, onOpenBotHomeChat, onManageGroupRoom, showToast,
+  onMentionBot, onOpenBotHomeChat, onManageGroupRoom, workspaceBranch = null, onOpenModelPalette, onNewChat, showToast,
 }: ChatWorkspaceProps) {
   const tree = useChatStore((state) => conversationId ? state.trees[conversationId] : null);
   const turnError = useChatStore((state) => (conversationId ? state.turnErrors[conversationId] ?? null : null));
@@ -83,6 +94,8 @@ export function ChatWorkspace({
   const runs = useRunStore((s) => s.runs);
   const latest = useRunStore((s) => s.latestRunIdByConversation);
   const run = useMemo(() => selectConversationRunView(runs, latest, conversationId), [runs, latest, conversationId]);
+  const systemCatalog = useSystemSkillsCatalog((s) => s.catalog);
+  const enabledSystemSkills = useMemo(() => selectEnabledSystemSkills(systemCatalog), [systemCatalog]);
   const queue = useQueueState({ activeConvId: conversationId, activeRunId: run.activeRunId, showToast });
   const activePreset = presets.find((p) => p.id === (tree?.conversation.skillId ?? selectedPresetId)) ?? null;
   const setText = (text: string) => updateDraft(conversationId, { text });
@@ -141,10 +154,57 @@ export function ChatWorkspace({
   };
 
   const ownerApprovals = approvals.filter((item) => item.conversationId === conversationId);
+  const effectiveModelId = tree?.conversation.activeModel ?? config?.defaultModel ?? "";
+  const activeModel = models.find((model) => model.id === effectiveModelId);
+  const effectiveReasoningEffort = draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default";
+  const effectivePermissionMode = tree?.conversation.permissionMode ?? config?.defaultPermissionMode ?? "collaborate";
+  const workspaceFolder = tree?.conversation.worktreePath || tree?.conversation.workspaceRoot || null;
+
+  const handleDequeueToDraft = () => {
+    if (!conversationId) return;
+    void queue.handleClearQueue().then((restored) => {
+      if (restored.length === 0) return;
+      updateDraft(conversationId, (current) => ({
+        text: [...restored, current.text.trim()].filter(Boolean).join("\n\n"),
+      }));
+      inputRef?.current?.focus();
+    });
+  };
+
+  const handleRunUserBash = (command: string, excludeFromContext: boolean) => {
+    if (!conversationId) return;
+    void ipc.runUserBash({ conversationId, command, excludeFromContext })
+      .then(() => refreshOpenChatTree(conversationId))
+      .catch((err) => {
+        const prefix = excludeFromContext ? "!!" : "!";
+        updateDraft(conversationId, (cur) => (cur.text.trim() ? {} : { text: `${prefix}${command}` }));
+        showToast(err, "error");
+      });
+  };
+
+  const handlePiSlashCommand = (cmd: PiSlashCommandId) => {
+    void executePiSlashCommand(cmd, {
+      conversationId,
+      latestReplyText,
+      effectiveModelId,
+      activeModel,
+      effectiveReasoningEffort,
+      contextTokens: usage?.contextTokens ?? tree?.budget?.totalContextTokens ?? 0,
+      contextWindow: usage?.contextWindow ?? tree?.budget?.contextWindow ?? activeModel?.contextWindow ?? 0,
+      onNewChat,
+      onOpenModelPalette,
+      updateReasoningEffort: (reasoningEffort) => updateDraft(conversationId, { reasoningEffort }),
+      copyText: copyToClipboard,
+      exportHtml: (id) => ipc.exportPiSessionHtml(id),
+      t,
+      showToast,
+    });
+  };
+
   const quiet = tree && run.harnessPhase === "idle" && !ownerApprovals.length && !tree.interruptedRuns.length && !workflowPlanSlot && turnError == null;
   const emptyView = welcomeActions ? "examples" : quiet ? (tree.conversation.parentConversationId ? "side" : "main") : null;
   const stream = <ChatStream emptyView={emptyView} conversationId={conversationId} activePath={tree?.activePath ?? []} nodes={tree?.nodes ?? {}}
-      activePreset={activePreset} streamingMessageId={run.streamingMessageId} harnessPhase={run.harnessPhase}
+      activePreset={activePreset} streamingMessageId={run.streamingMessageId} harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}
       hasApiKey={gatewayConnected} gatewayLabel={gatewayHostLabel} scrollSignal={draft.scrollSignal}
       interruptedRuns={tree?.interruptedRuns} groundingWarningsByMessage={groundingWarningsByMessage}
       contextEndMessageId={tree?.conversation.contextEndMessageId} workflowPlanSlot={workflowPlanSlot}
@@ -185,7 +245,7 @@ export function ChatWorkspace({
       onAddAttachments={(files) => updateDraft(conversationId, (current) => ({ attachments: [...current.attachments, ...files] }))}
       onRemoveAttachment={(id) => updateDraft(conversationId, (current) => ({ attachments: current.attachments.filter((item) => item.id !== id) }))}
       enableBrowser={draft.enableBrowser} onToggleBrowser={() => updateDraft(conversationId, (current) => ({ enableBrowser: !current.enableBrowser }))}
-      activePreset={activePreset} presets={presets} spaces={spaces.filter((space) => space.conversationId === conversationId)}
+      activePreset={activePreset} presets={presets} systemSkills={enabledSystemSkills} spaces={spaces.filter((space) => space.conversationId === conversationId)}
       onSelectPreset={(preset) => void actions.handleSelectPreset(preset, conversationId)}
       onClearPreset={() => void actions.handleSelectPreset(null, conversationId)} onOpenSkillsDrawer={() => onOpenSkillsDrawer(conversationId)}
       onOpenSlides={openLatestReplyDeck} onOpenNarration={openLatestReplyNarration} onOpenVideo={openVideoStudio} onOpenTranscription={openTranscription} onDraftImage={draftImage} onOpenWorkflows={onOpenWorkflows}
@@ -200,18 +260,44 @@ export function ChatWorkspace({
           attachments: current.attachments.filter((item) => !draft.attachments.some((sent) => sent.id === item.id)),
         }));
       })}
-      onInjectNow={isGroup ? undefined : () => void queue.handleInjectDraft(draft.text).then((ok) => {
+      onInjectNow={isGroup ? undefined : () => void queue.handleInjectDraft(draft.text, "steer").then((ok) => {
         if (ok) updateDraft(conversationId, (current) => ({ text: current.text === draft.text ? "" : current.text }));
       })}
+      onFollowUpNow={isGroup ? undefined : () => void queue.handleInjectDraft(draft.text, "follow_up").then((ok) => {
+        if (ok) updateDraft(conversationId, (current) => ({ text: current.text === draft.text ? "" : current.text }));
+      })}
+      onDequeueToDraft={isGroup ? undefined : handleDequeueToDraft}
+      onRunUserBash={isGroup || !conversationId ? undefined : handleRunUserBash}
+      onPiSlashCommand={handlePiSlashCommand}
       queueSlot={<MessageQueueBar queue={queue.queue} isStreaming={run.isStreaming} onUpdate={queue.handleUpdateQueued}
         onDelete={queue.handleDeleteQueued} onInjectNow={queue.handleInjectQueuedItem} onResume={queue.handleResumeQueue}
-        onClear={queue.handleClearQueue} />}
+        onClear={async () => { await queue.handleClearQueue(); }} />}
       usageSlot={<UsageMeter usage={usage} />} onCancel={() => void actions.handleCancel(conversationId)}
-      permissionMode={tree?.conversation.permissionMode ?? config?.defaultPermissionMode ?? "collaborate"}
+      permissionMode={effectivePermissionMode}
       onChangePermissionMode={onChangePermissionMode}
-      reasoningEffort={draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default"}
-      model={models.find((model) => model.id === (tree?.conversation.activeModel ?? config?.defaultModel))}
+      reasoningEffort={effectiveReasoningEffort}
+      model={activeModel}
       onChangeReasoningEffort={(reasoningEffort) => updateDraft(conversationId, { reasoningEffort })} />
-    {welcomeActions && <div className="workspace-home-shortcuts">{welcomeActions()}</div>}
+    {!welcomeActions && (
+      <PiSessionFooter
+        workspaceFolder={workspaceFolder}
+        workspaceBranch={workspaceBranch}
+        permissionMode={effectivePermissionMode}
+        model={activeModel}
+        modelId={effectiveModelId}
+        reasoningEffort={effectiveReasoningEffort}
+        budget={tree?.budget ?? null}
+        usage={usage}
+        queuedCount={queue.queue?.items.filter((i) => i.status === "pending").length ?? 0}
+        onCycleReasoningEffort={() => updateDraft(conversationId, { reasoningEffort: nextReasoningEffort(effectiveReasoningEffort, activeModel) })}
+        onOpenModelPalette={onOpenModelPalette}
+      />
+    )}
+    {welcomeActions && (
+      <div className="workspace-home-shortcuts">
+        {welcomeActions()}
+        {welcomeSecondary && <div className="workspace-home-secondary">{welcomeSecondary}</div>}
+      </div>
+    )}
   </>;
 }

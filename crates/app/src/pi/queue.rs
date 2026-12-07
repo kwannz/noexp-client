@@ -46,12 +46,14 @@ impl PiRuntime {
         Ok(latest)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn inject_run_message(
         &self,
         conversation_id: &str,
         run_id: Option<&str>,
         content: String,
         queued_message_id: Option<&str>,
+        delivery_mode: kernel::PiQueueDeliveryMode,
         ssh_cb: Option<SshExecCallback>,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<Value> {
@@ -123,6 +125,7 @@ impl PiRuntime {
                 eff_content = saved.content;
                 eff_attachments = saved.attachments;
                 eff_qid = Some(saved.id);
+                self.emit_queue_snapshot(clean_conv, sink.as_ref());
             }
             if let Some(ref qid) = eff_qid {
                 lock_std(&sched_ids).push(qid.clone());
@@ -138,6 +141,7 @@ impl PiRuntime {
                     content: eff_content.clone(),
                     attachments: eff_attachments.clone(),
                     queued_message_id: eff_qid.clone(),
+                    delivery_mode,
                     ack_tx,
                 })
                 .is_ok()

@@ -97,6 +97,23 @@ export function extractBridgeErrorMessage(value: JsonObject): string | null {
   return null;
 }
 
+export function recordDelegatedUsageIfPresent(
+  appendUsage: ((entry: JsonObject) => void) | undefined,
+  toolName: BridgedToolName,
+  result: ToolResult,
+): void {
+  if (toolName !== "delegate" || typeof appendUsage !== "function" || !isJsonObject(result.usage)) {
+    return;
+  }
+  const u = result.usage;
+  const input = typeof u.inputTokens === "number" ? u.inputTokens : typeof u.promptTokens === "number" ? u.promptTokens : 0;
+  const output = typeof u.outputTokens === "number" ? u.outputTokens : typeof u.completionTokens === "number" ? u.completionTokens : 0;
+  const cacheRead = typeof u.cachedTokens === "number" ? u.cachedTokens : 0;
+  if (input <= 0 && output <= 0) return;
+  const model = typeof u.model === "string" && u.model.trim().length > 0 ? u.model : "delegated";
+  appendUsage({ provider: "noexp", model, input, output, cacheRead, cacheWrite: 0, cost: 0 });
+}
+
 export function normalizeBridgedToolResult(toolName: BridgedToolName, value: JsonObject): ToolResult {
   const details: JsonObject = isJsonObject(value.details) ? value.details : {};
   const usage: JsonObject | undefined = isJsonObject(value.usage) ? value.usage : undefined;

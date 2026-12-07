@@ -18,6 +18,9 @@ pub struct AccountSummary {
     pub beta_credit: AccountBetaCredit,
     #[serde(alias = "app_group")]
     pub app_group: Option<AccountGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

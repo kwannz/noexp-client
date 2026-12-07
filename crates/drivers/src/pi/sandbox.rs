@@ -627,7 +627,21 @@ fn prepare_effective_policy(
             pol.read_only_paths.push(cp);
         }
     }
-    pol.read_only_paths.extend(spec.skills.iter().cloned());
+    let existing_ro_dirs: Vec<PathBuf> = pol
+        .read_only_paths
+        .iter()
+        .map(|p| canonicalize_best_effort(p))
+        .filter(|p| p.is_dir())
+        .collect();
+    for skill in &spec.skills {
+        let canon = canonicalize_best_effort(skill);
+        if !existing_ro_dirs
+            .iter()
+            .any(|existing| canon.starts_with(existing))
+        {
+            pol.read_only_paths.push(canon);
+        }
+    }
     Ok(pol)
 }
 
@@ -873,7 +887,7 @@ pub fn spawn_confined(spec: &PiLaunchSpec) -> AppResult<ConfinedPiSpawn> {
         select_confined_program_and_args(&pol, tmp.path(), &vb.path, &argv)?;
     let base = ProcessSpec::new(&prog)
         .args(&full)
-        .current_dir(&canonicalize_best_effort(&spec.cwd))
+        .current_dir(canonicalize_best_effort(&spec.cwd))
         .env_clear()
         .stdin_piped();
     let ps = envs.into_iter().fold(base, |s, (k, v)| s.env(k, v));

@@ -169,6 +169,6 @@ async fn bench_100_models_keeps_image_and_filters_speech_and_embedding_families_
         .await
         .unwrap_err()
         .code(),
-        "NET-011"
+        "NET-099"
     );
 }

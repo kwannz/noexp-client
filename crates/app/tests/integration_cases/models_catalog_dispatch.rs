@@ -259,7 +259,7 @@ fn every_live_text_model_is_offered_and_only_synced_models_can_be_chosen() {
                         "tts-1",
                         "text-embedding-3-small",
                     ])),
-                    "NET-011",
+                    "NET-099",
                 ),
                 (
                     ModelsScript::Status(500, "gateway unavailable".into()),

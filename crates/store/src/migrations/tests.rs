@@ -14,7 +14,8 @@ use crate::{SecretBackendMode, SqliteStore};
 use kernel::{
     CompactionModelOverride, CompactionReserve, CompactionSegment, CompactionSettings,
     FanoutBranchSummary, FanoutSessionView, GatewayReportedUsage, LastRequestCache, MessageRole,
-    PromptCacheKey, QueuedMessageStatus, RunItem, RunTraceEvent, ScheduleJob, ScheduleTrigger,
+    ModelProviderConfig, PromptCacheKey, ProviderApiKind, QueuedMessageStatus, RunItem,
+    RunTraceEvent, ScheduleJob, ScheduleTrigger,
 };
 
 struct SplitMix64(u64);
@@ -844,4 +845,127 @@ fn exact_previous_schema_upgrades_history_tables_without_archiving_user_data() {
     let (_, notice) = super::open_or_archive_canonical(&path).unwrap();
     assert!(notice.is_none());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn baseline_only_upgrades_in_place_to_provider_tables_without_archive() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("baseline_only.db");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(super::BASELINE_DDL).unwrap();
+        let fingerprint = SchemaFingerprint::compute(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO schema_baseline(id, version, fingerprint, initialized_at) VALUES (1, 1, ?1, 'before')",
+            [fingerprint.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversations(id, title, active_model, created_at, updated_at, workspace_root) VALUES ('saved', 'Keep baseline', 'model', 'before', 'before', '/saved/baseline')",
+            [],
+        )
+        .unwrap();
+    }
+    let (conn, notice) = open_or_archive_canonical(&path).unwrap();
+    assert!(notice.is_none(), "known baseline must upgrade in place");
+    assert_eq!(
+        SchemaFingerprint::compute(&conn).unwrap(),
+        *SchemaFingerprint::canonical()
+    );
+    assert!(table_has_column(&conn, "model_providers", "id").unwrap());
+    assert!(table_has_column(&conn, "provider_catalog_cache", "spec_json").unwrap());
+    assert!(!table_has_column(&conn, "model_providers", "api_key").unwrap());
+    assert!(!table_has_column(&conn, "provider_catalog_cache", "api_key").unwrap());
+    let saved: (String, String) = conn
+        .query_row(
+            "SELECT title, workspace_root FROM conversations WHERE id = 'saved'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(saved, ("Keep baseline".into(), "/saved/baseline".into()));
+    drop(conn);
+    assert!(backup_files_in(dir.path(), "baseline_only.db").is_empty());
+}
+
+#[test]
+fn baseline_history_upgrades_in_place_to_provider_tables_without_archive() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("baseline_history.db");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(super::BASELINE_DDL).unwrap();
+        conn.execute_batch(super::HISTORY_DDL).unwrap();
+        let fingerprint = SchemaFingerprint::compute(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO schema_baseline(id, version, fingerprint, initialized_at) VALUES (1, 1, ?1, 'before')",
+            [fingerprint.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversations(id, title, active_model, created_at, updated_at, workspace_root) VALUES ('saved', 'Keep history', 'model', 'before', 'before', '/saved/history')",
+            [],
+        )
+        .unwrap();
+    }
+    let (conn, notice) = open_or_archive_canonical(&path).unwrap();
+    assert!(
+        notice.is_none(),
+        "known baseline+history must upgrade in place"
+    );
+    assert_eq!(
+        SchemaFingerprint::compute(&conn).unwrap(),
+        *SchemaFingerprint::canonical()
+    );
+    assert!(table_has_column(&conn, "model_providers", "base_url").unwrap());
+    assert!(table_has_column(&conn, "provider_catalog_cache", "spec_json").unwrap());
+    let saved: (String, String) = conn
+        .query_row(
+            "SELECT title, workspace_root FROM conversations WHERE id = 'saved'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(saved, ("Keep history".into(), "/saved/history".into()));
+    drop(conn);
+    assert!(backup_files_in(dir.path(), "baseline_history.db").is_empty());
+}
+
+#[test]
+fn provider_key_roundtrip_keeps_plaintext_out_of_every_sqlite_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("provider_keys.db");
+    let store = SqliteStore::open_with_secret_mode(&path, SecretBackendMode::File).unwrap();
+    let mut config = store.get_config().unwrap();
+    config.providers = vec![ModelProviderConfig {
+        id: "deepseek".into(),
+        name: "DeepSeek".into(),
+        base_url: kernel::DEFAULT_DEEPSEEK_BASE_URL.into(),
+        api_kind: ProviderApiKind::OpenAiCompletions,
+        enabled: true,
+        api_key: "sk-provider-plaintext-sentinel".into(),
+        has_api_key: false,
+    }];
+    let saved = store.save_config(&config).unwrap();
+    assert_eq!(saved.providers.len(), 1);
+    assert!(saved.providers[0].has_api_key);
+    assert!(saved.providers[0].api_key.is_empty());
+
+    let sentinel = b"sk-provider-plaintext-sentinel";
+    for entry in fs::read_dir(dir.path()).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("provider_keys.db") {
+            continue;
+        }
+        let bytes = fs::read(entry.path()).unwrap();
+        assert!(
+            !bytes
+                .windows(sentinel.len())
+                .any(|window| window == sentinel),
+            "SQLite file {name} must never contain the provider key"
+        );
+    }
+    let secret = fs::read_to_string(dir.path().join(".noexp_secret")).unwrap();
+    assert!(secret.contains("sk-provider-plaintext-sentinel"));
 }

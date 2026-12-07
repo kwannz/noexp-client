@@ -433,17 +433,17 @@ pub async fn run_guarded_browser_actions_on_page(
             if finding.denied_by_policy {
                 return Err(AppError::ApprovalRejected(finding.summary));
             }
-            if !more && finding.category != RiskCategory::CaptchaOr2fa {
-                if !ctx
+            if !more
+                && finding.category != RiskCategory::CaptchaOr2fa
+                && !ctx
                     .ask_finding(
                         finding,
                         "Post-navigation review approved; returning page snapshot",
                         cancel_rx,
                     )
                     .await?
-                {
-                    return Ok(BrowserGuardOutcome::Cancelled(None));
-                }
+            {
+                return Ok(BrowserGuardOutcome::Cancelled(None));
             }
         }
 

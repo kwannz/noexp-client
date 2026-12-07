@@ -152,13 +152,11 @@ impl PinnedResolver {
             return Err(blocked_err(&host, reason));
         }
 
-        if is_blocked_hostname(&host) {
-            if !(allow_loopback && host == "localhost") {
-                return Err(blocked_err(
-                    &host,
-                    "loopback or local/internal hostname is not allowed",
-                ));
-            }
+        if is_blocked_hostname(&host) && !(allow_loopback && host == "localhost") {
+            return Err(blocked_err(
+                &host,
+                "loopback or local/internal hostname is not allowed",
+            ));
         }
 
         if let Some(existing_lease) = self.try_retain_existing(&host) {

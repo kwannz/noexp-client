@@ -247,14 +247,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_manifest_matches_pinned_v1_7_0_darwin_arm64_sha256() {
+    fn embedded_manifest_matches_pinned_v1_8_0_darwin_arm64_sha256() {
         let manifest = embedded_pi_manifest();
         assert_eq!(manifest.schema_version, 1);
-        assert_eq!(manifest.version, "1.7.0");
+        assert_eq!(manifest.version, "1.8.0");
         assert_eq!(manifest.license, "MIT");
         assert_eq!(
             manifest.assets["darwin-arm64"].binary_sha256.as_deref(),
-            Some("39160fbe09f95af841ff8d5b99b8d51f0249deeb55013eca6568b8c2a438e02e")
+            Some("24b988e6dce506cffd16fe663cb737efa6b6415dbfeb82821de0179182c30b58")
         );
         assert_eq!(platform_key_for("macos", "aarch64"), Some("darwin-arm64"));
         assert_eq!(platform_key_for("linux", "x86_64"), Some("linux-x64"));

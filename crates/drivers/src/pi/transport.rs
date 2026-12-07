@@ -206,7 +206,7 @@ impl TransportShared {
     }
 }
 
-/// Normalizes a raw `pi` v1.7.0 JSON event record into `kernel::pi::PiSessionEvent` when applicable.
+/// Normalizes a raw `pi` v1.8.0 JSON event record into `kernel::pi::PiSessionEvent` when applicable.
 pub fn normalize_pi_session_event(raw: &Value) -> Option<PiSessionEvent> {
     let record_type = raw.get("type")?.as_str()?;
     match record_type {
@@ -758,7 +758,7 @@ impl PiProcess {
         Ok(response)
     }
 
-    // integration-test-hook: crates/drivers/tests/pi_pool_and_lock_tests.rs queries real pi v1.7.0 state.
+    // integration-test-hook: crates/drivers/tests/pi_pool_and_lock_tests.rs queries real pi v1.8.0 state.
     pub async fn get_state(&self, timeout: Duration) -> AppResult<Value> {
         let resp = self.send_command("get_state", json!({}), timeout).await?;
         Ok(resp.data.unwrap_or(Value::Null))
@@ -809,12 +809,12 @@ impl PiProcess {
 
     // integration-test-hook: crates/drivers/tests/pi_driver_tests.rs tests switch_session RPC framing.
     pub async fn switch_session(&self, session_path: &Path, timeout: Duration) -> AppResult<Value> {
+        let mut payload = json!({ "sessionPath": session_path.to_string_lossy() });
+        if let Some(dir) = session_path.parent() {
+            payload["sessionDir"] = Value::String(dir.to_string_lossy().into_owned());
+        }
         let resp = self
-            .send_command(
-                "switch_session",
-                json!({ "sessionPath": session_path.to_string_lossy() }),
-                timeout,
-            )
+            .send_command("switch_session", payload, timeout)
             .await?;
         Ok(resp.data.unwrap_or(Value::Null))
     }
@@ -914,7 +914,7 @@ async fn read_process_rss_bytes(pid: u32) -> Option<u64> {
         }
         let text = String::from_utf8_lossy(&out.stdout);
         let kib: u64 = text.trim().parse().ok()?;
-        return Some(kib.saturating_mul(1024));
+        Some(kib.saturating_mul(1024))
     }
 
     #[cfg(not(unix))]

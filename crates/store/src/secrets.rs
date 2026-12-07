@@ -70,6 +70,17 @@ fn raw_entry_bug() -> AppError {
     kernel::bug!("STO-027", "run=none conversation=none: raw secret misuse")
 }
 
+/// Canonicalizes an HTTP origin for slot lookup. Provider base URLs may carry a path; the
+/// origin is the scheme, host and non-default port. Only public HTTPS origins are accepted.
+pub fn normalize_origin(raw: &str) -> AppResult<String> {
+    let normalized = kernel::normalize_provider_base_url(raw)?;
+    let (scheme, rest) = normalized
+        .split_once("://")
+        .ok_or_else(|| user_err("STO-029", "Origin must contain a scheme and host"))?;
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    Ok(format!("{scheme}://{}", &rest[..authority_end]))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum SecretLastOp {
     #[default]
@@ -709,6 +720,18 @@ impl SecretStore {
         doc.merge_slot_from(&candidate, GATEWAY_ORIGIN, false)?;
         Ok(doc)
     }
+    fn changed_doc_for(mut doc: Doc, origin: &str, change: SlotChange<'_>) -> AppResult<Doc> {
+        let mut candidate = doc.only_slot(origin);
+        change.apply(&mut candidate, origin, false)?;
+        doc.merge_slot_from(&candidate, origin, false)?;
+        Ok(doc)
+    }
+    fn origin_unsupported() -> AppError {
+        user_err(
+            "STO-029",
+            "Origin-scoped API keys require the shared secret document, not a raw palace secret file",
+        )
+    }
     fn update_slot(&self, change: SlotChange<'_>) -> AppResult<()> {
         let op = if matches!(change, SlotChange::Key(None) | SlotChange::ClearAccount(_)) {
             "delete"
@@ -749,6 +772,54 @@ impl SecretStore {
         })();
         state.finish(op, backend, result)
     }
+    fn update_slot_for_origin(&self, origin: &str, change: SlotChange<'_>) -> AppResult<()> {
+        let origin = normalize_origin(origin)?;
+        let op = if matches!(change, SlotChange::Key(None) | SlotChange::ClearAccount(_)) {
+            "delete"
+        } else {
+            "write"
+        };
+        let backend = if matches!(self.provider, SecretProvider::Memory) {
+            "memory"
+        } else {
+            "file_0600"
+        };
+        let mut state = self.st();
+        let result = (|| {
+            match self.provider {
+                SecretProvider::RawFile => Err(Self::origin_unsupported())?,
+                SecretProvider::Memory => {
+                    let doc = match &state.cache {
+                        SecretCache::Doc(doc) => doc.clone(),
+                        _ => Doc::empty(),
+                    };
+                    state.cache = SecretCache::Doc(Self::changed_doc_for(doc, &origin, change)?);
+                }
+                SecretProvider::File => {
+                    let _lock = self.lock_file()?;
+                    let doc = Self::changed_doc_for(self.read_file_doc()?, &origin, change)?;
+                    self.write_file(Some(&doc.encode()))?;
+                    state.cache = SecretCache::Doc(doc);
+                }
+            }
+            Ok(())
+        })();
+        state.finish(op, backend, result)
+    }
+    fn get_origin_key(&self, origin: &str) -> AppResult<Option<String>> {
+        if matches!(self.provider, SecretProvider::RawFile) {
+            return Err(Self::origin_unsupported());
+        }
+        let origin = normalize_origin(origin)?;
+        Ok(self.read_doc()?.api_key(&origin))
+    }
+    fn set_origin_key(&self, origin: &str, key: &str) -> AppResult<()> {
+        let key = key.trim();
+        self.update_slot_for_origin(origin, SlotChange::Key((!key.is_empty()).then_some(key)))
+    }
+    fn delete_origin_key(&self, origin: &str) -> AppResult<()> {
+        self.update_slot_for_origin(origin, SlotChange::Key(None))
+    }
     pub fn get_api_key(&self) -> AppResult<Option<String>> {
         if matches!(self.provider, SecretProvider::RawFile) {
             let mut state = self.st();
@@ -776,6 +847,19 @@ impl SecretStore {
     }
     pub fn delete_api_key(&self) -> AppResult<()> {
         self.update_slot(SlotChange::Key(None))
+    }
+    /// Reads the key stored for one canonical origin (the NOEXP gateway or an external provider).
+    pub fn get_api_key_for_origin(&self, origin: &str) -> AppResult<Option<String>> {
+        self.get_origin_key(origin)
+    }
+    /// Writes the key for one canonical origin. Other origins' slots are re-read under the
+    /// file lock and merged, never overwritten from this instance's cache.
+    pub fn set_api_key_for_origin(&self, origin: &str, key: &str) -> AppResult<()> {
+        self.set_origin_key(origin, key)
+    }
+    /// Deletes the key for one canonical origin, leaving every other origin untouched.
+    pub fn delete_api_key_for_origin(&self, origin: &str) -> AppResult<()> {
+        self.delete_origin_key(origin)
     }
     pub fn get_sign_in(&self) -> AppResult<Option<GatewaySignIn>> {
         self.with_own(StoredSlot::sign_in)
@@ -810,6 +894,18 @@ impl SecretStore {
     }
 }
 
+impl kernel::SecretStore for SecretStore {
+    fn get_api_key_for_origin(&self, origin: &str) -> AppResult<Option<String>> {
+        self.get_origin_key(origin)
+    }
+    fn set_api_key_for_origin(&self, origin: &str, api_key: &str) -> AppResult<()> {
+        self.set_origin_key(origin, api_key)
+    }
+    fn delete_api_key_for_origin(&self, origin: &str) -> AppResult<()> {
+        self.delete_origin_key(origin)
+    }
+}
+
 #[cfg(test)]
 #[path = "secret_document_tests.rs"]
 mod doc_tests;
@@ -819,6 +915,9 @@ mod formal_kani;
 #[cfg(test)]
 #[path = "secrets_formal_tests.rs"]
 mod formal_tests;
+#[cfg(test)]
+#[path = "secrets_origin_tests.rs"]
+mod origin_tests;
 #[cfg(test)]
 #[path = "secrets_tests.rs"]
 mod tests;

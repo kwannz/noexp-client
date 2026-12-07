@@ -5,7 +5,7 @@
 ## 固定版本
 
 - 上游仓库：<https://github.com/earendil-works/pi>
-- 版本：`1.7.0`（标签 `v1.7.0`）
+- 版本：`1.8.0`（标签 `v1.8.0`）
 - 许可证：MIT，`Copyright (c) 2026 Earendil Inc.`（见同目录 `LICENSE`）
 
 `manifest.json` 为全部 6 个目标平台记录发行版归档文件名、归档 SHA-256、字节大小、解压格式、包目录与可执行文件名，并在已提取校验的平台（含 `darwin-arm64`）同步固定 `binarySha256`。`crates/drivers/src/pi/` 在每次派生前对可执行文件做流式 SHA-256 校验，失败即拒绝启动（fail-closed）。

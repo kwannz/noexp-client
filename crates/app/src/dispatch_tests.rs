@@ -250,7 +250,10 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
         bad_draft.api_key = "sk-temporary-bad-test-key".to_string();
         let test_res = ctx
             .dispatch(
-                Command::TestGatewayConnection { config: bad_draft },
+                Command::TestGatewayConnection {
+                    config: bad_draft,
+                    provider_id: None,
+                },
                 Arc::clone(&sink),
             )
             .await;
@@ -849,3 +852,6 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
         assert_eq!(disabled.status, kernel::PluginStatus::Disabled);
     });
 }
+
+#[path = "dispatch_provider_tests.rs"]
+mod dispatch_provider_tests;

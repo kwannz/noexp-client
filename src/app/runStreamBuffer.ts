@@ -263,6 +263,7 @@ export function createRunStreamCoordinator({
     const rolled = attemptTracker.applyAttemptReset({ messageId: ev.messageId, turn: ev.turn, attempt: ev.attempt, currentContent: base.content, currentReasoning: base.reasoning || null });
     latestContentByMessage.set(ev.messageId, rolled.content);
     const seq = typeof ev.seq === "number" && Number.isFinite(ev.seq) ? Math.max(0, Math.trunc(ev.seq)) : base.seq;
+    useStreamingBufferStore.getState().clearToolCalls(ev.messageId);
     useStreamingBufferStore.getState().upsertBatch([{ messageId: ev.messageId, entry: { content: rolled.content, reasoning: rolled.reasoning ?? "", seq } }]);
 
     setTreeView((prev) => {

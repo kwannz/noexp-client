@@ -12,10 +12,12 @@ import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { canSwapPanels, isCenterApprovalCovered } from "@/core/layoutModel";
 import { useLayoutStore } from "@/core/layoutStore";
-import { logError } from "@/core/log";
+import { logError, logWarn } from "@/core/log";
+import { copyToClipboard } from "@/ui/utils";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
-import { selectRunningConversationIds, useRunStore } from "@/core/runStore";
+import { getActiveRunIdForConversation, selectRunningConversationIds, useRunStore } from "@/core/runStore";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
+import { useSystemSkillsCatalog } from "@/core/systemSkillsCatalog";
 import { keepSlideDraftsOf } from "@/core/slideDrafts";
 import { readTabValue, writeTabValue } from "@/core/tabStorage";
 import { useTheme } from "@/core/theme";
@@ -29,10 +31,11 @@ import { useConversationList } from "@/app/conversationList";
 import { DualRegionContainer } from "@/app/DualRegionContainer";
 import { LanModeNotice } from "@/app/LanModeNotice";
 import { useShellStore, useShowToast } from "@/app/shellStore";
-import { SidebarFooter, SidebarMoreMenu, SidebarToolRows } from "@/app/SidebarNav";
+import { SidebarFooter, SidebarToolRows } from "@/app/SidebarNav";
 import { AskBanner } from "@/features/ask/AskBanner";
 import { FANOUT_LAUNCH_TAB, SplitWorkspace } from "@/app/SplitWorkspace";
 import { StaleBuildBanner } from "@/app/StaleBuildBanner";
+import { inspectRun } from "@/app/diagnosticsRouting";
 import { closeTool, openTool, requestCloseTool } from "@/app/toolRegistry";
 import { ToolServicesContext, type ToolServices } from "@/app/toolServices";
 import { TopNav } from "@/app/TopNav";
@@ -145,7 +148,7 @@ export function App() {
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => {
       const el = composerInputRef.current;
-      if (!el) return;
+      if (!el || document.activeElement === el) return;
       el.focus();
       const end = el.value.length;
       el.setSelectionRange(end, end);
@@ -215,8 +218,8 @@ export function App() {
   const { bootstrapNonce, reloadSession } = useWebSessionBridge({ activeConvIdRef, loadSpaces });
 
   const openSkillsFor = (owner: string | null) => {
-    useShellStore.getState().setSkillsOwner(owner);
     openTool("skills");
+    useShellStore.getState().setSkillsOwner(owner);
   };
   const skillsOwnerIsCurrent = mainSelection.phase === "ready" && (skillsOwner === activeConvId || (skillsOwner !== null && skillsOwner === sideId));
   useEffect(() => {
@@ -229,6 +232,30 @@ export function App() {
     void actions.handleSelectPreset(skill, targetOwner);
     useLayoutStore.getState().setActivePage(null);
     if (targetOwner && targetOwner === sideId && isCompactViewport) setNarrowActivePane("side");
+  };
+
+  const handleUseSystemSkillFromDrawer = (slashCommand: string) => {
+    const targetOwner = skillsOwnerIsCurrent ? skillsOwner : activeConvId;
+    if (mainSelection.phase !== "ready") return;
+    const prefix = `${slashCommand.trim()} `;
+    updateDraft(targetOwner, (cur) => {
+      if (!cur.text.trim()) return { text: prefix };
+      if (cur.text.startsWith(prefix)) return { text: cur.text };
+      return { text: `${prefix}${cur.text}` };
+    });
+    useLayoutStore.getState().setActivePage(null);
+    if (targetOwner && targetOwner === sideId) {
+      if (isCompactViewport) setNarrowActivePane("side");
+      requestAnimationFrame(() => {
+        const el = sideInputRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    } else {
+      if (isCompactViewport) setNarrowActivePane("chat");
+      focusComposer();
+    }
   };
 
   const patchConversation = useCallback((updated: Conversation) => {
@@ -286,6 +313,7 @@ export function App() {
           loadSpaces(),
           usePendingAsks.getState().load(),
           useSshStore.getState().load(),
+          useSystemSkillsCatalog.getState().ensureLoaded(),
         ]);
         if (!mounted) return;
         reconcilePreviews(convs);
@@ -345,6 +373,50 @@ export function App() {
     void refreshConversationsRef.current();
   }, [setSearchQuery]);
 
+  const handleCycleModel = useCallback((delta: 1 | -1) => {
+    const chatModels = models.filter((m) => m.kind === "chat");
+    if (chatModels.length < 2) return;
+    const idx = chatModels.findIndex((m) => m.id === activeModelId);
+    const next = chatModels[(Math.max(0, idx) + delta + chatModels.length) % chatModels.length];
+    if (next) void handleSelectModel(next.id);
+  }, [models, activeModelId, handleSelectModel]);
+
+  const handleCopyLastReply = useCallback(() => {
+    const path = treeView?.activePath ?? [];
+    const lastAssistant = [...path].reverse().find((m) => m.role === "assistant" && m.content.trim().length > 0);
+    if (!lastAssistant) {
+      showToast(t("chat.piCopyNoReply"), "info");
+      return;
+    }
+    const clean = extractDelegateCardsFromContent(lastAssistant.content, lastAssistant.id).remainingText.trim() || lastAssistant.content;
+    void copyToClipboard(clean)
+      .then((ok) => {
+        if (ok) showToast(t("chat.piCopiedReply"));
+        else showToast(t("chat.piCopyFailed"), "error");
+      })
+      .catch((err) => {
+        logWarn("shortcuts", "copy_last_reply_failed", err);
+        showToast(t("chat.piCopyFailed"), "error");
+      });
+  }, [treeView?.activePath, showToast, t]);
+
+  const handleEscapeStreaming = useCallback(() => {
+    if (!activeConvId || !runningConversationIds.has(activeConvId)) return;
+    const convId = activeConvId;
+    void ipc.clearRunQueue(convId)
+      .then((res) => {
+        if (res.restoredMessages.length > 0) {
+          updateDraft(convId, (current) => ({
+            text: [...res.restoredMessages, current.text.trim()].filter(Boolean).join("\n\n"),
+          }));
+        }
+      })
+      .catch((err) => logWarn("shortcuts", "clear_run_queue_on_escape_failed", err))
+      .finally(() => {
+        void actions.handleCancel(convId);
+      });
+  }, [activeConvId, runningConversationIds, updateDraft, actions.handleCancel]);
+
   useGlobalShortcuts({
     searchOpen, onOpenSearch: openSearch, modelPaletteOpen, setModelPaletteOpen,
     activeDrawer, activePage, onCloseDrawer: requestCloseTool, isCompactViewport,
@@ -353,6 +425,11 @@ export function App() {
     sidebarOpen, setSidebarOpen, toggleModelPalette, toggleSidebar,
     onNewChat: useCallback(async () => { await actions.handleNewChat(null); }, [actions.handleNewChat]),
     onSwapPanels: swapPanels,
+    onToggleToolOutputs: useCallback(() => useChatStore.getState().toggleToolOutputsExpanded(), []),
+    onToggleThinkingBlocks: useCallback(() => useChatStore.getState().toggleThinkingBlocksExpanded(), []),
+    onCycleModel: handleCycleModel,
+    onCopyLastReply: handleCopyLastReply,
+    onEscapeStreaming: activeConvId && runningConversationIds.has(activeConvId) ? handleEscapeStreaming : undefined,
   });
 
   const usageByConversation = useRunEvents({
@@ -397,6 +474,7 @@ export function App() {
     saveConfig: actions.handleSaveConfig,
     selectedPresetId,
     applySkill: handleApplySkillFromDrawer,
+    useSystemSkill: handleUseSystemSkillFromDrawer,
     toggleMute: (messageId, muted) => void actions.handleToggleMute(messageId, muted),
     compactHistory: (instructions) => actions.handleCompactHistory(instructions),
     listCompactionSegments: actions.handleListCompactionSegments,
@@ -416,6 +494,9 @@ export function App() {
     onOpenSettings: () => openTool("settings"),
     onOpenSkillsDrawer: openSkillsFor,
     onOpenWorkflows: () => { useLayoutStore.getState().setTasksTab("workflows"); openTool("tasks"); },
+    workspaceBranch: actions.activeWorkspaceBranch,
+    onOpenModelPalette: () => setModelPaletteOpen(true),
+    onNewChat: () => void actions.handleNewChat(null),
   };
   const activeGroupBots = useGroupStore((s) => (activeConvId ? s.groups[activeConvId]?.bots : undefined));
   const activeGroupBotCount = Math.max(activeGroupBots?.length ?? 0, treeView?.conversation.groupBotCount ?? 0);
@@ -462,7 +543,7 @@ export function App() {
       : null;
     return {
       signedIn: true,
-      email: null,
+      email: account.summary?.email?.trim() || null,
       balanceLabel,
       canSignIn: account.local,
       signingIn,
@@ -594,13 +675,9 @@ export function App() {
   ) : (
     <Sidebar
       open={sidebarOpen} side={sidebarSide} isOverlay={isCompactViewport}
+      onFlipSide={isCompactViewport ? undefined : flipSidebarSide}
       onCloseOverlay={() => setSidebarOpen(false)} onCollapse={toggleSidebar}
-      nav={<>
-        <SidebarToolRows beforeOpen={handOffSidebarFocus} />
-        <SidebarMoreMenu beforeOpen={handOffSidebarFocus} side={sidebarSide}
-          onFlipSide={isCompactViewport ? undefined : flipSidebarSide}
-          onResetLayout={isCompactViewport ? undefined : resetLayout} />
-      </>}
+      nav={<SidebarToolRows beforeOpen={handOffSidebarFocus} />}
       footer={<SidebarFooter beforeOpen={handOffSidebarFocus} accountSummary={sidebarAccountSummary} />}
       conversations={conversations} activeConversationId={activeConvId}
       runningConversationIds={runningConversationIds} approvalConversationIds={approvalConversationIds}
@@ -701,10 +778,11 @@ export function App() {
               onBrowser={() => actions.handleToggleSplit("browser")}
               onComputer={() => { setSplitTab("desktop"); setSplitOpen(true); }}
               onWorkflow={commonChat.onOpenWorkflows}
-              onOpenDiagnostics={() => openTool("diagnostics")}
+              onOpenDiagnostics={() => inspectRun(getActiveRunIdForConversation(activeConvId), activeConvId)}
               onOpenSettings={commonChat.onOpenSettings}
               showToast={showToast} />
           ) : undefined}
+          welcomeSecondary={welcome ? chatActions : undefined}
           selectedPresetId={selectedPresetId} inputRef={composerInputRef}
           autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
           usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}

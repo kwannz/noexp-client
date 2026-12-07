@@ -53,8 +53,18 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
 }
 
-export function isGatewayConfigured(config: Pick<GlobalConfig, "apiKey" | "hasApiKey"> | null): boolean {
-  return Boolean(config && (config.hasApiKey || config.apiKey.trim()));
+export interface ProviderCredentialState {
+  enabled: boolean;
+  apiKey: string;
+  hasApiKey: boolean;
+}
+
+export function isGatewayConfigured(
+  config: (Pick<GlobalConfig, "apiKey" | "hasApiKey"> & { providers?: readonly ProviderCredentialState[] }) | null,
+): boolean {
+  if (!config) return false;
+  if (config.hasApiKey || config.apiKey.trim().length > 0) return true;
+  return Boolean(config.providers?.some((p) => p.enabled && (p.hasApiKey || p.apiKey.trim().length > 0)));
 }
 
 export function getPreviewSandboxUrl(env?: { isTauri?: boolean; platform?: string }): string {
@@ -83,11 +93,20 @@ export function createIpc(call: CommandInvoker) {
     getConfig: () => call({ cmd: "get_config" }),
     saveConfig: (config: A<"save_config">["config"]) => call({ cmd: "save_config", args: { config } }),
     syncGatewayModels: () => call({ cmd: "sync_gateway_models" }),
-    async testGatewayConnection(overrideConfig?: Partial<A<"test_gateway_connection">["config"]>): Promise<GatewayTestResult> {
+    async testGatewayConnection(
+      overrideConfig?: Partial<A<"test_gateway_connection">["config"]>,
+      providerId?: string | null,
+    ): Promise<GatewayTestResult> {
       const start = Date.now();
       try {
         const models = overrideConfig
-          ? await call({ cmd: "test_gateway_connection", args: { config: { ...(await call({ cmd: "get_config" })), ...overrideConfig } } })
+          ? await call({
+            cmd: "test_gateway_connection",
+            args: {
+              config: { ...(await call({ cmd: "get_config" })), ...overrideConfig },
+              ...(providerId !== undefined ? { providerId } : {}),
+            },
+          })
           : await call({ cmd: "sync_gateway_models" });
         return { ok: true, latencyMs: Math.max(1, Date.now() - start), modelCount: models.length, models };
       } catch (error) {
@@ -95,6 +114,9 @@ export function createIpc(call: CommandInvoker) {
       }
     },
     listSkills: () => call({ cmd: "list_skills" }),
+    listSystemSkills: () => call({ cmd: "list_system_skills" }),
+    getSystemSkillContent: (skillId: string) => call({ cmd: "get_system_skill_content", args: { skillId } }),
+    updateSystemSkillState: (op: A<"update_system_skill_state">["op"]) => call({ cmd: "update_system_skill_state", args: { op } }),
     saveSkill: (skill: A<"save_skill">["skill"]) => call({ cmd: "save_skill", args: { skill } }),
     deleteSkill: (skillId: string) => call({ cmd: "delete_skill", args: { skillId } }),
     importSkills: (skills: A<"import_skills">["skills"]) => call({ cmd: "import_skills", args: { skills } }),
@@ -144,9 +166,24 @@ export function createIpc(call: CommandInvoker) {
       call({ cmd: "update_queued_message", args: { messageId: args.messageId, content: args.content } }),
     deleteQueuedMessage: (messageId: string) => call({ cmd: "delete_queued_message", args: { messageId } }),
     resumeMessageQueue: (conversationId: string) => call({ cmd: "resume_message_queue", args: { conversationId } }),
-    async injectRunMessage(p: A<"inject_run_message">): Promise<void> {
-      await call({ cmd: "inject_run_message", args: { conversationId: p.conversationId, runId: p.runId ?? null, content: p.content, queuedMessageId: p.queuedMessageId ?? null } });
+    async injectRunMessage(p: P<"inject_run_message", "deliveryMode">): Promise<void> {
+      await call({
+        cmd: "inject_run_message",
+        args: {
+          conversationId: p.conversationId,
+          runId: p.runId ?? null,
+          content: p.content,
+          queuedMessageId: p.queuedMessageId ?? null,
+          deliveryMode: p.deliveryMode ?? null,
+        },
+      });
     },
+    clearRunQueue: (conversationId: string) => call({ cmd: "clear_run_queue", args: { conversationId } }),
+    listConversationToolCalls: (conversationId: string) => call({ cmd: "list_conversation_tool_calls", args: { conversationId } }),
+    runUserBash: (args: P<"run_user_bash", "excludeFromContext">) =>
+      call({ cmd: "run_user_bash", args: { conversationId: args.conversationId, command: args.command, excludeFromContext: args.excludeFromContext ?? false } }),
+    exportPiSessionHtml: (conversationId: string) => call({ cmd: "export_pi_session_html", args: { conversationId } }),
+    listPiSkills: (conversationId: string | null = null) => call({ cmd: "list_pi_skills", args: { conversationId } }),
     listBrowserSpaces: () => call({ cmd: "list_browser_spaces" }),
     allocateBrowserSpace: (conversationId: string | null = null, profileId: string | null = null) =>
       call({ cmd: "allocate_browser_space", args: { conversationId, profileId } }),

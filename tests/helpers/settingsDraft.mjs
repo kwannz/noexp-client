@@ -9,18 +9,33 @@ export async function settingsDraftReload() {
     const { page, client } = app;
     await navigate(app);
     const before = await client.command("get_config");
+    const modal = "[data-testid=settings-modal]";
+    const selector = `${modal} textarea`;
+    const instructionsTab = `${modal} [data-testid=settings-nav-instructions]`;
+    const accountTab = `${modal} [data-testid=settings-nav-account]`;
+    const showInstructions = async () => {
+      await clickElement(page, instructionsTab);
+      await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "settings instructions editor");
+    };
+    const showAccount = async () => {
+      await clickElement(page, accountTab);
+      await until(() => page.evaluate(`!!document.querySelector('[data-testid=settings-modal] input[type=password]')`), "settings account credential input");
+    };
     await clickElement(page, '[data-tool-entry=settings]');
-    const selector = '[data-testid=settings-modal] textarea';
-    await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "settings draft input");
+    await showInstructions();
     const text = "APP-QA unsaved rules survive reload 你好";
     await typeText(page, selector, text);
     await pressKey(page, "Escape", "Escape");
     await until(() => page.evaluate("!!document.querySelector('[data-testid=settings-modal] [role=alert]')"), "Escape protects a dirty draft");
+    // The discard banner is global to the modal: switching categories must not hide it or lose the draft.
+    await clickElement(page, `${modal} [data-testid=settings-nav-general]`);
+    await until(() => page.evaluate("!!document.querySelector('[data-testid=settings-modal] [role=alert] button:nth-child(2)')"), "discard banner remains visible after switching categories");
+    await showInstructions();
     await clickElement(page, '[data-testid=settings-modal] [role=alert] button:first-child');
     const beforeReload = await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
     await navigate(app);
     await clickElement(page, '[data-tool-entry=settings]');
-    await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "settings reopened after reload");
+    await showInstructions();
     const restored = await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
     await screenshot(page, "settings-draft-after-reload");
     assert.equal(restored, beforeReload, "APP-QA-SETTINGS-DRAFT-01: reload must keep the uncommitted rules draft");
@@ -37,11 +52,12 @@ export async function settingsDraftReload() {
         await until(() => navigated, "browser back/forward navigation committed");
         await until(() => page.evaluate("!!document.querySelector('[data-tool-entry=settings]')"), "settings entry after history navigation");
         if (!await page.evaluate("!!document.querySelector('[data-testid=settings-modal]')")) await clickElement(page, '[data-tool-entry=settings]');
-        await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "settings after browser history navigation");
+        await showInstructions();
         assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`), beforeReload, "back/forward keeps unsaved preferences");
       } finally { stop(); }
     }
-    const keyInput = '[data-testid=settings-modal] input[type=password]';
+    const keyInput = `${modal} input[type=password]`;
+    await showAccount();
     await until(() => page.evaluate(`!document.querySelector(${JSON.stringify(keyInput)})?.disabled`), "account refresh releases credential input");
     await clickElement(page, keyInput);
     await typeText(page, keyInput, "app_eval_credential_only_in_memory");
@@ -56,7 +72,9 @@ export async function settingsDraftReload() {
       const reloadError = await reload;
       if (reloadError) throw reloadError;
     } finally { off(); }
+    await showInstructions();
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`), beforeReload, "cancelling reload keeps the draft");
+    await showAccount();
     await page.evaluate(`document.querySelector(${JSON.stringify(keyInput)}).select()`);
     await pressKey(page, "Backspace", "Backspace");
     await pressKey(page, "Escape", "Escape");
@@ -65,7 +83,7 @@ export async function settingsDraftReload() {
     await until(() => page.evaluate("!document.querySelector('[data-testid=settings-modal]')"), "explicit discard closes settings");
     await navigate(app);
     await clickElement(page, '[data-tool-entry=settings]');
-    await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), "settings after discard");
+    await showInstructions();
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`), before.globalUserRules, "discarded draft must not return on reload");
     assert.ok(await page.evaluate(`!!document.querySelector(${JSON.stringify(composer)})`));
     return { restored: true, backAndForwardRestored: true, configUnchanged: true };

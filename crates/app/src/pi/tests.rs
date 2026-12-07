@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use kernel::pi::{PiBridgeOp, PiProxyTokenGrant};
+use kernel::pi::{PiBridgeOp, PiProxyTokenGrant, PiQueueDeliveryMode};
 use kernel::{
     CompactionLevel, CompactionSegment, EventSink, GroupBot, MemoryBackendKind, MessageRole,
     PalaceConfig, PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
@@ -27,7 +27,7 @@ use super::projector::{
     nearest_entry_message_id, prepare_conversation_pi_session, prepare_isolated_branch_pi_session,
 };
 use super::sequencer::PiRunSequencer;
-use super::turn_exec::{active_declared_tools, is_pre_delta_retryable};
+use super::turn_exec::{active_declared_tools, is_pre_delta_retryable, StagedMidRunQueue};
 use crate::wiring::AppContext;
 use core::combine_cancel_receivers;
 
@@ -795,7 +795,7 @@ fn proptest_managed_skills_dir_allows_read_only_and_blocks_writes_or_escapes() {
                         false,
                         cancel_rx,
                     );
-                    bctx.managed_skills_dir = Some(skills_dir.clone());
+                    bctx.allowed_skill_roots = vec![skills_dir.clone()];
 
                     let read_ok = bctx
                         .evaluate_before_tool_call(
@@ -956,4 +956,45 @@ fn proptest_inflight_stream_journal_recovers_arbitrary_deltas_and_attempt_resets
             },
         )
         .expect("proptest inflight crash journal recovery");
+}
+
+#[test]
+fn proptest_staged_mid_run_queue_holds_follow_ups_across_tool_turns() {
+    let mut runner = TestRunner::new(Config::with_cases(64));
+    runner
+        .run(
+            &(
+                prop::collection::vec((any::<bool>(), "[a-z0-9]{2,6}"), 1..=8),
+                prop::collection::vec(any::<bool>(), 1..=5),
+            ),
+            |(items, tool_turns)| {
+                let mut q = StagedMidRunQueue::default();
+                let mut exp_steers = Vec::new();
+                let mut exp_follow_ups = Vec::new();
+                for (is_fu, id) in items {
+                    let mode = if is_fu {
+                        exp_follow_ups.push(id.clone());
+                        PiQueueDeliveryMode::FollowUp
+                    } else {
+                        exp_steers.push(id.clone());
+                        PiQueueDeliveryMode::Steer
+                    };
+                    q.push(mode, Some(id));
+                }
+                for had_tools in tool_turns {
+                    if had_tools {
+                        q.mark_tool_call();
+                    }
+                    let due = q.take_due_on_next_turn();
+                    let mut want = std::mem::take(&mut exp_steers);
+                    if !had_tools {
+                        want.extend(std::mem::take(&mut exp_follow_ups));
+                    }
+                    assert_eq!(due, want);
+                }
+                assert_eq!(q.drain_all(), exp_follow_ups);
+                Ok(())
+            },
+        )
+        .expect("proptest staged mid-run queue");
 }

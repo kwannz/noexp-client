@@ -14,7 +14,7 @@ use crate::secrets::{SecretBackendMode, SecretStore};
 use crate::DbResultExt;
 use kernel::{
     AppError, AppResult, ErrorClass, FanoutSessionView, GlobalConfig, InterruptedRunInfo,
-    ModelSpec, QueuedMessage,
+    ModelProviderConfig, ModelSpec, ProviderApiKind, QueuedMessage,
 };
 
 const MAX_API_KEY_CHARS: usize = 256;
@@ -163,36 +163,163 @@ pub(crate) fn require_offered(conn: &Connection, model_id: &str) -> AppResult<()
     let synced: i64 = conn
         .query_row("SELECT COUNT(*) FROM model_directory", [], |r| r.get(0))
         .db()?;
-    if synced == 0 {
+    let provider_synced: i64 = conn
+        .query_row("SELECT COUNT(*) FROM provider_catalog_cache", [], |r| {
+            r.get(0)
+        })
+        .db()?;
+    if synced == 0 && provider_synced == 0 {
         if id == kernel::DEFAULT_MODEL_ID {
             return Ok(());
         }
         return Err(AppError::coded(
             NOT_SYNCED,
             ErrorClass::UserFixable,
-            format!("Model {id} cannot be checked because the NOEXP model list has not been synced yet. Test the connection or sync models in Settings → Gateway, then try again; nothing was saved."),
+            format!("Model {id} cannot be checked because the model lists have not been synced yet. Test the connection or sync models in Settings → Gateway, then try again; nothing was saved."),
         ));
     }
     let offered: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM model_directory WHERE model_id = ?1",
+            "SELECT (SELECT COUNT(*) FROM model_directory WHERE model_id = ?1)
+                  + (SELECT COUNT(*) FROM provider_catalog_cache WHERE model_id = ?1)",
             [id],
             |r| r.get(0),
         )
         .db()?;
-    if offered == 1 {
+    if offered > 0 {
         return Ok(());
     }
     Err(AppError::coded(
         NOT_OFFERED,
         ErrorClass::UserFixable,
-        format!("Model {id} is not a chat model in the last synced NOEXP model list. Choose a listed model or sync models in Settings → Gateway; nothing was saved."),
+        format!("Model {id} is not a chat model in the last synced model list. Choose a listed model or sync models in Settings → Gateway; nothing was saved."),
     ))
 }
 
 fn ensure_parent_dir(path: &Path) -> AppResult<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
+    }
+    Ok(())
+}
+
+fn parse_provider_api_kind(raw: &str) -> AppResult<ProviderApiKind> {
+    match raw {
+        "openai_completions" => Ok(ProviderApiKind::OpenAiCompletions),
+        "openai_responses" => Ok(ProviderApiKind::OpenAiResponses),
+        other => Err(AppError::Storage(format!(
+            "Unsupported saved provider api_kind '{other}'"
+        ))),
+    }
+}
+
+fn provider_api_kind_str(kind: ProviderApiKind) -> &'static str {
+    match kind {
+        ProviderApiKind::OpenAiCompletions => "openai_completions",
+        ProviderApiKind::OpenAiResponses => "openai_responses",
+    }
+}
+
+fn read_model_providers(conn: &Connection) -> AppResult<Vec<ModelProviderConfig>> {
+    let rows = query_vec(
+        conn,
+        "SELECT id, name, base_url, api_kind, enabled, has_api_key FROM model_providers ORDER BY id ASC",
+        [],
+        |r| {
+            Ok((
+                r.col::<String>(0)?,
+                r.col::<String>(1)?,
+                r.col::<String>(2)?,
+                r.col::<String>(3)?,
+                r.col::<bool>(4)?,
+                r.col::<bool>(5)?,
+            ))
+        },
+    )?;
+    rows.into_iter()
+        .map(|(id, name, base_url, api_kind, enabled, has_api_key)| {
+            Ok(ModelProviderConfig {
+                id,
+                name,
+                base_url,
+                api_kind: parse_provider_api_kind(&api_kind)?,
+                enabled,
+                api_key: String::new(),
+                has_api_key,
+            })
+        })
+        .collect()
+}
+
+fn replace_model_providers(conn: &Connection, providers: &[ModelProviderConfig]) -> AppResult<()> {
+    if providers.is_empty() {
+        conn.execute("DELETE FROM model_providers", []).db()?;
+        return Ok(());
+    }
+    let ids: Vec<&str> = providers
+        .iter()
+        .map(|provider| provider.id.as_str())
+        .collect();
+    let placeholders = vec!["?"; ids.len()].join(",");
+    conn.execute(
+        &format!("DELETE FROM model_providers WHERE id NOT IN ({placeholders})"),
+        params_from_iter(ids.iter().map(|id| SqlVal::Text((*id).to_owned()))),
+    )
+    .db()?;
+    let now = now_iso();
+    for provider in providers {
+        conn.execute(
+            "INSERT INTO model_providers (id, name, base_url, api_kind, enabled, has_api_key, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, base_url = excluded.base_url,
+                 api_kind = excluded.api_kind, enabled = excluded.enabled,
+                 has_api_key = excluded.has_api_key, updated_at = excluded.updated_at",
+            params![
+                provider.id,
+                provider.name,
+                provider.base_url,
+                provider_api_kind_str(provider.api_kind),
+                i64::from(provider.enabled),
+                i64::from(provider.has_api_key),
+                now
+            ],
+        )
+        .db()?;
+    }
+    Ok(())
+}
+
+fn read_provider_catalog_cache(conn: &Connection, provider_id: &str) -> AppResult<Vec<ModelSpec>> {
+    query_vec(
+        conn,
+        "SELECT spec_json FROM provider_catalog_cache WHERE provider_id = ?1 ORDER BY model_id ASC",
+        [provider_id],
+        |r| decode_strict(&r.col::<String>(0)?, "provider_catalog_cache.spec_json"),
+    )
+}
+
+fn replace_provider_catalog_cache(
+    conn: &Connection,
+    provider_id: &str,
+    models: &[ModelSpec],
+) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM provider_catalog_cache WHERE provider_id = ?1",
+        [provider_id],
+    )
+    .db()?;
+    let now = now_iso();
+    for spec in models {
+        let model_id = spec.id.trim();
+        if model_id.is_empty() {
+            continue;
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO provider_catalog_cache (provider_id, model_id, spec_json, synced_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![provider_id, model_id, serde_json::to_string(spec)?, now],
+        )
+        .db()?;
     }
     Ok(())
 }
@@ -354,6 +481,15 @@ impl SqliteStore {
         })
     }
 
+    /// Clears cached `ModelSpec` payloads without deleting the last synced `model_directory` IDs.
+    pub fn clear_model_catalog_cache(&self) -> AppResult<()> {
+        self.in_tx(|tx| {
+            tx.execute("UPDATE model_directory SET spec_json = NULL", [])
+                .db()?;
+            Ok(())
+        })
+    }
+
     // integration-test-hook: SWR model catalog persistence wired by Phase 5-7 integrator (crates/store/tests/integration_cases/global_search.rs)
     pub fn load_model_catalog_cache(&self) -> AppResult<Vec<ModelSpec>> {
         self.with_read(|c| {
@@ -363,6 +499,86 @@ impl SqliteStore {
                 [],
                 |r| decode_strict(&r.col::<String>(0)?, "model_directory.spec_json"),
             )
+        })
+    }
+
+    /// Provider metadata never contains a plaintext key: keys live in `.noexp_secret` slots.
+    pub fn load_model_providers(&self) -> AppResult<Vec<ModelProviderConfig>> {
+        self.with_read(read_model_providers)
+    }
+
+    /// Replaces provider metadata only. Callers write/delete keys through the origin-scoped
+    /// `SecretStore` methods; this table intentionally has no key column.
+    #[cfg(test)]
+    pub(crate) fn save_model_providers(&self, providers: &[ModelProviderConfig]) -> AppResult<()> {
+        let normalized: Vec<ModelProviderConfig> = providers
+            .iter()
+            .map(|provider| {
+                let mut clean = provider.clone();
+                clean.base_url = kernel::normalize_provider_base_url(&provider.base_url)?;
+                clean.api_key.clear();
+                Ok(clean)
+            })
+            .collect::<AppResult<_>>()?;
+        kernel::validate_model_providers(&normalized)?;
+        self.in_tx(|tx| replace_model_providers(tx, &normalized))
+    }
+
+    pub fn load_provider_catalog_cache(&self, provider_id: &str) -> AppResult<Vec<ModelSpec>> {
+        let provider_id = provider_id.trim();
+        kernel::validate_provider_id(provider_id)?;
+        self.with_read(|c| read_provider_catalog_cache(c, provider_id))
+    }
+
+    pub fn save_provider_catalog_cache(
+        &self,
+        provider_id: &str,
+        models: &[ModelSpec],
+    ) -> AppResult<()> {
+        let provider_id = provider_id.trim();
+        kernel::validate_provider_id(provider_id)?;
+        self.in_tx(|tx| {
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM model_providers WHERE id = ?1)",
+                    [provider_id],
+                    |r| r.get(0),
+                )
+                .db()?;
+            if !exists {
+                return Err(AppError::NotFound(format!(
+                    "Model provider {provider_id} is not configured"
+                )));
+            }
+            replace_provider_catalog_cache(tx, provider_id, models)
+        })
+    }
+
+    /// Adopts the first provider chat model for the factory-default model slots and any empty
+    /// conversations still on the factory default, without touching credentials or provider rows.
+    pub fn adopt_provider_default_model(&self, model_id: &str) -> AppResult<()> {
+        let model_id = model_id.trim();
+        if model_id.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Default model cannot be empty".into(),
+            ));
+        }
+        self.in_tx(|tx| {
+            tx.execute(
+                "UPDATE global_config SET
+                     default_model = CASE WHEN default_model = ?1 THEN ?2 ELSE default_model END,
+                     auxiliary_model = CASE WHEN auxiliary_model = ?1 THEN ?2 ELSE auxiliary_model END,
+                     commit_model = CASE WHEN commit_model = ?1 THEN ?2 ELSE commit_model END
+                 WHERE id = 1",
+                params![kernel::DEFAULT_MODEL_ID, model_id],
+            )
+            .db()?;
+            tx.execute(
+                "UPDATE conversations SET active_model = ?2 WHERE root_message_id IS NULL AND active_model = ?1",
+                params![kernel::DEFAULT_MODEL_ID, model_id],
+            )
+            .db()
+            .map(|_| ())
         })
     }
 
@@ -397,20 +613,26 @@ impl SqliteStore {
         Ok(())
     }
 
+    #[allow(clippy::redundant_closure)]
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
-        self.load_config_row(self.secrets.get_api_key()?.unwrap_or_else(String::new))
+        self.load_config_row(self.secrets.get_api_key()?.unwrap_or_else(|| String::new()))
     }
 
+    #[allow(clippy::redundant_closure)]
     pub fn get_config_without_secret(&self) -> AppResult<GlobalConfig> {
         self.load_config_row(
             self.secrets
                 .get_cached_api_key()
-                .unwrap_or_else(String::new),
+                .unwrap_or_else(|| String::new()),
         )
     }
 
     pub fn last_secret_op(&self) -> crate::SecretLastOp {
         self.secrets.last_op()
+    }
+    /// Reads an origin-scoped API key from `.noexp_secret` (NOEXP gateway or external provider).
+    pub fn get_api_key_for_origin(&self, origin: &str) -> AppResult<Option<String>> {
+        self.secrets.get_api_key_for_origin(origin)
     }
     pub fn gateway_sign_in(&self) -> AppResult<Option<crate::GatewaySignIn>> {
         self.secrets.get_sign_in()
@@ -443,7 +665,8 @@ impl SqliteStore {
         let secret = kernel::Secret::new(stored_key.clone());
         let (has_api_key, api_key_hint) = (!secret.is_empty(), secret.masked_hint());
         self.with_read(|c| {
-            c.query_row(
+            let mut config = c
+                .query_row(
                 "SELECT NULL, global_user_rules, default_model, max_self_heal_retries, default_permission_mode,
                         command_allow_prefixes_json, command_deny_prefixes_json, strict_grounding,
                         auxiliary_model, commit_model, default_reasoning_effort, commit_style,
@@ -494,11 +717,14 @@ impl SqliteStore {
                         default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 10)?,
                         commit_style: opt_trimmed(Some(&cs_raw)).unwrap_or("repo_conventions").to_string(),
                         compaction,
+                        providers: Vec::new(),
                         gateway_gray: kernel::GATEWAY_IS_GRAY,
                     })
                 },
             )
-            .db()
+            .db()?;
+            config.providers = read_model_providers(c)?;
+            Ok(config)
         })
     }
 
@@ -511,18 +737,17 @@ impl SqliteStore {
         }
         let trimmed_key = config.api_key.trim();
         require_key_shape(trimmed_key)?;
-        for model in [
-            Some(config.default_model.as_str()),
-            config.auxiliary_model.as_deref(),
-            config.commit_model.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            self.require_offered_chat_model(model)?;
-        }
         config.compaction.validate()?;
 
+        let mut providers = Vec::with_capacity(config.providers.len());
+        for provider in &config.providers {
+            let mut clean = provider.clone();
+            clean.base_url = kernel::normalize_provider_base_url(&provider.base_url)?;
+            providers.push(clean);
+        }
+        kernel::validate_model_providers(&providers)?;
+
+        let previous_providers = self.load_model_providers()?;
         let pending_key: bool = self.with_read(|c| {
             c.query_row(
                 "SELECT gateway_key_needs_replacement FROM global_config WHERE id=1",
@@ -531,10 +756,92 @@ impl SqliteStore {
             )
             .db()
         })?;
+        let noexp_unconfigured = trimmed_key.is_empty() && !config.has_api_key && !pending_key;
+        let cached_provider_default: Option<String> = if noexp_unconfigured {
+            self.with_read(|c| {
+                let noexp_synced: i64 = c
+                    .query_row("SELECT COUNT(*) FROM model_directory", [], |r| r.get(0))
+                    .db()?;
+                if noexp_synced > 0 {
+                    return Ok(None);
+                }
+                let rows = query_vec(
+                    c,
+                    "SELECT model_id FROM provider_catalog_cache ORDER BY CASE WHEN provider_id = 'deepseek' THEN 0 ELSE 1 END, rowid ASC",
+                    [],
+                    |r| r.col::<String>(0),
+                )?;
+                Ok(rows
+                    .into_iter()
+                    .find(|id| kernel::ModelKind::infer(id) == Some(kernel::ModelKind::Chat)))
+            })?
+        } else {
+            None
+        };
+
+        let raw_default = config.default_model.trim();
+        let effective_default = if raw_default == kernel::DEFAULT_MODEL_ID {
+            cached_provider_default
+                .as_deref()
+                .unwrap_or(raw_default)
+                .to_string()
+        } else {
+            raw_default.to_string()
+        };
+        let resolve_side_model = |slot: Option<&str>| -> String {
+            match slot.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(id) if id == kernel::DEFAULT_MODEL_ID && cached_provider_default.is_some() => {
+                    effective_default.clone()
+                }
+                Some(id) => id.to_string(),
+                None => effective_default.clone(),
+            }
+        };
+        let effective_aux = resolve_side_model(config.auxiliary_model.as_deref());
+        let effective_commit = resolve_side_model(config.commit_model.as_deref());
+        for model in [
+            effective_default.as_str(),
+            effective_aux.as_str(),
+            effective_commit.as_str(),
+        ] {
+            self.require_offered_chat_model(model)?;
+        }
+
         if !trimmed_key.is_empty() {
             self.secrets.set_api_key(trimmed_key)?;
         } else if !config.has_api_key && !pending_key {
             self.secrets.delete_api_key()?;
+        }
+        let mut active_origins = std::collections::BTreeSet::new();
+        for provider in &mut providers {
+            if let Ok(origin) = crate::normalize_origin(&provider.base_url) {
+                active_origins.insert(origin);
+            }
+            let key = provider.api_key.trim().to_string();
+            if !key.is_empty() {
+                self.secrets
+                    .set_api_key_for_origin(&provider.base_url, &key)?;
+            } else if !provider.has_api_key {
+                self.secrets.delete_api_key_for_origin(&provider.base_url)?;
+            }
+            provider.has_api_key = self
+                .secrets
+                .get_api_key_for_origin(&provider.base_url)?
+                .is_some();
+            provider.api_key.clear();
+        }
+        let mut invalidate_cache_ids = Vec::new();
+        for old in &previous_providers {
+            if let Ok(old_origin) = crate::normalize_origin(&old.base_url) {
+                if old_origin != kernel::GATEWAY_ORIGIN && !active_origins.contains(&old_origin) {
+                    self.secrets.delete_api_key_for_origin(&old.base_url)?;
+                }
+            }
+            if let Some(next) = providers.iter().find(|p| p.id == old.id) {
+                if next.base_url != old.base_url || !next.has_api_key {
+                    invalidate_cache_ids.push(old.id.clone());
+                }
+            }
         }
 
         let transport = match config.gateway_transport {
@@ -542,8 +849,8 @@ impl SqliteStore {
             kernel::GatewayTransport::Http => "http",
         };
         let commit_style = opt_trimmed(Some(&config.commit_style)).unwrap_or("repo_conventions");
-        self.with_conn(|c| {
-            c.execute(
+        self.in_tx(|tx| {
+            tx.execute(
                 "UPDATE global_config SET gateway_base_url = ?1, api_key = '', global_user_rules = ?2,
                         default_model = ?3, max_self_heal_retries = ?4, default_permission_mode = ?5,
                         command_allow_prefixes_json = ?6, command_deny_prefixes_json = ?7, strict_grounding = ?8,
@@ -556,14 +863,14 @@ impl SqliteStore {
                 params![
                     normalized_url,
                     config.global_user_rules,
-                    config.default_model.trim(),
+                    effective_default,
                     config.max_self_heal_retries,
                     config.default_permission_mode.as_str(),
                     serde_json::to_string(&config.command_allow_prefixes)?,
                     serde_json::to_string(&config.command_deny_prefixes)?,
                     i64::from(config.strict_grounding),
-                    kernel::DEFAULT_MODEL_ID,
-                    kernel::DEFAULT_MODEL_ID,
+                    effective_aux,
+                    effective_commit,
                     config.default_reasoning_effort.as_str(),
                     commit_style,
                     transport,
@@ -572,8 +879,16 @@ impl SqliteStore {
                     serde_json::to_string(&config.compaction)?,
                 ],
             )
-            .db()
-            .map(|_| ())
+            .db()?;
+            replace_model_providers(tx, &providers)?;
+            for provider_id in &invalidate_cache_ids {
+                tx.execute(
+                    "DELETE FROM provider_catalog_cache WHERE provider_id = ?1",
+                    [provider_id],
+                )
+                .db()?;
+            }
+            Ok(())
         })?;
         self.get_config()
     }

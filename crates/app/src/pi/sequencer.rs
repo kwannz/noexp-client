@@ -172,6 +172,10 @@ impl PiRunSequencer {
         &self.run_id
     }
 
+    pub fn conversation_id(&self) -> &str {
+        &self.conversation_id
+    }
+
     pub fn message_id(&self) -> &str {
         &self.message_id
     }
@@ -522,7 +526,7 @@ impl PiRunSequencer {
                         return;
                     }
                     st.terminal_proxy_error = None;
-                    st.reported_usage.push(usage.clone());
+                    st.reported_usage.push(usage);
                     self.usage_tracker.as_ref().map(|tracker| {
                         let seq = st.next_seq;
                         st.next_seq += 1;

@@ -2,7 +2,7 @@
 
 Local-first AI agent workspace powered by an 8-crate Rust core and a React + TypeScript frontend (Tauri v2 desktop app & local HTTP shell).
 
-MAIN-MERGE-01 合并主分支 UI-ERG-02..10、BASE_EXEC 与集成分支成果。保留 Safe pi v1.7.0、0600 文件凭据、WS 零进展转 HTTP SSE 的 NET-015 通知、PE10 优化与计算陷阱测试、旧双引擎清理、35 条非空形式化见证及 S001–S100。完整记录见 [修复台账](docs/fix-ledger.md)、[属性与契约映射](docs/fix-ledger-property-map.md) 和 [变更记录](docs/CHANGELOG.md)。版本仍为 0.1.0。
+MAIN-MERGE-01、PI-V180-PARITY-01 与 MULTI-PROVIDER-DEEPSEEK-01 持续演进主分支成果：升级并固定 Safe pi v1.8.0（含 `codemode`、`tool_search`、`pi.appendUsage()`、便携 `.agents/skills` 与内置 `pstack` 技能包），新增内置 DeepSeek 与 OpenAI 兼容多模型供应商并行路由（`.noexp_secret` 按 origin 分槽 0600 凭据、单代理按回合隔离、Chat Completions 适配与设置页供应商卡片），保留 0600 文件凭据、WS 零进展转 HTTP SSE 的 NET-015 通知、PE10 优化与计算陷阱测试、35 条非空形式化见证及 S001–S100。完整记录见 [修复台账](docs/fix-ledger.md)、[属性与契约映射](docs/fix-ledger-property-map.md) 和 [变更记录](docs/CHANGELOG.md)。版本仍为 0.1.0。
 
 本轮各门禁、真机验收限制、最终 HEAD 与产物以 `bench/results/main-merge/MAIN-MERGE-01-report.md` 的实际结果为准。
 

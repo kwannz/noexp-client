@@ -1,7 +1,7 @@
 /**
  * 职责：本地运行监控仪表盘抽屉（KPI 概览、源码级错误热点、用量趋势桶、近期追踪与版本里程碑）。
  * 边界与依赖：依赖 `@/ui/EntityDrawer`、`@/ui/primitives`、`./store` 与 `./VersionTab`，移除开发期专用的 `CodeMetricsTab`。
- * 核心不变量/约束：支持独立抽屉与 `DiagnosticsHubDrawer` 嵌入页签双模式，零 `as` 断言与零跨 `features/` 引用。
+ * 核心不变量/约束：以独立抽屉或 Settings -> Developer 内嵌面板呈现，零 `as` 断言与零跨 `features/` 引用。
  */
 import { useEffect, useMemo, useState } from "react";
 import { Activity, BarChart3, Bug, Clock, FileCode2, Flame, Loader2, RefreshCw, Sparkles } from "lucide-react";
@@ -23,6 +23,7 @@ export interface MonitorDrawerProps {
   onInspectRun?: (runId: string) => void;
   onInspectHotspot?: (hotspot: ErrorHotspot) => void;
   onReportHotspot?: (hotspot: ErrorHotspot) => void;
+  onQuickReportHotspot?: (hotspot: ErrorHotspot) => void;
   onOpenFeedbackInbox?: () => void;
 }
 
@@ -39,7 +40,8 @@ const MONITOR_TABS: ReadonlyArray<{ id: MonitorTab; key: "monitorTabs.overview" 
 const formatLatency = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)}s`);
 
 export function MonitorDrawer({
-  open, onClose, embedded = false, onInspectRun, onInspectHotspot, onReportHotspot, onOpenFeedbackInbox,
+  open, onClose, embedded = false, onInspectRun, onInspectHotspot, onReportHotspot,
+  onQuickReportHotspot, onOpenFeedbackInbox,
 }: MonitorDrawerProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<MonitorTab>("overview");
@@ -146,6 +148,10 @@ export function MonitorDrawer({
                           <div className="flex items-center gap-1 shrink-0">
                             {onInspectHotspot && <Button size="xs" variant="outline" onClick={() => onInspectHotspot(spot)}>{t("monitor.inspectTrace")}</Button>}
                             {onReportHotspot && <Button size="xs" variant="ghost" onClick={() => onReportHotspot(spot)}>{t("monitor.reportHotspot")}</Button>}
+                            {onQuickReportHotspot && (
+                              <Button size="xs" variant="outline" data-testid="monitor-quick-report-btn"
+                                onClick={() => onQuickReportHotspot(spot)}>{t("toast.quickReport")}</Button>
+                            )}
                           </div>
                         </li>
                       );

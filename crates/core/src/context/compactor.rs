@@ -1,4 +1,4 @@
-//! 职责：执行模型驱动的对话上下文结构化摘要压缩（`compact_conversation_with_model`），保留附件与文件读写清单并生成可恢复分段。
+//! 职责：执行模型驱动的对话上下文结构化摘要压缩（`compact_conversation_with_config`），保留附件与文件读写清单并生成可恢复分段。
 //! 边界与依赖：位于 `crates/core/src/context`（Layer 0），仅依赖 `kernel` 与同层 `aux_turn`/`cut_point`/`history`/`summary_prompt`。
 //! 核心不变量/约束：始终通过辅助模型与 `SUMMARIZATION_SYSTEM_PROMPT` 生成摘要，保留最新消息原文，模板缺失时至多发送一次提醒且拒绝截断或工具调用回复。
 
@@ -23,16 +23,15 @@ use crate::context::summary_prompt::{
 
 const NOTHING_TO_COMPACT_CODE: &str = "CTX-026";
 
-/// Manual and bridged model-backed compaction entry point (`T-07`), summarizing older turns into
-/// a restorable `CompactionSegment` without muting or deleting original messages.
-pub async fn compact_conversation_with_model(
+/// Compaction with a caller-supplied config (provider keys attached and model fallback applied).
+pub async fn compact_conversation_with_config(
     store: &dyn Store,
     model_client: &dyn ModelClient,
+    config: &GlobalConfig,
     conversation_id: &str,
     instructions: Option<&str>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionSegment> {
-    let config = store.get_config()?;
     let view = store.get_tree_view(conversation_id)?;
     let segments = store.list_compaction_segments(conversation_id)?;
     let history = current_conversation_messages(
@@ -50,7 +49,7 @@ pub async fn compact_conversation_with_model(
     };
     let segment = summarize_preparation(
         model_client,
-        &config,
+        config,
         conversation_id,
         &preparation,
         instructions,

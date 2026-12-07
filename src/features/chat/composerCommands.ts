@@ -10,7 +10,6 @@ import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
   name: "/slide" | "/narrate" | "/video" | "/transcribe" | "/image" | "/workflow" | "/workflow run" | "/compact" | "/undo" | "/redo";
-  aliases?: readonly string[];
   description: TranslationKey;
   run?: () => void;
   /**
@@ -48,7 +47,7 @@ export function composerCommands({
 }: ComposerCommandActions): ComposerCommand[] {
   const historyAvailable = !isGroup && (workspaceFolder === undefined || Boolean(workspaceFolder)) && permissionMode !== "plan";
   return [
-    { name: "/slide", aliases: ["/slides"], description: "composer.commandSlides", run: onOpenSlides },
+    { name: "/slide", description: "composer.commandSlides", run: onOpenSlides },
     { name: "/narrate", description: "composer.commandNarrate", run: onOpenNarration },
     { name: "/video", description: "composer.commandVideo", run: onOpenVideo },
     { name: "/transcribe", description: "composer.commandTranscribe", run: onOpenTranscription },
@@ -72,19 +71,14 @@ export function findDraftCommand(text: string, commands: readonly ComposerComman
   const line = text.slice(start, newline === -1 ? text.length : newline);
   const indent = /^[\t ]*/.exec(line)?.[0] ?? "";
   const rest = line.slice(indent.length).toLowerCase();
-  let matched: { command: ComposerCommand; tokenLength: number } | null = null;
+  let matched: ComposerCommand | null = null;
   for (const item of commands) {
     if (item.sentWithDraft && !item.sentWithDraft(text)) continue;
-    const forms = item.aliases ? [item.name, ...item.aliases] : [item.name];
-    for (const form of forms) {
-      const fits = rest.startsWith(form) && (rest.length === form.length || /\s/.test(rest[form.length]));
-      if (fits && (!matched || form.length > matched.tokenLength)) {
-        matched = { command: item, tokenLength: form.length };
-      }
-    }
+    const fits = rest.startsWith(item.name) && (rest.length === item.name.length || /\s/.test(rest[item.name.length]));
+    if (fits && (!matched || item.name.length > matched.name.length)) matched = item;
   }
   if (!matched) return null;
-  const commandEnd = start + indent.length + matched.tokenLength;
+  const commandEnd = start + indent.length + matched.name.length;
   const end = /^[\t ]/.test(text.slice(commandEnd, commandEnd + 1)) ? commandEnd + 1 : commandEnd;
-  return { command: matched.command, remainingDraft: text.slice(0, start + indent.length) + text.slice(end) };
+  return { command: matched, remainingDraft: text.slice(0, start + indent.length) + text.slice(end) };
 }

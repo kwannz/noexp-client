@@ -261,6 +261,7 @@ pub(crate) async fn discover_mcp_tools(
     result
 }
 
+#[allow(clippy::redundant_closure)]
 async fn discover_mcp_tools_in_dir(
     paths: &PiRuntimePaths,
     config: &GlobalConfig,
@@ -333,7 +334,7 @@ async fn discover_mcp_tools_in_dir(
 
     let prefix = format!("mcp__{server_name}__");
     let mut out = Vec::new();
-    for item in raw_tools.unwrap_or_else(Vec::new) {
+    for item in raw_tools.unwrap_or_else(|| Vec::new()) {
         let Some(tool_name) = item
             .get("name")
             .and_then(Value::as_str)
@@ -373,6 +374,7 @@ fn build_mcp_probe_launch_spec(
         workspace_root: Some(paths.scratch_workspace_dir.clone()),
         session: PiSessionTarget::Ephemeral,
         mode: PermissionMode::Plan,
+        provider: PI_PROVIDER_ID,
         model_id,
         thinking_level: "off",
         tools: Vec::new(),
@@ -380,6 +382,7 @@ fn build_mcp_probe_launch_spec(
         system_prompt: None,
         append_system_prompts: Vec::new(),
         skills: Vec::new(),
+        extra_read_only_paths: Vec::new(),
         enable_builtin_mcp: true,
         proxy_port: None,
         proxy_uds_path: None,

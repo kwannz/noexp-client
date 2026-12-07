@@ -336,18 +336,89 @@ test("[MOTION-01] in the real app a drawer returns focus to what opened it, is i
     await until(() => page.evaluate(`document.activeElement === ${TOGGLE}`), "focus returns after the reopened drawer closes", 150);
     await until(() => page.evaluate(`!${SETTINGS}`), "the drawer unmounts after its exit", 2000);
 
-    // Opened from a menu item that closes with the menu: focus goes back to the menu's trigger,
-    // the sidebar's More row.
-    const RULES = drawerNamed("Safety Rules");
-    const MORE = `document.querySelector('[data-testid=sidebar-more-trigger]')`;
-    await clickAt(await until(() => pointOf(MORE), "the More menu must be reachable"));
-    const item = `[...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent.includes("Safety Rules"))`;
-    await clickAt(await until(() => pointOf(item), "the rules menu item must be reachable"));
-    await until(() => page.evaluate(slidIn(RULES)), "the rules drawer slides in");
+    // Opened from a standalone sidebar row: focus returns to that row, and reopening mid-exit works.
+    const MEMORY = drawerNamed("Memory Palaces");
+    const MEMORY_ENTRY = `document.querySelector('aside [data-tool-entry=memory]')`;
+    await clickAt(await until(() => pointOf(MEMORY_ENTRY), "the memory entry must be reachable"));
+    await until(() => page.evaluate(slidIn(MEMORY)), "the memory drawer slides in");
+    await until(() => page.evaluate(`${MEMORY}?.contains(document.activeElement)`), "focus moves into the memory drawer");
     await escape();
-    await until(() => page.evaluate(`document.activeElement === ${MORE}`),
-      "focus returns to the menu trigger when the menu item that opened the drawer is gone", 150);
-    await until(() => page.evaluate(`!${RULES}`), "the rules drawer unmounts after its exit", 2000);
+    await until(() => page.evaluate(`document.activeElement === ${MEMORY_ENTRY}`),
+      "focus returns to the memory entry", 150);
+    assert.equal(await page.evaluate(`${MEMORY}?.hasAttribute("inert") === true`), true,
+      "the exiting memory drawer is inert");
+    await until(() => page.evaluate(`!${MEMORY}`), "the memory drawer unmounts after its exit", 2000);
+
+    // Reopening during the exit slides the same memory drawer back in.
+    await clickAt(await until(() => pointOf(MEMORY_ENTRY), "the memory entry must be reachable again"));
+    await until(() => page.evaluate(slidIn(MEMORY)), "the memory drawer slides in again");
+    await escape();
+    await delay(60);
+    assert.equal(await page.evaluate(`${MEMORY}?.hasAttribute("inert") === true`), true, "the memory drawer is still exiting");
+    await clickAt(await until(() => pointOf(MEMORY_ENTRY), "the memory entry remains reachable while exiting"));
+    await until(() => page.evaluate(slidIn(MEMORY)), "reopening mid-exit slides the memory drawer back in, live", 1000);
+    await escape();
+    await until(() => page.evaluate(`document.activeElement === ${MEMORY_ENTRY}`),
+      "focus returns after the reopened memory drawer closes", 150);
+    await until(() => page.evaluate(`!${MEMORY}`), "the memory drawer unmounts after its final exit", 2000);
+  });
+});
+
+test("[MOTION-01] a nested ConfirmDeleteModal inside Settings Rules closes only itself on Escape", { timeout: 240_000 }, async (t) => {
+  await withApp(t, async ({ page, pointOf, clickAt, key }) => {
+    const MODAL = `document.querySelector('[data-testid=settings-modal]')`;
+    const reveal = async (expression, description) => {
+      await page.evaluate(`(() => { const el = ${expression}; el?.scrollIntoView({ block: "center" }); })()`);
+      await delay(50);
+      return until(() => pointOf(expression), description);
+    };
+    const click = async (expression, description) => {
+      await clickAt(await reveal(expression, description));
+    };
+    const type = async (expression, value, description) => {
+      await click(expression, description);
+      await page.call("Input.insertText", { text: value });
+      await until(() => page.evaluate(`${expression}.value === ${JSON.stringify(value)}`), `${description} accepts text`);
+    };
+
+    await click(`document.querySelector('[data-tool-entry=settings]')`, "the Settings entry");
+    await until(() => page.evaluate(`!!${MODAL}`), "Settings opens");
+    await click(`document.querySelector('[data-testid=settings-nav-rules]')`, "the Rules category");
+
+    const nameInput = `document.querySelector('[data-testid=settings-modal] input[placeholder="Rule name"]')`;
+    const patternInput = `document.querySelector('[data-testid=settings-modal] input[placeholder^="Pattern or regex"]')`;
+    await until(() => page.evaluate(`!!${nameInput} && !!${patternInput}`), "the Rules editor loads");
+    const stamp = Date.now();
+    const name = `E2E nested delete ${stamp}`;
+    await type(nameInput, name, "the rule name");
+    await type(patternInput, `e2e-nested-${stamp}`, "the rule pattern");
+    const addRule = `[...document.querySelectorAll('[data-testid=settings-modal] button')].find((b) => b.textContent.trim() === "Add Rule")`;
+    await until(() => page.evaluate(`${addRule}?.disabled === false`), "Add Rule is ready");
+    await click(addRule, "Add Rule");
+
+    const row = `[...document.querySelectorAll('[data-testid=settings-modal] li')].find((li) => li.textContent.includes(${JSON.stringify(name)}))`;
+    await until(() => page.evaluate(`!!${row}`), "the saved rule row appears");
+    await click(`(${row})?.querySelector('button')`, "the rule delete button");
+    await until(() => page.evaluate(`document.querySelectorAll('[role=dialog]').length === 2`),
+      "Settings and the delete confirmation are both open");
+
+    const dialogs = await page.evaluate(`[...document.querySelectorAll('[role=dialog]')].map((d) => d.getAttribute("aria-label"))`);
+    assert.equal(dialogs.length, 2, `expected the Settings and delete dialogs, got ${JSON.stringify(dialogs)}`);
+    assert.ok(dialogs.includes("Settings"), "the outer Settings dialog is open");
+    assert.ok(dialogs.includes("Delete"), "the inner delete confirmation is open");
+
+    await key("Escape", "Escape", 27);
+    await until(() => page.evaluate(`document.querySelectorAll('[role=dialog]').length === 1`),
+      "only the inner delete confirmation closes");
+    const stillOpen = await page.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid=settings-modal]');
+      const dialog = modal?.closest('[role=dialog]');
+      return !!modal && !!dialog && !dialog.hasAttribute("inert") && !dialog.hasAttribute("aria-hidden") && dialog.getClientRects().length > 0;
+    })()`);
+    assert.equal(stillOpen, true, "the outer Settings modal remains visible and is not exiting");
+
+    await key("Escape", "Escape", 27);
+    await until(() => page.evaluate(`!document.querySelector('[data-testid=settings-modal]')`), "Settings closes");
   });
 });
 

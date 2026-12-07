@@ -1,5 +1,5 @@
 /**
- * 职责：noexp 内置第一方 `pi` v1.7.0 扩展入口，基于 `ctx.ui.editor` 实现零环回端口的 `__noexp_bridge_v1__` 双向协议桥接。
+ * 职责：noexp 内置第一方 `pi` v1.8.0 扩展入口，基于 `ctx.ui.editor` 实现零环回端口的 `__noexp_bridge_v1__` 双向协议桥接。
  * 边界与依赖：运行于 `pi` 子进程内，仅依赖 Node.js 标准库与同目录 `./tools.ts`，零外部运行时包依赖、零读写 `process.env` 密钥。
  * 核心不变量/约束：（1）`tool_call` 与 `user_bash` 严格 fail-closed，任何超时、取消、非法 JSON、异常或缺失 `allow === true` 一律阻断，并内置 `.noexp_secret`/`.noexp_palace_*.secret`/`~/.ssh`（含符号链接）纵深防御；（2）代理 Bearer 令牌仅驻留私有闭包并在 `agent_settled`/中止/异常时立即擦除；（3）上下文召回、压缩通知与 7 个桥接工具无静默截断、零吞错、零假返回。
  */
@@ -21,6 +21,7 @@ import {
   type JsonObject,
   type JsonValue,
   normalizeBridgedToolResult,
+  recordDelegatedUsageIfPresent,
   type ToolContentBlock,
   type ToolResult,
 } from "./tools.ts";
@@ -175,6 +176,7 @@ export interface ExtensionAPI {
   on(event: "context", h: (ev: ContextEvent, ctx: ExtensionContext) => Promise<{ readonly messages: readonly unknown[] } | undefined>): void;
   on(event: "session_before_compact", h: (ev: SessionBeforeCompactEvent, ctx: ExtensionContext) => Promise<SessionBeforeCompactResult>): void;
   registerTool(definition: ToolDefinition): void;
+  appendUsage?(entry: JsonObject): void;
   getAllTools?(): readonly { readonly name: string; readonly description?: string; readonly parameters?: unknown }[];
   registerCommand?(
     name: string,
@@ -958,7 +960,9 @@ export function createNoexpPiExtension(options: NoexpExtensionOptions = {}): (pi
           if (outcome.kind !== "ok") {
             throw new Error(`noexp bridge failed executing '${spec.name}': ${outcome.reason}`);
           }
-          return normalizeBridgedToolResult(spec.name, outcome.value);
+          const normalized = normalizeBridgedToolResult(spec.name, outcome.value);
+          recordDelegatedUsageIfPresent(pi.appendUsage?.bind(pi), spec.name, normalized);
+          return normalized;
         },
       });
     }

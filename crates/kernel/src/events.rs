@@ -266,6 +266,41 @@ pub struct AccountSignInPayload {
     pub error_code: Option<String>,
 }
 
+/// Lifecycle phase of a single `pi` tool execution surfaced to the chat stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolExecutionPhase {
+    Start,
+    Update,
+    End,
+}
+
+/// Real-time tool execution event (`run:tool_execution`) emitted unsequenced during a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunToolExecutionPayload {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub phase: ToolExecutionPhase,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub arguments_json: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub diff: Option<String>,
+}
+
 /// Declares `RunEvent` so each wire tag is written once: serde's `event` tag (HTTP/SSE shell)
 /// and `event_name()` (what Tauri emits) expand from the same literal (GOV-028).
 macro_rules! run_events {
@@ -301,6 +336,7 @@ run_events! {
     "compaction:start" => CompactionStart(CompactionStartPayload),
     "compaction:end" => CompactionEnd(CompactionEndPayload),
     "account:sign_in" => AccountSignIn(AccountSignInPayload),
+    "run:tool_execution" => ToolExecution(RunToolExecutionPayload),
 }
 
 impl RunEvent {
@@ -326,7 +362,8 @@ impl RunEvent {
             | Self::GroupRound(_)
             | Self::CompactionStart(_)
             | Self::CompactionEnd(_)
-            | Self::AccountSignIn(_) => None,
+            | Self::AccountSignIn(_)
+            | Self::ToolExecution(_) => None,
         }
     }
     pub fn run_id(&self) -> Option<&str> {
@@ -483,10 +520,15 @@ impl<'a> ModelStreamRequest<'a> {
     /// A side-task request (titles, compaction, prompt text, commit messages, branch names) on the
     /// fixed default model, as the glossary's auxiliary generation task defines.
     pub fn auxiliary(config: &'a GlobalConfig, instructions: &'a str, prompt: &str) -> Self {
+        let model = if config.api_key.trim().is_empty() && !config.default_model.trim().is_empty() {
+            config.default_model.trim()
+        } else {
+            crate::types::DEFAULT_MODEL_ID
+        };
         Self {
             directory_wait: std::time::Duration::ZERO,
             config,
-            model: crate::types::DEFAULT_MODEL_ID,
+            model,
             instructions,
             input: vec![
                 serde_json::json!({"role":"user","content":[{"type":"input_text","text":prompt}]}),

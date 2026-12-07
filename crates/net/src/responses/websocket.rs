@@ -393,6 +393,7 @@ impl Sessions {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 enum Connect {
     Open(Socket),
     Unsupported,

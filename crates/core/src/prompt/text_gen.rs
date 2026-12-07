@@ -212,9 +212,14 @@ pub async fn enhance_prompt_via_gateway(
     )
     .await?;
     let enhanced_prompt = decode_enhanced_prompt_output(&content)?;
+    let model = if config.api_key.trim().is_empty() {
+        config.default_model.trim()
+    } else {
+        kernel::DEFAULT_MODEL_ID
+    };
     Ok(PromptEnhanceResult {
         enhanced_prompt,
-        model: kernel::DEFAULT_MODEL_ID.into(),
+        model: model.to_string(),
     })
 }
 
@@ -363,7 +368,12 @@ pub async fn generate_commit_message_via_gateway(
         "commit message generation",
     )
     .await?;
-    decode_commit_message_output(&raw, kernel::DEFAULT_MODEL_ID)
+    let model = if config.api_key.trim().is_empty() {
+        config.default_model.trim()
+    } else {
+        kernel::DEFAULT_MODEL_ID
+    };
+    decode_commit_message_output(&raw, model)
 }
 
 /// Generates a Git branch name with the configured Terra model (`aux_turn`, R10).

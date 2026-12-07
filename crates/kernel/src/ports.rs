@@ -141,7 +141,7 @@ pub trait ModelClient: Send + Sync {
         cancel_rx: &mut watch::Receiver<bool>,
         on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync),
     ) -> Result<StreamAttemptOutput, StreamAttemptError>;
-    /// The chat model `model_id` from the live directory, or `NET-011` when the directory lacks it.
+    /// The chat model `model_id` from the live directory, or `NET-100` when the directory lacks it.
     async fn model_spec(
         &self,
         config: &GlobalConfig,
@@ -429,10 +429,23 @@ pub trait WorkspaceHost: Send + Sync {
     fn shutdown_terminals(&self);
 }
 
-/// 8. Narrow gateway credential port injected by `app` into `net::pi_gateway_proxy` (ADR-018),
+/// Per-origin secret-slot port implemented by `crates/store` (ADR-017). `origin` is the
+/// canonical HTTPS origin, so the NOEXP gateway and every external provider never share a key.
+pub trait SecretStore: Send + Sync {
+    fn get_api_key_for_origin(&self, origin: &str) -> AppResult<Option<String>>;
+    fn set_api_key_for_origin(&self, origin: &str, api_key: &str) -> AppResult<()>;
+    fn delete_api_key_for_origin(&self, origin: &str) -> AppResult<()>;
+}
+
+/// 9. Narrow gateway credential port injected by `app` into `net::pi_gateway_proxy` (ADR-018),
 /// keeping raw API keys and OAuth tokens inside Rust memory without coupling `net` to `store`.
 #[async_trait]
 pub trait CredentialProvider: Send + Sync {
     async fn resolve_gateway_credentials(&self) -> AppResult<GatewayCredentials>;
+    /// Resolves one external provider's base URL and key by ID; NOEXP keeps its own path.
+    async fn resolve_provider_credentials(
+        &self,
+        provider_id: &str,
+    ) -> AppResult<GatewayCredentials>;
     async fn refresh_oauth_if_needed(&self) -> AppResult<bool>;
 }

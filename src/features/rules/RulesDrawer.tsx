@@ -21,9 +21,10 @@ export interface RulesDrawerProps {
   open: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
+  embedded?: boolean;
 }
 
-export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
+export function RulesDrawer({ open, onClose, onNotice, embedded = false }: RulesDrawerProps) {
   const { t } = useI18n();
   const { snapshot, loading, saving, error, load, saveUserRule, deleteUserRule, saveException, deleteException, resetAll } = useRulesStore();
 
@@ -58,7 +59,7 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
 
   return (
     <EntityDrawer open={open} onClose={onClose} title={t("rules.title")} subtitle={t("rules.subtitle")}
-      widthClass="w-full sm:w-[540px]" loading={loading} error={error} onRefresh={() => void load()}>
+      widthClass="w-full sm:w-[540px]" embedded={embedded} loading={loading} error={error} onRefresh={() => void load()}>
       <section className="space-y-2 rounded-xl border border-hairline bg-elevated/40 p-3.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-primary"><Lock className="h-3.5 w-3.5 text-accent-rose" />{t("rules.fixedSection")}</h3>

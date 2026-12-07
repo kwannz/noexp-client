@@ -563,6 +563,7 @@ fn r6_inject_delivers_mid_run_between_tool_calls() {
                     run_id: Some(started.run_id.clone()),
                     content: "URGENT_MID_RUN_INJECT".to_string(),
                     queued_message_id: Some(queued_id),
+                    delivery_mode: None,
                 },
                 Arc::clone(&sink),
             )

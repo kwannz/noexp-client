@@ -64,13 +64,8 @@ impl AppContext {
             }
         }
 
-        if matches!(
-            state.stage,
-            WorkflowStage::Plan | WorkflowStage::AwaitingApproval
-        ) {
-            if state.stage == WorkflowStage::Plan && !state.steps.is_empty() {
-                state.stage = WorkflowStage::AwaitingApproval;
-            }
+        if state.stage == WorkflowStage::Plan && !state.steps.is_empty() {
+            state.stage = WorkflowStage::AwaitingApproval;
         }
         let saved = self.store.save_workflow_state(&state)?;
         self.sync_workflow_background_task(&saved, self.broadcast_sink().as_ref());

@@ -44,7 +44,11 @@ pub const BUILD_APP_IDENTIFIERS: [&str; 2] = ["ai.noexp.workspace", "ai.noexp.wo
 /// NOEXP's `/v1/models` entries carry no context window. NOEXP publishes 1,050,000 tokens for every
 /// GPT-6 text model at https://ai.noexp.net/docs/; for any other model the window is unknown.
 pub fn published_context_window(model_id: &str) -> Option<u32> {
-    model_id.starts_with("gpt-6").then_some(1_050_000)
+    match model_id {
+        "deepseek-chat" | "deepseek-reasoner" => Some(128_000),
+        id if id.starts_with("gpt-6") => Some(1_050_000),
+        _ => None,
+    }
 }
 /// The same page publishes reasoning efforts low/medium/high/xhigh/max over `/v1/responses` for every
 /// GPT-6 text model; any other model is offered only without an effort (`Default`).
@@ -293,6 +297,8 @@ pub struct ModelSpec {
     pub id: String,
     pub name: String,
     pub provider: String,
+    #[serde(default = "crate::providers::default_provider_id")]
+    pub provider_id: String,
     pub context_window: Option<u32>,
     #[serde(default)]
     pub kind: crate::ModelKind,
@@ -387,6 +393,8 @@ pub struct GlobalConfig {
     pub commit_style: String,
     #[serde(default)]
     pub compaction: crate::CompactionSettings,
+    #[serde(default)]
+    pub providers: Vec<crate::providers::ModelProviderConfig>,
     /// Read-only: whether this build talks to the gray gateway. Always set from `GATEWAY_IS_GRAY`.
     #[serde(default, skip_deserializing)]
     pub gateway_gray: bool,
@@ -413,6 +421,7 @@ impl Default for GlobalConfig {
             default_reasoning_effort: ReasoningEffort::Default,
             commit_style: default_commit_style(),
             compaction: crate::CompactionSettings::default(),
+            providers: Vec::new(),
             gateway_gray: GATEWAY_IS_GRAY,
         }
     }

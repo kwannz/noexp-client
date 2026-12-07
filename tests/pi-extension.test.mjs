@@ -1,6 +1,6 @@
 /**
- * 职责：全面验证 `sidecar/pi-extension/noexp.ts` 的 fail-closed 守卫、闭包级 Bearer 令牌生命周期、上下文/压缩无损桥接、7 个产品工具转发以及真实 `pi` v1.7.0 RPC 端到端行为。
- * 边界与依赖：仅位于 `tests/`，直接导入真实扩展入口并驱动真实临时目录、环回 HTTP Responses 套接字与 `pi` v1.7.0 二进制，零读取源码文本、零污染用户真实目录。
+ * 职责：全面验证 `sidecar/pi-extension/noexp.ts` 的 fail-closed 守卫、闭包级 Bearer 令牌生命周期、上下文/压缩无损桥接、7 个产品工具转发以及真实 `pi` v1.8.0 RPC 端到端行为。
+ * 边界与依赖：仅位于 `tests/`，直接导入真实扩展入口并驱动真实临时目录、环回 HTTP Responses 套接字与 `pi` v1.8.0 二进制，零读取源码文本、零污染用户真实目录。
  * 核心不变量/约束：覆盖成功、失败、取消/超时、空状态四类路径；使用 `fast-check` 固化全称安全不变量；所有子进程与临时目录在 `finally` 中确定性回收。
  */
 
@@ -669,10 +669,10 @@ function buildResponsesSse(events) {
   return events.map((ev) => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`).join("");
 }
 
-test("real pi v1.7.0 RPC smoke + end-to-end proxy bearer token, recall, bridged tool, and secret isolation", async (t) => {
+test("real pi v1.8.0 RPC smoke + end-to-end proxy bearer token, recall, bridged tool, and secret isolation", async (t) => {
   const piBin = resolveRealPiBinary();
   if (!piBin) {
-    t.skip("Real pi v1.7.0 binary not unpacked locally; skipping live binary smoke test");
+    t.skip("Real pi v1.8.0 binary not unpacked locally; skipping live binary smoke test");
     return;
   }
 
@@ -927,4 +927,40 @@ test("startUdsLoopbackRelay bridges loopback HTTP/SSE transparently to Unix doma
     await new Promise((resolveClose) => udsServer.close(resolveClose));
     await rm(sockDir, { recursive: true, force: true });
   }
+});
+
+test("delegate tool forwards child usage to pi.appendUsage when host supports v1.8.0 usage ledger", async () => {
+  const appended = [];
+  const tools = new Map();
+  const ext = createNoexpPiExtension({ toolExecTimeoutMs: 100 });
+  ext({
+    on() {},
+    registerTool(def) {
+      tools.set(def.name, def);
+    },
+    appendUsage(entry) {
+      appended.push(entry);
+    },
+  });
+  const delegateDef = tools.get("delegate");
+  assert.ok(delegateDef, "delegate tool registered");
+  const bridge = createBridgeContext(async () =>
+    JSON.stringify({
+      content: [{ type: "text", text: "{\"status\":\"completed\",\"summary\":\"ok\"}" }],
+      details: { status: "completed" },
+      usage: { model: "gpt-5.4", inputTokens: 1200, outputTokens: 340, cachedTokens: 800 },
+    }),
+  );
+  const res = await delegateDef.execute("call-del-usage", { task: "Check usage", role: "researcher" }, undefined, undefined, bridge.ctx);
+  assert.equal(res.isError, undefined);
+  assert.equal(appended.length, 1);
+  assert.deepEqual(appended[0], {
+    provider: "noexp",
+    model: "gpt-5.4",
+    input: 1200,
+    output: 340,
+    cacheRead: 800,
+    cacheWrite: 0,
+    cost: 0,
+  });
 });

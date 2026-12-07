@@ -68,6 +68,10 @@ export interface FeedbackErrorPrefill {
   diagnosticJson: string;
 }
 
+export interface FeedbackPrefill extends FeedbackErrorPrefill {
+  description?: string;
+}
+
 type ErrorMapEntry = readonly [summary: TranslationKey, next: TranslationKey, action?: ErrorToastAction];
 
 const PRIORITY_ERROR_MAP: Readonly<Record<string, ErrorMapEntry>> = {
@@ -388,17 +392,86 @@ function formatDiagnosticJson(p: ParsedAppError): string {
   );
 }
 
+function threePartErrorView(value: unknown): ThreePartErrorView | null {
+  if (!isRecord(value) || typeof value.code !== "string"
+    || typeof value.summary !== "string" || typeof value.nextStep !== "string") return null;
+  const sourceFile = normalizeSourceFile(value.sourceFile);
+  const sourceLine = normalizeSourceLine(value.sourceLine);
+  return {
+    summary: value.summary,
+    detail: typeof value.detail === "string" ? value.detail : null,
+    nextStep: value.nextStep,
+    code: value.code,
+    class: isErrorClass(value.class) ? value.class : "transient",
+    action: value.action === "open_settings" ? "open_settings" : undefined,
+    runId: trimStr(value.runId) || null,
+    sourceFile,
+    sourceLine,
+    modulePath: trimStr(value.modulePath) || null,
+    sourceLocation: typeof value.sourceLocation === "string" && value.sourceLocation.trim()
+      ? value.sourceLocation
+      : formatSourceLocation(sourceFile, sourceLine),
+    diagnosticText: typeof value.diagnosticText === "string" ? value.diagnosticText : "",
+    diagnosticJson: typeof value.diagnosticJson === "string" ? value.diagnosticJson : "",
+  };
+}
+
+function uniqueDescriptionLines(lines: Array<string | null | undefined>): string {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const line of lines) {
+    const clean = line?.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+  }
+  return result.join("\n");
+}
+
 export function buildFeedbackPrefill(
   err: unknown,
   overrideRunId?: string | null,
   conversationId?: string | null,
-): FeedbackErrorPrefill {
+): FeedbackPrefill {
+  const view = threePartErrorView(err);
+  if (view) {
+    const runId = overrideRunId ?? view.runId;
+    const code = view.code.trim() || FRONTEND_UNEXPECTED_ERROR_CODE;
+    const description = uniqueDescriptionLines([view.summary, view.detail, view.nextStep]);
+    const normalized: ParsedAppError = {
+      code,
+      hasBackendCode: code !== FRONTEND_UNEXPECTED_ERROR_CODE,
+      class: view.class,
+      message: view.summary.trim() || view.detail?.trim() || "Unexpected error",
+      rawMessage: view.summary,
+      detail: view.detail?.trim() || view.summary.trim() || view.nextStep.trim(),
+      causes: [],
+      runId,
+      sourceFile: view.sourceFile,
+      sourceLine: view.sourceLine,
+      modulePath: view.modulePath,
+      sourceLocation: view.sourceLocation,
+    };
+    const locSuffix = normalized.sourceLocation ? ` (${normalized.sourceLocation})` : "";
+    return {
+      title: `[${normalized.code}]${locSuffix}`,
+      description: description || normalized.message,
+      errorCode: normalized.code,
+      sourceFile: normalized.sourceFile,
+      sourceLine: normalized.sourceLine,
+      modulePath: normalized.modulePath,
+      runId,
+      conversationId: conversationId ?? null,
+      diagnosticJson: view.diagnosticJson.trim() || formatDiagnosticJson(normalized),
+    };
+  }
   const parsed = parseAppError(err);
   const runId = overrideRunId ?? parsed.runId;
   const normalized: ParsedAppError = { ...parsed, runId };
   const locSuffix = normalized.sourceLocation ? ` (${normalized.sourceLocation})` : "";
   return {
     title: `[${normalized.code}]${locSuffix}`,
+    description: uniqueDescriptionLines([normalized.message, normalized.detail]),
     errorCode: normalized.code,
     sourceFile: normalized.sourceFile,
     sourceLine: normalized.sourceLine,

@@ -7,7 +7,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use kernel::pi::GatewayCredentials;
-use kernel::{AppResult, CredentialProvider, Secret};
+use kernel::{
+    AppError, AppResult, CredentialProvider, ErrorClass, GatewayTransport, GlobalConfig, Secret,
+    NOEXP_PROVIDER_ID,
+};
 use store::SqliteStore;
 
 use crate::account::AccountService;
@@ -22,6 +25,27 @@ impl AppCredentialProvider {
     pub(crate) fn new(store: Arc<SqliteStore>, account: Arc<AccountService>) -> Self {
         Self { store, account }
     }
+}
+
+/// Attaches origin-scoped provider keys to an in-memory config before catalog/diagnose reads.
+/// The keys are never persisted in the config; callers drop the clone after the request.
+pub(crate) fn attach_provider_keys(
+    store: &SqliteStore,
+    config: &mut GlobalConfig,
+) -> AppResult<()> {
+    for provider in &mut config.providers {
+        if !provider.enabled || !provider.api_key.trim().is_empty() {
+            continue;
+        }
+        let origin = store::normalize_origin(&provider.base_url)?;
+        if let Some(key) = store.get_api_key_for_origin(&origin)? {
+            if !key.trim().is_empty() {
+                provider.api_key = key;
+                provider.has_api_key = true;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl CredentialProvider for AppCredentialProvider {
@@ -48,6 +72,68 @@ impl CredentialProvider for AppCredentialProvider {
         })
     }
 
+    fn resolve_provider_credentials<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        provider_id: &'life1 str,
+    ) -> Pin<Box<dyn Future<Output = AppResult<GatewayCredentials>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        let provider_id = provider_id.to_string();
+        Box::pin(async move {
+            if provider_id == NOEXP_PROVIDER_ID {
+                return self.resolve_gateway_credentials().await;
+            }
+            let store = Arc::clone(&self.store);
+            let credentials =
+                tokio::task::spawn_blocking(move || -> AppResult<GatewayCredentials> {
+                    let config = store.get_config()?;
+                    let provider = config
+                        .providers
+                        .into_iter()
+                        .find(|provider| provider.id == provider_id)
+                        .ok_or_else(|| {
+                            AppError::coded(
+                                "CFG-013",
+                                ErrorClass::UserFixable,
+                                format!("Provider '{provider_id}' is not configured"),
+                            )
+                        })?;
+                    if !provider.enabled {
+                        return Err(AppError::coded(
+                            "CFG-019",
+                            ErrorClass::UserFixable,
+                            format!("Provider '{provider_id}' is disabled"),
+                        ));
+                    }
+                    let origin = store::normalize_origin(&provider.base_url)?;
+                    let api_key = store
+                        .get_api_key_for_origin(&origin)?
+                        .filter(|key| !key.trim().is_empty())
+                        .ok_or_else(|| {
+                            AppError::coded(
+                                "CFG-014",
+                                ErrorClass::UserFixable,
+                                format!("Save an API key for provider '{provider_id}'"),
+                            )
+                        })?;
+                    Ok(GatewayCredentials {
+                        base_url: kernel::normalize_provider_base_url(&provider.base_url)?,
+                        api_key: Secret::new(api_key),
+                        transport: GatewayTransport::Http,
+                        extra_headers: Vec::new(),
+                    })
+                })
+                .await
+                .map_err(|err| {
+                    AppError::Internal(format!("Provider credential lookup task failed: {err}"))
+                })??;
+            Ok(credentials)
+        })
+    }
+
     fn refresh_oauth_if_needed<'life0, 'async_trait>(
         &'life0 self,
     ) -> Pin<Box<dyn Future<Output = AppResult<bool>> + Send + 'async_trait>>
@@ -71,4 +157,17 @@ impl CredentialProvider for AppCredentialProvider {
             Ok(true)
         })
     }
+}
+
+#[cfg(test)]
+pub(crate) fn seed_provider_for_tests(
+    store: &SqliteStore,
+    provider: &kernel::ModelProviderConfig,
+) -> AppResult<()> {
+    store.record_model_directory(&[kernel::DEFAULT_MODEL_ID.to_string()])?;
+    let _ = store.save_config(&GlobalConfig {
+        providers: vec![provider.clone()],
+        ..GlobalConfig::default()
+    })?;
+    Ok(())
 }

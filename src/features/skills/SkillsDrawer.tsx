@@ -5,12 +5,13 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Check, Copy, Download, Eye, EyeOff, FileText, ListChecks, Pencil, Play, Plus, RotateCcw, Search, Sparkles, Trash2, Upload } from "lucide-react";
-import type { Skill } from "@/core/bindings";
+import type { Skill, SystemSkillContent, SystemSkillSummary } from "@/core/bindings";
 import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
 import { useI18n } from "@/core/i18n";
 import { logWarn } from "@/core/log";
-import { normalizeEntityTag } from "@/core/skillHelpers";
+import { filterAndSortSystemSkills, normalizeEntityTag, sanitizeSkillSlug } from "@/core/skillHelpers";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
+import { useSystemSkillsCatalog } from "@/core/systemSkillsCatalog";
 import { triggerTextDownload } from "@/ui/download";
 import { ConfirmDeleteModal, TagListInput } from "@/ui/EntityDrawer";
 import { EntityView } from "@/ui/EntityView";
@@ -27,23 +28,30 @@ import {
   templateToSkill, type SkillTemplate,
 } from "@/features/skills/skillTemplates";
 import { useSkillsStore } from "@/features/skills/store";
+import {
+  CHARCOAL_XS,
+  forkSystemSkillDraft,
+  SystemSkillDetail,
+  SystemSkillsControlBar,
+} from "@/features/skills/SystemSkillDetail";
 
 export interface SkillsDrawerProps {
   open: boolean;
   onClose: () => void;
   activeSkillId?: string | null;
   onApplySkill?: (skill: Skill) => void;
+  onUseSystemSkill?: (slashCommand: string) => void;
 }
 
-type SourceTab = "all" | "mine" | "templates";
-type SelectedItem = { kind: "skill"; id: string } | { kind: "template"; id: string } | null;
+type SourceTab = "all" | "mine" | "templates" | "system";
+type SelectedItem =
+  | { kind: "skill"; id: string }
+  | { kind: "template"; id: string }
+  | { kind: "system"; id: string }
+  | null;
 
 const HIDDEN_TEMPLATES_KEY = "noexp-hidden-starter-templates";
 const INPUT = "h-8 w-full rounded-lg border border-[#e5e2dc] dark:border-hairline bg-canvas px-2.5 text-xs text-ink-primary focus:border-strong focus:outline-none";
-const CHARCOAL_XS = cn(
-  "inline-flex items-center justify-center gap-1.5 h-6 px-2.5 rounded-md bg-[#1f1f1f] text-white text-[11px] font-medium hover:bg-[#333333] active:scale-[0.98] duration-fast disabled:pointer-events-none disabled:opacity-45 select-none dark:bg-primary dark:text-primary-ink",
-  PRESS_TRANSITION,
-);
 const CHARCOAL_SM = cn(
   "inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-md bg-[#1f1f1f] text-white text-xs font-medium hover:bg-[#333333] active:scale-[0.98] duration-fast disabled:pointer-events-none disabled:opacity-45 select-none dark:bg-primary dark:text-primary-ink",
   PRESS_TRANSITION,
@@ -88,9 +96,10 @@ function localizeSkillValidationError(locale: string, err: string): string {
   return err;
 }
 
-export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill }: SkillsDrawerProps) {
+export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill, onUseSystemSkill }: SkillsDrawerProps) {
   const { t, locale } = useI18n();
   const skills = useSkillsCatalog((s) => s.skills);
+  const sys = useSystemSkillsCatalog();
   const {
     loading, saving, error, notice, categoryFilter, tagFilter, searchQuery,
     clearFeedback, setCategoryFilter, setTagFilter, setSearchQuery,
@@ -108,7 +117,11 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
   const [importText, setImportText] = useState("");
   const [hiddenTemplateIds, setHiddenTemplateIds] = useState<string[]>(() => readHiddenTemplateIds());
 
-  useEffect(() => { if (open) clearFeedback(); }, [open, clearFeedback]);
+  useEffect(() => {
+    if (!open) return;
+    clearFeedback();
+    void sys.ensureLoaded();
+  }, [open, clearFeedback, sys.ensureLoaded]);
 
   const localizedTemplates = useMemo(() => {
     const list = getStarterSkillTemplates(locale);
@@ -137,19 +150,58 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
     });
   }, [visibleTemplates, categoryFilter, searchQuery]);
 
+  const systemSkills = useMemo(() => sys.catalog?.skills ?? [], [sys.catalog]);
+  const filteredSystemSkills = useMemo(
+    () => filterAndSortSystemSkills(
+      categoryFilter === "all" ? systemSkills : systemSkills.filter((skill) => skill.category === categoryFilter),
+      searchQuery,
+    ),
+    [systemSkills, categoryFilter, searchQuery],
+  );
+
+  const showMine = sourceTab === "all" || sourceTab === "mine";
+  const showTemplates = sourceTab === "all" || sourceTab === "templates";
+  const showSystem = sourceTab === "system" || (sourceTab === "all" && searchQuery.trim().length > 0);
+  const showSystemControls = sourceTab === "system" || (showSystem && filteredSystemSkills.length > 0);
+
   const selectedSkill = selected?.kind === "skill" ? skills.find((s) => s.id === selected.id) ?? null : null;
   const selectedTemplate = selected?.kind === "template"
     ? visibleTemplates.find((tpl) => tpl.templateId === selected.id) ?? null
     : null;
+  const selectedSystemSkill = selected?.kind === "system"
+    ? systemSkills.find((s) => s.id === selected.id) ?? null
+    : null;
   const selectedTemplateInstalledSkill = selectedTemplate
     ? findInstalledSkillForTemplate(skills, selectedTemplate.templateId)
     : null;
+  const selectedSystemUserOverride = selectedSystemSkill
+    ? skills.find((s) => s.id === selectedSystemSkill.id || sanitizeSkillSlug(s.id) === sanitizeSkillSlug(selectedSystemSkill.id)) ?? null
+    : null;
 
-  // Auto-select the first available skill or starter template on open so the right detail pane is never blank.
+  useEffect(() => {
+    if (open && selectedSystemSkill) {
+      void sys.loadContent(selectedSystemSkill.id);
+    }
+  }, [open, selectedSystemSkill, sys.loadContent]);
+
   useEffect(() => {
     if (!open || editingDraft !== null) return;
+    if (sourceTab === "system") {
+      if (selected?.kind === "system" && systemSkills.some((s) => s.id === selected.id)) return;
+      if (filteredSystemSkills.length > 0) {
+        setSelected({ kind: "system", id: filteredSystemSkills[0].id });
+        return;
+      }
+      if (systemSkills.length > 0) {
+        setSelected({ kind: "system", id: systemSkills[0].id });
+        return;
+      }
+      setSelected(null);
+      return;
+    }
     if (selected?.kind === "skill" && skills.some((s) => s.id === selected.id)) return;
     if (selected?.kind === "template" && visibleTemplates.some((tpl) => tpl.templateId === selected.id)) return;
+    if (selected?.kind === "system" && showSystem && systemSkills.some((s) => s.id === selected.id)) return;
     if (activeSkillId && skills.some((s) => s.id === activeSkillId)) {
       setSelected({ kind: "skill", id: activeSkillId });
       return;
@@ -170,8 +222,16 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
       setSelected({ kind: "template", id: visibleTemplates[0].templateId });
       return;
     }
+    if (filteredSystemSkills.length > 0) {
+      setSelected({ kind: "system", id: filteredSystemSkills[0].id });
+      return;
+    }
     setSelected(null);
-  }, [open, editingDraft, selected, activeSkillId, skills, visibleTemplates, filteredSkills, filteredTemplates]);
+  }, [
+    open, editingDraft, sourceTab, showSystem, selected, activeSkillId,
+    skills, visibleTemplates, filteredSkills, filteredTemplates,
+    systemSkills, filteredSystemSkills,
+  ]);
 
   const hideTemplate = (templateId: string) => {
     setHiddenTemplateIds((prev) => {
@@ -212,8 +272,24 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
     if (await saveSkill(candidate)) {
       setEditingDraft(null);
       setFormError(null);
+      if (sourceTab === "system") setSourceTab("all");
       setSelected({ kind: "skill", id: candidate.id });
     }
+  };
+
+  const handleForkSystemSkill = (skill: SystemSkillSummary, content: SystemSkillContent) => {
+    const existing = skills.find(
+      (item) => item.id === skill.id || sanitizeSkillSlug(item.id) === sanitizeSkillSlug(skill.id),
+    );
+    if (existing) {
+      openEditor(existing, false);
+      return;
+    }
+    openEditor(forkSystemSkillDraft(skill, content), true);
+  };
+
+  const handleRefreshAll = async () => {
+    await Promise.all([refresh(), sys.refresh()]);
   };
 
   const handleInstallTemplate = async (tpl: SkillTemplate, alsoApply: boolean) => {
@@ -251,12 +327,11 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
     : notice === "deleted" ? t("skills.deletedNotice")
       : notice?.startsWith("imported:") ? t("skills.importSuccess", { count: Number(notice.split(":")[1] ?? 0) }) : null;
 
-  const showMine = sourceTab === "all" || sourceTab === "mine";
-  const showTemplates = sourceTab === "all" || sourceTab === "templates";
   const sourceTabs: ReadonlyArray<readonly [SourceTab, string]> = [
     ["all", t("skills.tabAll")],
     ["mine", t("skills.tabMine", { count: skills.length })],
     ["templates", t("skills.tabTemplates", { count: visibleTemplates.length })],
+    ["system", t("skills.tabSystem", { count: systemSkills.length })],
   ];
 
   const installedLabel = tr(locale, "Installed", "已安装", "已安裝");
@@ -271,7 +346,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
 
   return (
     <EntityView open={open} onClose={onClose} title={t("skills.title")} subtitle={t("skills.subtitle")}
-      loading={loading} error={error} formError={formError} notice={noticeText} onRefresh={refresh}
+      loading={loading || sys.loading} error={error ?? sys.error} formError={formError} notice={noticeText} onRefresh={handleRefreshAll}
       toolbar={
         <>
           <Button size="xs" variant="outline" onClick={() => setShowImportExport((v) => !v)}>
@@ -353,7 +428,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
             <div role="tablist" aria-label={t("skills.title")} className="flex items-center gap-1">
               {sourceTabs.map(([id, label]) => (
-                <button key={id} type="button" role="tab" aria-selected={sourceTab === id} onClick={() => setSourceTab(id)}
+                <button key={id} type="button" role="tab" data-testid={`skills-tab-${id}`} aria-selected={sourceTab === id} onClick={() => setSourceTab(id)}
                   className={cn(
                     "rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
                     sourceTab === id ? "bg-sidebar-active text-ink-primary" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
@@ -376,6 +451,15 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
               ))}
             </div>
           </div>
+
+          {showSystemControls && (
+            <SystemSkillsControlBar
+              catalog={sys.catalog}
+              loading={sys.loading}
+              saving={sys.saving}
+              onApplyPrefOp={(op) => void sys.applyPrefOp(op)}
+            />
+          )}
 
           {/* CREAO 2-column full-height Master-Detail Layout */}
           <div className="grid grid-cols-1 md:grid-cols-[272px_minmax(0,1fr)] gap-4 md:h-[calc(100dvh-236px)] md:min-h-[460px]">
@@ -482,6 +566,57 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                     })}
                   </div>
                 )}
+
+                {showSystem && (
+                  <div className="space-y-1">
+                    <div className="px-1.5 text-[11px] font-medium text-ink-muted">
+                      {t("skills.groupSystem", { count: filteredSystemSkills.length })}
+                    </div>
+                    {filteredSystemSkills.length === 0 ? (
+                      <p className="px-2 py-2 text-[11.5px] text-ink-muted">{t("skills.emptySystem")}</p>
+                    ) : (
+                      filteredSystemSkills.map((skill) => {
+                        const isSel = selected?.kind === "system" && selected.id === skill.id;
+                        return (
+                          <div
+                            key={skill.id}
+                            data-testid={`system-skill-row-${skill.id}`}
+                            data-system-skill-id={skill.id}
+                            data-enabled={skill.enabled ? "true" : "false"}
+                            className={cn(
+                              "rounded-lg px-2 py-1.5 text-xs transition-colors",
+                              isSel ? "bg-sidebar-active text-ink-primary font-medium" : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
+                              !skill.enabled && "opacity-55",
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setSelected({ kind: "system", id: skill.id })}
+                              className="flex w-full min-w-0 flex-col gap-0.5 text-left"
+                            >
+                              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    aria-hidden="true"
+                                    className={cn(
+                                      "h-1.5 w-1.5 rounded-full shrink-0",
+                                      skill.enabled ? "bg-accent-emerald" : "bg-ink-muted/50",
+                                    )}
+                                  />
+                                  <span className="truncate">{skill.name}</span>
+                                </span>
+                                <span className="shrink-0 rounded bg-subtle px-1 py-0.5 text-[9.5px] font-normal text-ink-muted">
+                                  {t(`skills.systemKindShort.${skill.kind}`)}
+                                </span>
+                              </div>
+                              <div className="pl-3 font-mono text-[10px] text-ink-muted truncate">{skill.slashCommand}</div>
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -502,7 +637,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                     <div className="flex flex-wrap items-center gap-1.5">
                       {onApplySkill && (
                         <button type="button" className={CHARCOAL_XS} onClick={() => onApplySkill(selectedSkill)}>
-                          <Play className="h-3 w-3" />{t("skills.tryInChat")}
+                          <Play className="h-3 w-3" />{t("skills.applyButton")}
                         </button>
                       )}
                       <Button size="xs" variant="outline" onClick={() => openEditor(selectedSkill, false)}><Pencil className="h-3 w-3" />{t("common.edit")}</Button>
@@ -582,6 +717,22 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                     <pre className="whitespace-pre-wrap rounded-xl border border-[#e8e5df] dark:border-hairline bg-[#faf9f7] dark:bg-canvas p-3.5 font-mono text-[11.5px] leading-relaxed text-ink-primary">{selectedTemplate.systemPrompt}</pre>
                   </div>
                 </div>
+              ) : selectedSystemSkill ? (
+                <SystemSkillDetail
+                  skill={selectedSystemSkill}
+                  packEnabled={sys.catalog?.preferences.packEnabled ?? false}
+                  autoRouteMandate={sys.catalog?.preferences.autoRouteMandate ?? false}
+                  saving={sys.saving}
+                  existingUserSkill={selectedSystemUserOverride}
+                  content={sys.contentById[selectedSystemSkill.id] ?? null}
+                  contentLoading={sys.contentLoadingId === selectedSystemSkill.id}
+                  contentError={sys.contentErrorId === selectedSystemSkill.id ? sys.contentError : null}
+                  onRetryContent={() => void sys.loadContent(selectedSystemSkill.id)}
+                  onToggleEnabled={(id, enabled) => void sys.applyPrefOp({ op: "set_skill_enabled", id, enabled })}
+                  onUseInChat={onUseSystemSkill}
+                  onEditUserOverride={(override) => openEditor(override, false)}
+                  onForkToCustom={handleForkSystemSkill}
+                />
               ) : (
                 <div className="m-auto flex max-w-xs flex-col items-center gap-2 text-center py-12">
                   <div className="grid h-10 w-10 place-items-center rounded-xl border border-hairline bg-canvas text-ink-muted">

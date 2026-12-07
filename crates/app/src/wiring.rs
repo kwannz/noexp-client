@@ -31,20 +31,64 @@ struct SqliteCatalogPersistence {
     store: Arc<SqliteStore>,
 }
 
-impl net::sse::CatalogPersistence for SqliteCatalogPersistence {
-    fn load(&self, _origin: &str, _api_key_hash: &str) -> Option<Vec<kernel::ModelSpec>> {
-        self.store
-            .load_model_catalog_cache()
-            .ok()
-            .filter(|v| !v.is_empty())
+impl SqliteCatalogPersistence {
+    fn is_gateway_origin(origin: &str) -> bool {
+        store::normalize_origin(origin)
+            .map(|origin| origin == kernel::GATEWAY_ORIGIN)
+            .unwrap_or(false)
     }
 
-    fn save(&self, _origin: &str, _api_key_hash: &str, models: &[kernel::ModelSpec]) {
-        if let Err(err) = self.store.save_model_catalog_cache(models) {
+    fn provider_id_for_origin(&self, origin: &str) -> Option<String> {
+        if Self::is_gateway_origin(origin) {
+            return None;
+        }
+        let target = store::normalize_origin(origin).ok()?;
+        self.store
+            .load_model_providers()
+            .ok()?
+            .into_iter()
+            .find_map(|provider| {
+                let provider_origin = store::normalize_origin(&provider.base_url).ok()?;
+                (provider_origin == target).then_some(provider.id)
+            })
+    }
+}
+
+impl net::sse::CatalogPersistence for SqliteCatalogPersistence {
+    fn load(&self, origin: &str, _api_key_hash: &str) -> Option<Vec<kernel::ModelSpec>> {
+        let loaded = match self.provider_id_for_origin(origin) {
+            Some(provider_id) => self.store.load_provider_catalog_cache(&provider_id),
+            None => self.store.load_model_catalog_cache(),
+        };
+        loaded.ok().filter(|models| !models.is_empty())
+    }
+
+    fn save(&self, origin: &str, _api_key_hash: &str, models: &[kernel::ModelSpec]) {
+        let saved = match self.provider_id_for_origin(origin) {
+            Some(provider_id) => self.store.save_provider_catalog_cache(&provider_id, models),
+            None => self.store.save_model_catalog_cache(models),
+        };
+        if let Err(err) = saved {
             tracing::warn!(
                 module = "CAT",
+                origin = %origin,
                 error = %err,
                 "Failed to persist SWR model catalog cache to SQLite"
+            );
+        }
+    }
+
+    fn clear(&self, origin: &str, _api_key_hash: &str) {
+        let cleared = match self.provider_id_for_origin(origin) {
+            Some(provider_id) => self.store.save_provider_catalog_cache(&provider_id, &[]),
+            None => self.store.clear_model_catalog_cache(),
+        };
+        if let Err(err) = cleared {
+            tracing::warn!(
+                module = "CAT",
+                origin = %origin,
+                error = %err,
+                "Failed to clear SWR model catalog cache in SQLite"
             );
         }
     }
@@ -412,5 +456,107 @@ impl AppContext {
     ) -> crate::scheduler::SchedulerHandle {
         self.spawn_startup_cleanup();
         crate::scheduler::spawn_scheduler_loop(self.clone(), poll_interval)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::{ModelProviderConfig, ModelSpec, ProviderApiKind, ReasoningEffort};
+    use net::sse::CatalogPersistence;
+
+    fn provider() -> ModelProviderConfig {
+        ModelProviderConfig {
+            id: "deepseek".into(),
+            name: "DeepSeek".into(),
+            base_url: kernel::DEFAULT_DEEPSEEK_BASE_URL.into(),
+            api_kind: ProviderApiKind::OpenAiCompletions,
+            enabled: true,
+            api_key: String::new(),
+            has_api_key: false,
+        }
+    }
+
+    fn spec(id: &str, provider_id: &str) -> ModelSpec {
+        ModelSpec {
+            id: id.into(),
+            name: id.into(),
+            provider: "test".into(),
+            provider_id: provider_id.into(),
+            context_window: Some(128_000),
+            kind: kernel::ModelKind::Chat,
+            is_estimated: false,
+            supported_efforts: vec![ReasoningEffort::Default],
+            default_effort: Some(ReasoningEffort::Default),
+            unsupported_efforts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn provider_catalog_cache_is_origin_scoped_and_noexp_keeps_model_directory() {
+        let store = Arc::new(SqliteStore::open_in_memory().expect("store"));
+        crate::pi::credentials::seed_provider_for_tests(&store, &provider())
+            .expect("save provider");
+        let persistence = SqliteCatalogPersistence {
+            store: Arc::clone(&store),
+        };
+
+        let deepseek = vec![spec("deepseek/deepseek-chat", "deepseek")];
+        persistence.save(
+            "https://api.deepseek.com/v1",
+            "provider-key-hash",
+            &deepseek,
+        );
+        assert_eq!(
+            persistence
+                .load("https://api.deepseek.com/v2", "provider-key-hash")
+                .expect("load provider cache"),
+            deepseek
+        );
+        assert_eq!(
+            store
+                .load_provider_catalog_cache("deepseek")
+                .expect("provider cache"),
+            deepseek
+        );
+        assert!(store
+            .load_model_catalog_cache()
+            .expect("noexp cache")
+            .is_empty());
+
+        persistence.clear("https://api.deepseek.com/v1", "provider-key-hash");
+        assert!(persistence
+            .load("https://api.deepseek.com/v1", "provider-key-hash")
+            .is_none());
+
+        let noexp = vec![spec(kernel::DEFAULT_MODEL_ID, "noexp")];
+        persistence.save(kernel::DEFAULT_GATEWAY_URL, "noexp-key-hash", &noexp);
+        assert_eq!(
+            persistence
+                .load(kernel::DEFAULT_GATEWAY_URL, "noexp-key-hash")
+                .expect("load noexp cache"),
+            noexp
+        );
+        assert_eq!(
+            store.load_model_catalog_cache().expect("model directory"),
+            noexp
+        );
+        assert!(store
+            .load_provider_catalog_cache("deepseek")
+            .expect("provider cache cleared")
+            .is_empty());
+
+        let luna = vec![
+            spec(kernel::DEFAULT_MODEL_ID, "noexp"),
+            spec("gpt-6-luna", "noexp"),
+        ];
+        persistence.save(kernel::DEFAULT_GATEWAY_URL, "noexp-key-hash", &luna);
+        persistence.clear(kernel::DEFAULT_GATEWAY_URL, "noexp-key-hash");
+        assert!(persistence
+            .load(kernel::DEFAULT_GATEWAY_URL, "noexp-key-hash")
+            .is_none());
+        store
+            .create_conversation(Some("Keep Synced".into()), Some("gpt-6-luna".into()), None)
+            .expect("clearing SWR cache must preserve last synced model_directory IDs");
     }
 }

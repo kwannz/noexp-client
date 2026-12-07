@@ -1,14 +1,17 @@
 /**
  * 职责：应用共享基础 UI 组件集（`Button`、`Badge`、`InlineNotice`、`Switch`、`Meter`、`SegmentedControl`、`Tooltip`、`Dialog`、`Drawer` 及焦点陷阱/归还钩子）。
- * 边界与依赖：归属 `src/ui/` 底层视觉原语层，仅依赖 `@/core/i18n`、`./motion` 与 `./utils`，禁止引用任何业务 feature。
- * 核心不变量/约束：弹层/抽屉关闭时自动归还键盘焦点；进度条仅做合成器 `scaleX` 动画；零 `as` 断言与零 `transition-all`。
+ * 边界与依赖：归属 `src/ui/` 底层视觉原语层，仅依赖 `@/core/i18n`、`./motion`、`./utils` 与 `react-dom` 的 portal。
+ * 核心不变量/约束：弹层按 LIFO 栈只让最上层处理 Escape/Tab；关闭时焦点归还，开场元素失效则落回外层弹层；零 `as` 断言与零 `transition-all`。
  */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, Check, ChevronDown, X } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { exitingAttrs, PRESS_TRANSITION, usePresence } from "@/ui/motion";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
+
+const modalStack: Array<{ token: symbol; containerRef: React.RefObject<HTMLDivElement | null> }> = [];
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "default" | "ghost" | "outline" | "accent" | "danger";
@@ -345,15 +348,35 @@ const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function useFocusTrap(open: boolean, containerRef: React.RefObject<HTMLDivElement | null>, onClose: (() => void) | undefined) {
+  const tokenRef = useRef<symbol | null>(null);
+  if (tokenRef.current === null) tokenRef.current = Symbol("modal");
+  const token = tokenRef.current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  useReturnFocus(open, containerRef);
+  useReturnFocus(open, containerRef, () => {
+    for (let index = modalStack.length - 1; index >= 0; index -= 1) {
+      const entry = modalStack[index];
+      if (entry.token !== token) return entry.containerRef.current ?? null;
+    }
+    return null;
+  });
+
+  useLayoutEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    modalStack.push({ token, containerRef });
+    return () => {
+      const index = modalStack.findIndex((entry) => entry.token === token);
+      if (index >= 0) modalStack.splice(index, 1);
+    };
+  }, [open, token, containerRef]);
 
   useEffect(() => {
     if (!open || typeof document === "undefined") return;
     let raf = 0;
     let frames = 0;
+    const isTop = () => modalStack[modalStack.length - 1]?.token === token;
     const focusInside = () => {
+      if (!isTop()) return;
       const container = containerRef.current;
       if (!container) {
         if (frames++ < 10) raf = requestAnimationFrame(focusInside);
@@ -366,6 +389,7 @@ function useFocusTrap(open: boolean, containerRef: React.RefObject<HTMLDivElemen
     raf = requestAnimationFrame(focusInside);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isTop()) return;
       const container = containerRef.current;
       if (!container) return;
       if (isImeComposing(e)) return;
@@ -400,7 +424,7 @@ function useFocusTrap(open: boolean, containerRef: React.RefObject<HTMLDivElemen
       cancelAnimationFrame(raf);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, containerRef]);
+  }, [open, containerRef, token]);
 }
 
 export function Dialog({
@@ -418,8 +442,12 @@ export function Dialog({
   useFocusTrap(open, dialogRef, onClose);
   if (!mounted) return null;
 
-  return (
-    <div onMouseDown={(e) => { if (onClose && e.target === e.currentTarget) onClose(); }}
+  const node = (
+    <div onMouseDown={(e) => {
+      if (e.target !== e.currentTarget) return;
+      e.stopPropagation();
+      onClose?.();
+    }}
       className={cn(
         "fixed inset-0 z-[60] flex items-start justify-center bg-[var(--bg-backdrop)] backdrop-blur-[3px] pt-[11vh] px-4 transition-opacity duration-base ease-apple-out",
         visible ? "opacity-100" : "opacity-0 pointer-events-none",
@@ -435,6 +463,7 @@ export function Dialog({
       </div>
     </div>
   );
+  return typeof document !== "undefined" && document.body ? createPortal(node, document.body) : node;
 }
 
 export function DrawerBackdrop({ open, onClose }: { open: boolean; onClose: () => void }) {

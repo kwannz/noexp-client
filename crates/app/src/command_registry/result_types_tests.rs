@@ -190,6 +190,18 @@ fn untyped_json_answers_are_unknown_and_typed_answers_name_their_binding() {
     assert_eq!(bindings["inject_run_message"].ts_type, "unknown");
     assert_eq!(bindings["get_config"].ts_type, "GlobalConfig");
     assert_eq!(bindings["list_skills"].ts_type, "Array<Skill>");
+    assert_eq!(
+        bindings["list_system_skills"].ts_type,
+        "SystemSkillsCatalog"
+    );
+    assert_eq!(
+        bindings["get_system_skill_content"].ts_type,
+        "SystemSkillContent"
+    );
+    assert_eq!(
+        bindings["update_system_skill_state"].ts_type,
+        "SystemSkillsCatalog"
+    );
     assert_eq!(bindings["pick_native_folder"].ts_type, "string | null");
     let unknown: Vec<&str> = bindings
         .iter()

@@ -117,7 +117,7 @@ impl AcquiredSubTurn {
                 }
                 maybe_p = self.sideband_rx.recv() => if let Some(pev) = maybe_p {
                     let is_term = matches!(&pev, PiProxyEvent::TerminalError { upstream_accepted, .. } if !*upstream_accepted);
-                    if let PiProxyEvent::Usage(ref u) = pev { last_usage = u.clone(); }
+                    if let PiProxyEvent::Usage(ref u) = pev { last_usage = *u; }
                     self.sequencer.handle_proxy_event(pev);
                     if is_term { break; }
                 },
@@ -218,10 +218,17 @@ impl PiRuntime {
             PiSessionTarget::Ephemeral => None,
         };
         let has_bound_ws = ws_root.is_some();
-        let allow_mcp = match mode {
-            SubTurnMode::Ephemeral(_) => true,
-            SubTurnMode::Group(g, _) => g.allow_mcp,
+        let (allow_mcp, sys_read_access) = match mode {
+            SubTurnMode::Ephemeral(_) => {
+                (true, self.inner.system_skills.read_only_access_if_ready()?)
+            }
+            SubTurnMode::Group(g, _) => (g.allow_mcp, None),
         };
+        let extra_read_only_paths = sys_read_access
+            .as_ref()
+            .map(|(root, _)| root.clone())
+            .into_iter()
+            .collect();
         let (profile, launch) = self.build_pi_launch(PiLaunchOpts {
             cfg: &cfg,
             proxy,
@@ -234,6 +241,7 @@ impl PiRuntime {
             append_system_prompts: prompts.clone(),
             exclude_tools: exclude.clone(),
             skills: Vec::new(),
+            extra_read_only_paths,
             allow_mcp,
         })?;
 
@@ -242,10 +250,13 @@ impl PiRuntime {
         } else {
             &[]
         };
+        let (provider_id, allowed_models) = super::runner::proxy_binding(&cfg, model_id);
         let (grant, proxy_lease, sideband_rx) = proxy.issue_scoped_run_grant(
             PiProxyRunSpec {
                 run_id: run_id.clone(),
                 conversation_id: conv_id.clone(),
+                provider_id,
+                allowed_models,
                 prompt_cache_key: Some(conv_id.clone()),
                 declared_tools: active_declared_tools(enabled_mcp, exclude),
                 cancel_rx: Some(merged_cancel.clone()),
@@ -272,7 +283,13 @@ impl PiRuntime {
         );
         bridge_ctx.mode_override = mode_ov;
         match mode {
-            SubTurnMode::Ephemeral(s) => bridge_ctx.max_tool_steps = s.max_tool_steps,
+            SubTurnMode::Ephemeral(s) => {
+                bridge_ctx.max_tool_steps = s.max_tool_steps;
+                if let Some((sys_root, denied)) = sys_read_access {
+                    bridge_ctx.allowed_skill_roots.push(sys_root);
+                    bridge_ctx.denied_skill_dirs = denied;
+                }
+            }
             SubTurnMode::Group(g, _) => {
                 bridge_ctx.group_bot_palace_id = g.bot.palace_id.clone();
                 bridge_ctx.recall_query_override = Some(g.recall_query.clone());

@@ -1,68 +1,69 @@
 {
   "schemaVersion": 1,
-  "version": "1.7.0",
-  "tag": "v1.7.0",
+  "version": "1.8.0",
+  "tag": "v1.8.0",
   "repository": "https://github.com/earendil-works/pi",
   "license": "MIT",
   "copyright": "Copyright (c) 2026 Earendil Inc.",
   "source": {
-    "asset": "pi-1.7.0-source.tar.gz",
-    "sha256": "e563ac817144441720a91873451260509fea21769b570d5a155f71f34798267f",
-    "size": 18209567
+    "asset": "pi-1.8.0-source.tar.gz",
+    "sha256": "ab0e8903c835ef4631e341049cefb4fd713cd1aaf6a5a3bb783a4b0d7f637d6e",
+    "size": 21661416
   },
   "assets": {
     "darwin-arm64": {
       "asset": "pi-darwin-arm64.tar.gz",
-      "sha256": "ff95a9ae160a55bb0417b35031a86c3fa52b39216999fba540b53568f2efc6eb",
-      "binarySha256": "39160fbe09f95af841ff8d5b99b8d51f0249deeb55013eca6568b8c2a438e02e",
-      "size": 48159938,
+      "sha256": "d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4",
+      "binarySha256": "24b988e6dce506cffd16fe663cb737efa6b6415dbfeb82821de0179182c30b58",
+      "size": 48179247,
       "format": "tar.gz",
       "packageDir": "pi",
       "binary": "pi"
     },
     "darwin-x64": {
       "asset": "pi-darwin-x64.tar.gz",
-      "sha256": "427d03ed20d14ddeddbe610f56cc7a493f5880f5800e0ecae174284a0a9c4691",
-      "size": 50667023,
+      "sha256": "54f3bfabcac202c0787aa80e5948798e4d35afeed8e492dab8e11e1cad21eccb",
+      "size": 50688734,
       "format": "tar.gz",
       "packageDir": "pi",
       "binary": "pi",
-      "binarySha256": "16d11d4ce1c2c2b66e610ebb6871b4ca65171431b8068da72907622da9602a5e"
+      "binarySha256": "1813e07ee4b171d72cdbd8157b9f318f7f290a2d2856c9f2461eca01c98d605c"
     },
     "linux-x64": {
       "asset": "pi-linux-x64.tar.gz",
-      "sha256": "42f7ed67e83f727fe51dd2746d50dc45c7d1784159a9518296a282402ac68f4a",
-      "size": 59006255,
+      "sha256": "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0",
+      "size": 59026468,
       "format": "tar.gz",
       "packageDir": "pi",
       "binary": "pi",
-      "binarySha256": "6c00bc2a92f8a5ffdd6f29e4ee2b311d7e932f71e9c9056da5d5781346480fc9"
+      "binarySha256": "72aa83c6fbfb1ff3bf40a61251180f346cecd2ddff0f89e1da838aed679699bd"
     },
     "linux-arm64": {
       "asset": "pi-linux-arm64.tar.gz",
-      "sha256": "cd209cfc90fb94fb4b00ccd785a8d64a4a154f924e52f88febeb6cf36d5c9a24",
-      "size": 58873239,
+      "sha256": "028f26cc2d025091b994193660d5dc08ad50a71b4ec14928661ae3c9ab6e2f9e",
+      "size": 58892743,
       "format": "tar.gz",
       "packageDir": "pi",
       "binary": "pi",
-      "binarySha256": "e9e8545942874560e2f8807bc972fc6228ceaf577e38d1d79d35871346060548"
+      "binarySha256": "41a90a4792ad5088822f1ee4bff60241ca9903a28aaf4266456c6d6c2484c854"
     },
     "windows-x64": {
       "asset": "pi-windows-x64.zip",
-      "sha256": "e98bb945fb7f6917a4bea1956759ce9faf07cf6bdd8c42bfef521eccf2276a17",
-      "size": 62025323,
+      "sha256": "0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879",
+      "size": 62045181,
       "format": "zip",
       "packageDir": ".",
       "binary": "pi.exe",
-      "binarySha256": "f7b0c9ed605d2f38b80c7282f63c8828e43c7c21fb5451050a3ff37288b7aae0"
+      "binarySha256": "b7dd054977db0298271e3ee782a7f72419797101e8cc36860d424c86482d8143"
     },
     "windows-arm64": {
       "asset": "pi-windows-arm64.zip",
-      "sha256": "603d4eb1b85a233ba395aa0166c53fc219df56680a85332f0bdbfef0c98967f4",
-      "size": 56702477,
+      "sha256": "d7360bf2c005df7c263385b7de5673f3cdc0cf3ec82aa4f19715f3ab8631f44c",
+      "size": 56721719,
       "format": "zip",
       "packageDir": ".",
-      "binary": "pi.exe"
+      "binary": "pi.exe",
+      "binarySha256": "5246317f43678023a21a3ae4f38cb7c113f8f9876a9acec13ee0c2bcce7a232a"
     }
   }
 }

@@ -110,6 +110,17 @@ test.after(async () => {
 // UI-ERG-06 deleted nav.diffTab and workspace.tabDiff (merged into the single Review tab) and added
 // review.scopeWorkingTree, review.openInFiles, review.commitNothingToCommit, review.diffTruncated,
 // review.untrackedFileHint, review.clickLineToQuoteOrAnnotate and the seven review.status* file status badge labels.
+// SYSTEM-SKILLS-01 adds the bundled system skills UI keys skills.{tabSystem,groupSystem,emptySystem,
+// forkToCustom,editMyOverride,useInChat,systemPackToggle,systemAutoRouteToggle,systemResetDefaults,
+// systemToggleSkill,systemPackDisabledHint,systemContentLoading,systemFilesTitle,systemDisabledBadge,
+// systemRouteOrchestrator,systemRouteTask,systemRoutePrinciple,systemRouteManualOnly,
+// systemPackUnavailable,systemPackCorrupted,systemKind.*,systemKindShort.*}
+// and composer.mentionKind.systemSkill.
+// SETTINGS-2B-01 adds the categorized Settings drawer's settings.categoriesAria, settings.layoutTitle,
+// settings.section.*, settings.sidebarSide, settings.sidebarLeft, settings.sidebarRight and
+// settings.unsavedIndicator keys.
+// Slice 4 adds feedback.{quickReportButton,quickReportRunning,quickReportDesc,accountSynced,accountSignedInNoEmail,validationEmailInvalid}, nav.feedbackTooltip/nav.toggleFeedbackAria and toast.quickReport, updates feedback.diagPrivacyNotice, and retires nav.more/nav.diagnosticsTooltip/nav.rulesItem/diag.hubSubtitle/diag.tab.feedback.
+// Plan 04 (M4) adds settings.provider* and settings.providers* keys for multi-provider configuration (DeepSeek + OpenAI-compatible).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

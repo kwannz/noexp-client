@@ -234,17 +234,23 @@ define_commands! {
     #[serde(rename_all = "camelCase")] direct "save_config", SaveConfig { config: GlobalConfig } => |ctx| ctx.save_config(&config)?;
     direct "list_models", ListModels => |ctx| {
         let cfg = ctx.store.get_config()?;
-        if cfg.api_key.trim().is_empty() { Vec::new() } else { ctx.sync_model_directory(&cfg).await? }
+        let ready = !cfg.api_key.trim().is_empty()
+            || cfg.providers.iter().any(|provider| provider.enabled && provider.has_api_key);
+        if !ready {
+            Vec::new()
+        } else {
+            ctx.sync_gateway_models().await?
+        }
     };
     direct "sync_gateway_models", SyncGatewayModels => |ctx| ctx.sync_gateway_models().await?;
-    #[serde(rename_all = "camelCase")] direct "test_gateway_connection", TestGatewayConnection { config: GlobalConfig } => |ctx| {
-        let mut eff = config;
-        if eff.api_key.trim().is_empty() && eff.has_api_key {
-            eff.api_key = ctx.store.get_config()?.api_key;
-        }
-        ctx.sync_model_directory(&eff).await?
-    };
+    #[serde(rename_all = "camelCase")] direct "test_gateway_connection", TestGatewayConnection {
+        config: GlobalConfig,
+        #[serde(default)] #[ts(optional = nullable)] provider_id: Option<String>,
+    } => |ctx| ctx.test_gateway_connection(&config, provider_id.as_deref()).await?;
     direct "list_skills", ListSkills => |ctx| ctx.list_skills()?;
+    direct "list_system_skills", ListSystemSkills => |ctx| ctx.list_system_skills()?;
+    #[serde(rename_all = "camelCase")] direct "get_system_skill_content", GetSystemSkillContent { skill_id: String } => |ctx| ctx.get_system_skill_content(&skill_id)?;
+    #[serde(rename_all = "camelCase")] direct "update_system_skill_state", UpdateSystemSkillState { op: SystemSkillPrefOp } => |ctx| ctx.update_system_skill_state(op)?;
     #[serde(rename_all = "camelCase")] blocking "list_conversations", ListConversations { query: Option<String> } => |ctx| ctx.list_conversations(query.as_deref())?;
     #[serde(rename_all = "camelCase")] direct "create_conversation", CreateConversation {
         title: Option<String>,
@@ -410,10 +416,22 @@ define_commands! {
         #[serde(default)] #[ts(optional = nullable)] window_hours: Option<u32>,
     } => |ctx| ctx.get_monitor_dashboard(window_hours)?;
     direct "list_version_milestones", ListVersionMilestones => |ctx| ctx.list_version_milestones()?;
-    #[serde(rename_all = "camelCase")] direct "save_skill", SaveSkill { skill: Skill } => |ctx| ctx.store.save_skill(&skill)?;
-    #[serde(rename_all = "camelCase")] direct "delete_skill", DeleteSkill { skill_id: String } => |ctx| ctx.store.delete_skill(&skill_id)?;
+    #[serde(rename_all = "camelCase")] direct "save_skill", SaveSkill { skill: Skill } => |ctx| {
+        let saved = ctx.store.save_skill(&skill)?;
+        ctx.pi.evict_idle_processes();
+        saved
+    };
+    #[serde(rename_all = "camelCase")] direct "delete_skill", DeleteSkill { skill_id: String } => |ctx| {
+        let deleted = ctx.store.delete_skill(&skill_id)?;
+        ctx.pi.evict_idle_processes();
+        deleted
+    };
     direct "export_skills", ExportSkills => |ctx| ctx.list_skills()?;
-    #[serde(rename_all = "camelCase")] direct "import_skills", ImportSkills { skills: Vec<Skill> } => |ctx| skills.into_iter().map(|p| ctx.store.save_skill(&p)).collect::<AppResult<Vec<_>>>()?;
+    #[serde(rename_all = "camelCase")] direct "import_skills", ImportSkills { skills: Vec<Skill> } => |ctx| {
+        let imported = skills.into_iter().map(|p| ctx.store.save_skill(&p)).collect::<AppResult<Vec<_>>>()?;
+        ctx.pi.evict_idle_processes();
+        imported
+    };
     #[serde(rename_all = "camelCase")] direct "update_conversation_tags", UpdateConversationTags { conversation_id: String, tags: Vec<String> } => |ctx| ctx.store.update_conversation_tags(&conversation_id, &tags)?;
     direct "list_schedule_jobs", ListScheduleJobs => |ctx| ctx.store.list_schedule_jobs()?;
     #[serde(rename_all = "camelCase")] direct "save_schedule_job", SaveScheduleJob { job: ScheduleJob } => |ctx| ctx.save_schedule_job(job)?;
@@ -520,8 +538,12 @@ define_commands! {
         conversation_id: String,
         #[serde(default)] files: Vec<String>,
     } => |ctx| {
-        let dir = AppContext::active_workspace_dir(&ctx.store.get_conversation(&conversation_id)?)?;
-        let cfg = ctx.store.get_config()?;
+        let conv = ctx.store.get_conversation(&conversation_id)?;
+        let dir = AppContext::active_workspace_dir(&conv)?;
+        let mut cfg = ctx.store.get_config()?;
+        crate::pi::credentials::attach_provider_keys(&ctx.store, &mut cfg)?;
+        cfg.default_model =
+            crate::pi::fallback_provider_model(&ctx.store, &cfg, &conv.active_model);
         let (stat, patch) = drivers::workspace_git::git_diff_stat_and_patch_for_files(&dir, &files).await?;
         generate_commit_message_via_gateway(ctx.model_client.as_ref(), &cfg, &stat, &patch, None).await?
     };
@@ -530,8 +552,13 @@ define_commands! {
         user_message: String,
         #[serde(default)] #[ts(optional = nullable)] naming_mode: Option<String>,
     } => |ctx| {
-        let _cid = conversation_id;
-        let cfg = ctx.store.get_config()?;
+        let mut cfg = ctx.store.get_config()?;
+        crate::pi::credentials::attach_provider_keys(&ctx.store, &mut cfg)?;
+        let requested = match conversation_id {
+            Some(conversation_id) => ctx.store.get_conversation(&conversation_id)?.active_model,
+            None => cfg.default_model.clone(),
+        };
+        cfg.default_model = crate::pi::fallback_provider_model(&ctx.store, &cfg, &requested);
         let cand = generate_branch_name_via_gateway(ctx.model_client.as_ref(), &cfg, &user_message, naming_mode.as_deref()).await?;
         drivers::workspace_git::validate_git_branch_name(&cand)?
     };
@@ -576,7 +603,22 @@ define_commands! {
         #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>,
         content: String,
         #[serde(default)] #[ts(optional = nullable)] queued_message_id: Option<String>,
-    } => |ctx, sink| UntypedJson(ctx.pi.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), Some(ctx.build_ssh_bridge_callback()), sink).await?);
+        #[serde(default)] #[ts(optional = nullable)] delivery_mode: Option<PiQueueDeliveryMode>,
+    } => |ctx, sink| UntypedJson(ctx.pi.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), delivery_mode.unwrap_or(PiQueueDeliveryMode::Steer), Some(ctx.build_ssh_bridge_callback()), sink).await?);
+    #[serde(rename_all = "camelCase")] direct "clear_run_queue", ClearRunQueue { conversation_id: String } => |ctx, sink| ctx.pi.clear_run_queue(&conversation_id, sink).await?;
+    #[serde(rename_all = "camelCase")] blocking "list_conversation_tool_calls", ListConversationToolCalls { conversation_id: String } => |ctx| ctx.pi.list_conversation_tool_calls(&conversation_id)?;
+    #[serde(rename_all = "camelCase")] direct "run_user_bash", RunUserBash {
+        conversation_id: String,
+        command: String,
+        #[serde(default)] exclude_from_context: bool,
+    } => |ctx, sink| {
+        let term = ctx.execute_terminal_command(TerminalExecRequest { exec_id: None, conversation_id: Some(conversation_id.clone()), cwd: None, command: command.clone(), timeout_secs: Some(120) }, sink).await?;
+        ctx.pi.record_user_bash_result(&conversation_id, &command, term, exclude_from_context)?
+    };
+    #[serde(rename_all = "camelCase")] direct "export_pi_session_html", ExportPiSessionHtml { conversation_id: String } => |ctx| ctx.pi.export_pi_session_html(&conversation_id).await?;
+    #[serde(rename_all = "camelCase")] blocking "list_pi_skills", ListPiSkills {
+        #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>,
+    } => |ctx| ctx.pi.list_pi_skills(conversation_id.as_deref())?;
     direct "get_computer_status", GetComputerStatus => |ctx| ctx.desktop_driver()?.status().await?, desktop_only;
     #[serde(rename_all = "camelCase")] direct "list_computer_windows", ListComputerWindows {
         #[serde(default)] #[ts(optional = nullable)] app: Option<String>,
@@ -853,7 +895,7 @@ pub(crate) async fn dispatch_raw_command(
     }.await;
     diagnostics::record_failure(
         &result,
-        &name,
+        name,
         source,
         conversation_id.as_deref(),
         run_id.as_deref(),

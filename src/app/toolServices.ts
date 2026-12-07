@@ -29,6 +29,7 @@ export interface ToolServices {
   saveConfig: (next: GlobalConfig) => Promise<true | { error: unknown }>;
   selectedPresetId: string | null;
   applySkill: (skill: Skill) => void;
+  useSystemSkill: (slashCommand: string) => void;
   toggleMute: (messageId: string, muted: boolean) => void;
   compactHistory: (instructions: string | null) => Promise<boolean>;
   listCompactionSegments: (conversationId: string) => Promise<CompactionSegment[]>;

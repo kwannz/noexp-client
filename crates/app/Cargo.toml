@@ -31,6 +31,7 @@ net = { path = "../net", features = ["test-gateway"] }
 proptest.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "io-util"] }
 
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

@@ -1,20 +1,18 @@
 //! 职责：`PiGatewayProxy` 真实环回套接字集成测试（Host/Origin/常量时间可吊销 Bearer 边界、`NET-050..062` HTTP/WS 等价、`NET-060` 重试与零密钥泄漏）。
 //! 边界与依赖：归属 `crates/net/tests/`，仅驱动真实 TCP 监听（`PiGatewayProxy` 与本地协议对端），零 Mock 替身。
 //! 核心不变量/约束：任何 `Origin` 或非法 `Host` 必返 `403`；吊销后令牌立返 `401`；`AttemptReset` 严格早于重试增量；任何路径零回显原始密钥。
-
-#[cfg(feature = "test-gateway")]
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-#[cfg(feature = "test-gateway")]
-use std::time::Duration;
-
 use async_trait::async_trait;
 use kernel::pi::{GatewayCredentials, PiProxyEvent};
 use kernel::{AppResult, CredentialProvider, GatewayTransport, Secret};
 use net::{PiGatewayProxy, PiProxyRunSpec};
 #[cfg(feature = "test-gateway")]
 use serde_json::{json, Value};
+#[cfg(feature = "test-gateway")]
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+#[cfg(feature = "test-gateway")]
+use std::time::Duration;
 #[cfg(feature = "test-gateway")]
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -23,11 +21,9 @@ use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 #[cfg(feature = "test-gateway")]
 use tokio::sync::Notify;
-
 #[cfg(feature = "test-gateway")]
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
-
 const RAW_API_KEY: &str = "sk-noexp-live-top-secret-key-998877";
 const EXTRA_HEADER_SECRET: &str = "x-sec-tenant-secret-445566";
 
@@ -66,6 +62,13 @@ impl TestCredentialProvider {
 impl CredentialProvider for TestCredentialProvider {
     async fn resolve_gateway_credentials(&self) -> AppResult<GatewayCredentials> {
         Ok(self.state.lock().expect("creds lock").clone())
+    }
+
+    async fn resolve_provider_credentials(
+        &self,
+        _provider_id: &str,
+    ) -> AppResult<GatewayCredentials> {
+        self.resolve_gateway_credentials().await
     }
 
     async fn refresh_oauth_if_needed(&self) -> AppResult<bool> {

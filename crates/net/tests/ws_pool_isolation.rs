@@ -53,6 +53,13 @@ impl CredentialProvider for DynamicCreds {
         Ok(self.state.lock().expect("creds lock").clone())
     }
 
+    async fn resolve_provider_credentials(
+        &self,
+        _provider_id: &str,
+    ) -> AppResult<GatewayCredentials> {
+        self.resolve_gateway_credentials().await
+    }
+
     async fn refresh_oauth_if_needed(&self) -> AppResult<bool> {
         Ok(false)
     }

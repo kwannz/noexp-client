@@ -779,3 +779,55 @@ fn malformed_plugin_args_json_row_is_a_storage_error() {
         other => panic!("expected Storage error, got {other:?}"),
     }
 }
+
+#[test]
+fn provider_catalog_models_satisfy_config_validation_and_can_replace_factory_defaults() {
+    let store = SqliteStore::open_in_memory().expect("open in-memory store");
+    let provider = kernel::ModelProviderConfig {
+        id: "deepseek".into(),
+        name: "DeepSeek".into(),
+        base_url: kernel::DEFAULT_DEEPSEEK_BASE_URL.into(),
+        api_kind: kernel::ProviderApiKind::OpenAiCompletions,
+        enabled: true,
+        api_key: String::new(),
+        has_api_key: false,
+    };
+    store
+        .save_model_providers(&[provider])
+        .expect("save provider");
+    let spec = kernel::ModelSpec {
+        id: "deepseek/deepseek-chat".into(),
+        name: "deepseek-chat".into(),
+        provider: "DeepSeek".into(),
+        provider_id: "deepseek".into(),
+        context_window: Some(128_000),
+        kind: kernel::ModelKind::Chat,
+        is_estimated: false,
+        supported_efforts: Vec::new(),
+        default_effort: None,
+        unsupported_efforts: Vec::new(),
+    };
+    store
+        .save_provider_catalog_cache("deepseek", &[spec])
+        .expect("save provider catalog");
+    store
+        .require_offered_chat_model("deepseek/deepseek-chat")
+        .expect("provider model is offered");
+
+    store
+        .adopt_provider_default_model("deepseek/deepseek-chat")
+        .expect("adopt provider default");
+    let config = store.get_config().expect("config");
+    assert_eq!(config.default_model, "deepseek/deepseek-chat");
+    assert_eq!(
+        config.auxiliary_model.as_deref(),
+        Some("deepseek/deepseek-chat")
+    );
+    assert_eq!(
+        config.commit_model.as_deref(),
+        Some("deepseek/deepseek-chat")
+    );
+    store
+        .save_config(&config)
+        .expect("provider default remains savable");
+}

@@ -9,7 +9,7 @@ import { M6_ROLE_CARDS } from "@/core/atMentions";
 import type { AgentRoleInfo, GroupBot, ModelSpec, PalaceConfig, ReasoningEffort } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { REASONING_EFFORTS } from "@/core/models";
+import { groupModelsByProvider, REASONING_EFFORTS } from "@/core/models";
 import { ipc } from "@/core/transport";
 import { Button, Dialog } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -72,7 +72,13 @@ export function GroupRoomModal({
   const { t } = useI18n();
   const chatModels = models.filter((m) => m.kind !== "image");
   const [title, setTitle] = useState(initialTitle);
-  const [rows, setRows] = useState<GroupBot[]>([]);
+  const [rows, setRows] = useState<GroupBot[]>(() => {
+    if (!open) return [];
+    if (initialBots.length > 0) return initialBots;
+    return mode === "create"
+      ? createDefaultGroupBots(models, defaultModelId)
+      : [createOrcaBot(models, 0, undefined, defaultModelId)];
+  });
   const [palaces, setPalaces] = useState<PalaceConfig[] | null>(null);
   const [roles, setRoles] = useState<AgentRoleInfo[]>([]);
   const [savedBots, setSavedBots] = useState<SavedBotProfile[]>([]);
@@ -346,7 +352,16 @@ export function GroupRoomModal({
                   <StyledSelect ariaLabel={t("group.modelLabel")} value={bot.modelId} onChange={(val) => editBot(index, { modelId: val })}
                     className="min-w-[140px] flex-1">
                     {!chatModels.some((m) => m.id === bot.modelId) && <option value={bot.modelId}>{bot.modelId || t("group.chooseModel")}</option>}
-                    {chatModels.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+                    {(() => {
+                      const groups = groupModelsByProvider(chatModels);
+                      return groups.length > 1
+                        ? groups.map((g) => (
+                          <optgroup key={g.providerId} label={g.label}>
+                            {g.items.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+                          </optgroup>
+                        ))
+                        : chatModels.map((m) => <option key={m.id} value={m.id}>{m.id}</option>);
+                    })()}
                   </StyledSelect>
                   <div className="flex items-center gap-1" role="group" aria-label={t("group.avatarColorLabel")}>
                     {BOT_AVATAR_COLORS.map((c) => (
@@ -411,7 +426,7 @@ export function GroupRoomModal({
                       type="checkbox"
                       checked={allowMcp}
                       onChange={(e) => editMeta(index, { allowMcp: e.target.checked })}
-                      className="accent-[#1f1f1f]"
+                      className="accent-[rgb(var(--ink-primary))]"
                     />
                     <span>{t("group.allowMcpLabel")}</span>
                   </label>

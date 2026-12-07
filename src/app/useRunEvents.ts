@@ -27,7 +27,7 @@ import { useConversationList } from "@/app/conversationList";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
 import { useGroupStore } from "@/features/chat/groupStore";
-import { useChatStore } from "@/features/chat/store";
+import { useChatStore, useStreamingBufferStore } from "@/features/chat/store";
 import { useSshStore } from "@/features/ssh/store";
 
 const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
@@ -195,6 +195,7 @@ export function useRunEvents({
       ipc.listen("run:attempt_reset", (ev) => { coordinator.handleAttemptReset(ev); }),
       ipc.listen("run:reasoning", (ev) => { coordinator.handleReasoning(ev); }),
       ipc.listen("run:delta", (ev) => { coordinator.handleDelta(ev); }),
+      ipc.listen("run:tool_execution", (ev) => { useStreamingBufferStore.getState().upsertToolExecution(ev); }),
       ipc.listen("run:usage", handleUsageEvent),
       ipc.listen("run:done", handleDoneEvent),
       ipc.listen("run:error", handleErrorEvent),

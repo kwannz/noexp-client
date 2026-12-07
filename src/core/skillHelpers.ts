@@ -1,4 +1,9 @@
-import type { Skill } from "@/core/bindings";
+/**
+ * 职责：技能标签与 slug 规范化、草稿非破坏性注入、输入框 `/` 与 `@` 触发词解析，以及三层优先级技能去重与查询排序。
+ * 边界与依赖：归属 `src/core/` 纯函数层，仅依赖 `@/core/bindings` 类型，零副作用。
+ * 核心不变量/约束：技能同名覆盖严格遵循 `Managed > Portable > System`；行首 `/` 支持 `/skill:` 且排除路径与 URL；查询单趟评分不重复小写化。
+ */
+import type { Skill, SystemSkillKind, SystemSkillSummary } from "@/core/bindings";
 
 export function normalizeEntityTag(raw: string): string | null {
   const cleaned = raw
@@ -52,7 +57,7 @@ const MULTI_WORD_SLASH_PREFIXES = new Set(["workflow"]);
  */
 export function findComposerTrigger(text: string, caret = text.length): ComposerTrigger | null {
   const before = text.slice(0, caret);
-  const slash = /(?:^|\n)[\t ]*\/([\p{L}\p{N}_-]+ [\p{L}\p{N}_-]*|[\p{L}\p{N}_-]*)$/u.exec(before);
+  const slash = /(?:^|\n)[\t ]*\/([\p{L}\p{N}_-]+ [\p{L}\p{N}_-]*|[\p{L}\p{N}_:-]*)$/u.exec(before);
   if (slash) {
     const query = slash[1];
     const spaceIdx = query.indexOf(" ");
@@ -71,4 +76,111 @@ export function matchesSkillQuery(skill: Skill, query: string): boolean {
   if (!needle) return true;
   return [skill.id, skill.title, skill.subtitle, skill.category, skill.recommendedRole ?? "",
     skill.systemPrompt, ...skill.tags, ...skill.checklist].some((value) => value.toLowerCase().includes(needle));
+}
+
+/**
+ * Sanitizes a skill identifier into `pi`'s Agent Skills `[a-z0-9-]` slug format (max 64 chars),
+ * matching Rust `system_skills::sanitize_skill_name` verbatim.
+ */
+export function sanitizeSkillSlug(raw: string): string {
+  let out = "";
+  let prevHyphen = true;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    const isDigit = code >= 48 && code <= 57;
+    const isUpper = code >= 65 && code <= 90;
+    const isLower = code >= 97 && code <= 122;
+    if (isDigit || isLower || isUpper) {
+      out += isUpper ? String.fromCharCode(code + 32) : raw[i];
+      prevHyphen = false;
+    } else if (!prevHyphen) {
+      out += "-";
+      prevHyphen = true;
+    }
+    if (out.length >= 64) break;
+  }
+  const trimmed = out.slice(0, 64).replace(/-+$/, "");
+  return trimmed.length > 0 ? trimmed : "skill";
+}
+
+export function partitionSkillsByPriority<
+  TPortable extends { name: string; scope: string },
+>(
+  presets: ReadonlyArray<Pick<Skill, "id">>,
+  discoveredSkills: ReadonlyArray<TPortable>,
+  systemSkills: ReadonlyArray<SystemSkillSummary>,
+): {
+  managedSlugs: Set<string>;
+  portableSkills: TPortable[];
+  availableSystemSkills: SystemSkillSummary[];
+} {
+  const managedSlugs = new Set(presets.map((p) => sanitizeSkillSlug(p.id)));
+  const portableSlugs = new Set<string>();
+  const portableSkills: TPortable[] = [];
+  for (const d of discoveredSkills) {
+    if (d.scope === "managed") continue;
+    const slug = sanitizeSkillSlug(d.name);
+    if (managedSlugs.has(slug) || portableSlugs.has(slug)) continue;
+    portableSlugs.add(slug);
+    portableSkills.push(d);
+  }
+  const availableSystemSkills = systemSkills.filter((s) => {
+    const slug = sanitizeSkillSlug(s.id);
+    return !managedSlugs.has(slug) && !portableSlugs.has(slug);
+  });
+  return { managedSlugs, portableSkills, availableSystemSkills };
+}
+
+const SYSTEM_SKILL_KIND_ORDER: Record<SystemSkillKind, number> = {
+  orchestrator: 0,
+  task: 1,
+  principle: 2,
+};
+
+export function stripSkillQueryPrefix(rawQuery: string): string {
+  const trimmed = rawQuery.trim().toLowerCase();
+  if (trimmed.startsWith("/skill:")) return trimmed.slice("/skill:".length).trim();
+  if (trimmed.startsWith("skill:")) return trimmed.slice("skill:".length).trim();
+  return trimmed;
+}
+
+export function matchesSystemSkillQuery(skill: SystemSkillSummary, rawQuery: string): boolean {
+  const needle = stripSkillQueryPrefix(rawQuery);
+  if (!needle) return true;
+  return [
+    skill.id,
+    skill.name,
+    skill.description,
+    skill.category,
+    skill.kind,
+    skill.slashCommand,
+  ].some((value) => value.toLowerCase().includes(needle));
+}
+
+export function filterAndSortSystemSkills(
+  skills: ReadonlyArray<SystemSkillSummary>,
+  rawQuery: string,
+  limit?: number,
+): SystemSkillSummary[] {
+  const needle = stripSkillQueryPrefix(rawQuery);
+  const scored: Array<{ skill: SystemSkillSummary; rank: number; kindRank: number }> = [];
+  for (const skill of skills) {
+    const kindRank = SYSTEM_SKILL_KIND_ORDER[skill.kind];
+    let rank: number;
+    if (!needle) {
+      rank = kindRank;
+    } else {
+      const id = skill.id.toLowerCase();
+      const name = skill.name.toLowerCase();
+      if (id === needle || name === needle) rank = 0;
+      else if (id.startsWith(needle) || name.startsWith(needle)) rank = 1;
+      else if (id.includes(needle) || name.includes(needle)) rank = 2;
+      else if (matchesSystemSkillQuery(skill, rawQuery)) rank = 3 + kindRank;
+      else continue;
+    }
+    scored.push({ skill, rank, kindRank });
+  }
+  scored.sort((a, b) => a.rank - b.rank || a.kindRank - b.kindRank || a.skill.name.localeCompare(b.skill.name));
+  const bounded = typeof limit === "number" ? scored.slice(0, limit) : scored;
+  return bounded.map((entry) => entry.skill);
 }

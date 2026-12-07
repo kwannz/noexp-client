@@ -9,13 +9,17 @@ import {
 } from "lucide-react";
 import { formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor } from "@/core/atMentions";
 import type {
-  Attachment, BrowserSpaceState, GroupBot, ModelSpec, PermissionMode, ReasoningEffort, RunPhase, Skill,
+  Attachment, BrowserSpaceState, GroupBot, ModelSpec, PermissionMode, PiDiscoveredSkill, ReasoningEffort, RunPhase, Skill, SystemSkillSummary,
 } from "@/core/bindings";
 import { describeAppError, describeErrorSummary } from "@/core/errors";
+import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
 import { useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
-import { findComposerTrigger, matchesSkillQuery, mergeSkillIntoDraft, type ComposerTrigger } from "@/core/skillHelpers";
+import {
+  filterAndSortSystemSkills, findComposerTrigger, matchesSkillQuery, mergeSkillIntoDraft,
+  partitionSkillsByPriority, sanitizeSkillSlug, stripSkillQueryPrefix, type ComposerTrigger,
+} from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Button, Tooltip } from "@/ui/primitives";
@@ -25,6 +29,9 @@ import { processAttachmentFiles, readFileAsAttachment, workspaceFileAttachment, 
 import { parseBotProfileMeta } from "@/features/chat/groupBotMeta";
 import { ComposerActions, ComposerSubmitControls } from "@/features/chat/ComposerActions";
 import { composerCommands, findDraftCommand } from "@/features/chat/composerCommands";
+import {
+  filterSkillSlashMatches, nextReasoningEffort, parseUserBashDraft, PI_SLASH_COMMANDS, type PiSlashCommandId,
+} from "@/features/chat/composerPiHelpers";
 import { useWorkspaceMentions, workspaceMentionItems } from "./workspaceMentions";
 import { useMcpMentionTools } from "@/features/chat/mcpMentions";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
@@ -51,6 +58,7 @@ interface ComposerProps {
   enableBrowser: boolean;
   onToggleBrowser: () => void;
   presets: Skill[];
+  systemSkills?: SystemSkillSummary[];
   spaces: BrowserSpaceState[];
   activePreset: Skill | null;
   onSelectPreset: (preset: Skill) => void;
@@ -76,6 +84,10 @@ interface ComposerProps {
   onSend: () => void;
   onQueueSend?: () => void;
   onInjectNow?: () => void;
+  onFollowUpNow?: () => void;
+  onDequeueToDraft?: () => void;
+  onRunUserBash?: (command: string, excludeFromContext: boolean) => void;
+  onPiSlashCommand?: (command: PiSlashCommandId) => void;
   queueSlot?: React.ReactNode;
   usageSlot?: React.ReactNode;
   onCancel: () => void;
@@ -85,14 +97,15 @@ interface ComposerProps {
 
 export function Composer({
   model,
-  conversationId = null, workspaceFolder = null, value, onChange, inputRef, autoFocus,
+  conversationId = null, workspaceFolder, value, onChange, inputRef, autoFocus,
   attachments, onAddAttachments, onRemoveAttachment, enableBrowser, onToggleBrowser,
-  presets, spaces, activePreset, onSelectPreset, onClearPreset, onOpenSkillsDrawer,
+  presets, systemSkills = [], spaces, activePreset, onSelectPreset, onClearPreset, onOpenSkillsDrawer,
   onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage,
   onOpenWorkflows, onRunWorkflow, onSelectSpace, permissionMode = "collaborate",
   onChangePermissionMode, reasoningEffort = "default", onChangeReasoningEffort,
   isStreaming, isEnhancing, harnessPhase, phaseDetail, onEnhancePrompt, onSend,
-  onQueueSend, onInjectNow, queueSlot, usageSlot, onCancel, groupBots = [], dismissPopovers = false,
+  onQueueSend, onInjectNow, onFollowUpNow, onDequeueToDraft, onRunUserBash, onPiSlashCommand,
+  queueSlot, usageSlot, onCancel, groupBots = [], dismissPopovers = false,
 }: ComposerProps) {
   const { t } = useI18n();
   const menuId = useId();
@@ -124,6 +137,24 @@ export function Composer({
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [inlineNotice, setInlineNotice] = useState<ComposerInlineNotice>(null);
+  const [discoveredSkills, setDiscoveredSkills] = useState<PiDiscoveredSkill[]>([]);
+  const skillsCacheKeyRef = useRef<string | null>(null);
+
+  const hasOpenTrigger = trigger !== null;
+  useEffect(() => {
+    if (!hasOpenTrigger) return;
+    const cacheKey = `${conversationId ?? ""}\0${workspaceFolder ?? ""}`;
+    if (skillsCacheKeyRef.current === cacheKey) return;
+    let active = true;
+    void ipc.listPiSkills(conversationId)
+      .then((items) => {
+        if (!active) return;
+        skillsCacheKeyRef.current = cacheKey;
+        setDiscoveredSkills(items);
+      })
+      .catch((err) => logWarn("composer", "list_pi_skills_failed", err));
+    return () => { active = false; };
+  }, [hasOpenTrigger, conversationId, workspaceFolder]);
 
   const handleQuickInjectSkill = (skill: Skill, inject: boolean) => {
     onSelectPreset(skill);
@@ -172,9 +203,9 @@ export function Composer({
     [onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow, isGroup, workspaceFolder, permissionMode],
   );
   const mcp = useMcpMentionTools(trigger?.marker === "@");
-  const workspace = useWorkspaceMentions(conversationId, workspaceFolder, trigger?.marker === "@");
-  const mentionOwner = useRef({ conversationId, workspaceFolder });
-  mentionOwner.current = { conversationId, workspaceFolder };
+  const workspace = useWorkspaceMentions(conversationId, workspaceFolder ?? null, trigger?.marker === "@");
+  const mentionOwner = useRef({ conversationId, workspaceFolder: workspaceFolder ?? null });
+  mentionOwner.current = { conversationId, workspaceFolder: workspaceFolder ?? null };
   const [readingMention, setReadingMention] = useState(false);
   const mentionRequest = useRef(0);
   useEffect(() => {
@@ -186,21 +217,65 @@ export function Composer({
   const mentionItems = useMemo<MentionItem[]>(() => {
     if (!trigger) return [];
     const q = trigger.query.toLowerCase();
+    const { portableSkills, availableSystemSkills } = partitionSkillsByPriority(presets, discoveredSkills, systemSkills);
     const skillToItem = (p: Skill): MentionItem => ({
       id: `preset:${p.id}`, group: "skills", kind: "preset", label: p.title, subtitle: p.subtitle, badge: t("composer.mentionGroup.skills"), preset: p, target: { kind: "skill", id: p.id },
     });
+    const systemSkillToItem = (s: SystemSkillSummary, token: string): MentionItem => ({
+      id: `system-skill:${s.id}`,
+      group: "skills",
+      kind: "systemSkill",
+      label: token,
+      subtitle: s.description,
+      badge: t("composer.mentionKind.systemSkill"),
+      insertText: token,
+    });
     if (trigger.marker === "/") {
+      if (q.startsWith("skill:")) {
+        const sq = q.slice("skill:".length);
+        const piEntries = filterSkillSlashMatches(sq, presets, portableSkills);
+        const entryToItem = (entry: (typeof piEntries)[number]): MentionItem => ({
+          id: `skill-slash:${entry.id}`,
+          group: "skills",
+          kind: "command",
+          label: `/skill:${entry.name}`,
+          subtitle: entry.description,
+          badge: entry.scope,
+          insertText: `/skill:${entry.name}`,
+          preset: entry.preset,
+        });
+        const managedItems = piEntries.filter((entry) => entry.preset !== undefined).map(entryToItem);
+        const portableItems = piEntries.filter((entry) => entry.preset === undefined).map(entryToItem);
+        const systemItems = filterAndSortSystemSkills(availableSystemSkills, sq, sq ? 8 : 6)
+          .map((s) => systemSkillToItem(s, s.slashCommand));
+        return [...managedItems, ...portableItems, ...systemItems];
+      }
+      const piItems: MentionItem[] = onPiSlashCommand
+        ? PI_SLASH_COMMANDS.filter((c) => c.name.startsWith(`/${q}`)).map((c): MentionItem => ({
+            id: `pi-command:${c.name}`,
+            group: "commands",
+            kind: "command",
+            label: c.name,
+            subtitle: t(c.description),
+            badge: t("composer.mentionGroup.commands"),
+            run: () => onPiSlashCommand(c.id),
+          }))
+        : [];
       return [
-        ...commands.filter((c) => (c.run || c.sentWithDraft?.(`${value.slice(0, trigger.start)}${c.name} ${value.slice(trigger.end)}`))
-          && (c.name.startsWith(`/${q}`) || Boolean(c.aliases?.some((a) => a.startsWith(`/${q}`)))))
+        ...commands.filter((c) => (c.run || c.sentWithDraft?.(`${value.slice(0, trigger.start)}${c.name} ${value.slice(trigger.end)}`)) && c.name.startsWith(`/${q}`))
           .map((c): MentionItem => ({
             id: `command:${c.name}`, group: "commands", kind: "command", label: c.name, subtitle: t(c.description),
             badge: t("composer.mentionGroup.commands"), run: c.run, insertText: c.sentWithDraft ? c.name : undefined,
           })),
+        ...piItems,
         ...presets.filter((p) => matchesSkillQuery(p, q)).map(skillToItem),
+        ...filterAndSortSystemSkills(availableSystemSkills, q, q ? 8 : 6)
+          .map((s) => systemSkillToItem(s, s.slashCommand)),
       ];
     }
-    const list: MentionItem[] = [
+    const filterByQuery = (items: MentionItem[]): MentionItem[] =>
+      q ? items.filter((item) => `${item.id} ${item.label} ${item.subtitle}`.toLowerCase().includes(q)) : items;
+    const beforeSkills = filterByQuery([
       ...groupBots
         .filter((bot) => !parseBotProfileMeta(bot.role).paused)
         .map((bot): MentionItem => {
@@ -214,7 +289,26 @@ export function Composer({
         const name = t(card.nameKey);
         return { id: `role:${card.roleId}`, group: "roles", kind: "role", label: name, subtitle: t(card.descKey), badge: t(card.capsKey), roleToken: formatAtomicRoleToken(name), target: { kind: "role", id: card.roleId } };
       }),
-      ...presets.map(skillToItem),
+    ]);
+    const skillQuery = stripSkillQueryPrefix(q);
+    const matchedPresetsAt = presets
+      .filter((p) => !skillQuery || matchesSkillQuery(p, skillQuery) || sanitizeSkillSlug(p.id).includes(skillQuery))
+      .map(skillToItem);
+    const matchedPortableAt = portableSkills
+      .filter((d) => !skillQuery || d.name.toLowerCase().includes(skillQuery) || sanitizeSkillSlug(d.name).includes(skillQuery) || d.description.toLowerCase().includes(skillQuery))
+      .slice(0, 6)
+      .map((d): MentionItem => ({
+        id: `portable-skill:${d.scope}:${d.name}`,
+        group: "skills",
+        kind: "command",
+        label: `@skill:${d.name}`,
+        subtitle: d.description,
+        badge: d.scope,
+        insertText: `@skill:${d.name}`,
+      }));
+    const matchedSystemAt = filterAndSortSystemSkills(availableSystemSkills, q, 6)
+      .map((s) => systemSkillToItem(s, `@skill:${s.id}`));
+    const afterSystem = filterByQuery([
       ...spaces.map((s, i): MentionItem => ({
         id: `space:${s.spaceId}`, group: "tools", kind: "space", label: t("browser.spaceNumber", { index: i + 1 }), subtitle: s.title || s.url, badge: t("composer.mentionGroup.tools"), spaceId: s.spaceId,
       })),
@@ -222,10 +316,9 @@ export function Composer({
         id: `mcp:${tool.modelName}`, group: "tools", kind: "mcp", label: tool.modelName,
         subtitle: tool.description ? `${tool.pluginName} · ${tool.description}` : tool.pluginName, badge: t("composer.mentionKind.mcp"), insertText: tool.modelName, target: { kind: "mcpTool", name: tool.modelName },
       })),
-    ];
-    const matched = q ? list.filter((item) => `${item.id} ${item.label} ${item.subtitle}`.toLowerCase().includes(q)) : list;
-    return [...(workspaceFolder ? workspaceMentionItems(workspace.targets, q, t) : []), ...matched];
-  }, [trigger, value, commands, groupBots, presets, spaces, enableBrowser, mcp.tools, workspace.targets, workspaceFolder, t]);
+    ]);
+    return [...(workspaceFolder ? workspaceMentionItems(workspace.targets, q, t) : []), ...beforeSkills, ...matchedPresetsAt, ...matchedPortableAt, ...matchedSystemAt, ...afterSystem];
+  }, [trigger, value, commands, groupBots, presets, systemSkills, discoveredSkills, onPiSlashCommand, spaces, mcp.tools, workspace.targets, workspaceFolder, t]);
 
   const mcpStatus = trigger?.marker !== "@" ? null
     : mcp.error ? { text: t("composer.mcpError", { error: describeAppError(mcp.error, t).summary }), onRetry: mcp.retry }
@@ -263,7 +356,7 @@ export function Composer({
       const owner = conversationId;
       const request = ++mentionRequest.current;
       const isCurrent = () => mentionOwner.current.conversationId === owner
-        && mentionOwner.current.workspaceFolder === workspaceFolder && mentionRequest.current === request;
+        && mentionOwner.current.workspaceFolder === (workspaceFolder ?? null) && mentionRequest.current === request;
       onChange(`${strippedBefore}${after}`);
       focusAt(strippedBefore.length);
       setReadingMention(true);
@@ -347,8 +440,37 @@ export function Composer({
     found.command.run();
   };
 
+  const parsedBash = useMemo(() => (onRunUserBash && !isGroup && !isStreaming ? parseUserBashDraft(value) : null), [onRunUserBash, isGroup, isStreaming, value]);
   const controlCommand = commands.some((command) => command.sentWithDraft?.(value));
-  const submitPrimaryDraft = () => submitDraft(() => (isStreaming && !controlCommand ? onQueueSend?.() : onSend()));
+  const submitPrimaryDraft = () => {
+    if (parsedBash && onRunUserBash) {
+      onChange("");
+      onRunUserBash(parsedBash.command, parsedBash.excludeFromContext);
+      return;
+    }
+    if (onPiSlashCommand) {
+      const trimmed = value.trim().toLowerCase();
+      const piCmd = PI_SLASH_COMMANDS.find((c) => c.name === trimmed);
+      if (piCmd) {
+        setTrigger(null);
+        onChange("");
+        onPiSlashCommand(piCmd.id);
+        return;
+      }
+    }
+    submitDraft(() => {
+      if (isStreaming && !controlCommand) {
+        if (onInjectNow && value.trim().length > 0 && attachments.length === 0) onInjectNow();
+        else onQueueSend?.();
+      } else {
+        onSend();
+      }
+    });
+  };
+  const submitFollowUpDraft = () => submitDraft(() => {
+    if (onFollowUpNow && value.trim().length > 0 && attachments.length === 0) onFollowUpNow();
+    else onQueueSend?.();
+  });
   const submitInjectDraft = () => submitDraft(() => (controlCommand ? onSend() : onInjectNow?.()));
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -358,7 +480,8 @@ export function Composer({
       e.preventDefault();
       if (findDraftCommand(value, commands, resolvedRef.current?.selectionStart ?? value.length)) {
         setTrigger(null);
-        submitPrimaryDraft();
+        if (e.altKey && isStreaming) submitFollowUpDraft();
+        else submitPrimaryDraft();
       }
       return;
     }
@@ -388,7 +511,23 @@ export function Composer({
     }
     if (e.key === "Tab" && e.shiftKey) {
       e.preventDefault();
+      if (onChangeReasoningEffort) onChangeReasoningEffort(nextReasoningEffort(reasoningEffort, model));
+      else onChangePermissionMode?.(nextPermissionMode(permissionMode));
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "m") {
+      e.preventDefault();
       onChangePermissionMode?.(nextPermissionMode(permissionMode));
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "ArrowUp" && onDequeueToDraft) {
+      e.preventDefault();
+      onDequeueToDraft();
+      return;
+    }
+    if (e.key === "Enter" && e.altKey && !e.shiftKey && isStreaming) {
+      e.preventDefault();
+      if (value.trim() || attachments.length > 0) submitFollowUpDraft();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey) {
@@ -412,6 +551,16 @@ export function Composer({
             emptyLabel={trigger.marker === "/" ? t("composer.slashEmpty") : undefined}
             items={mentionItems} activeIndex={mentionIndex} onHoverIndex={setMentionIndex} onSelect={applyMentionItem}
             status={workspaceStatus ?? mcpStatus} openBelow={atMenuOpenBelow} />
+        )}
+
+        {parsedBash && (
+          <div
+            data-testid="composer-user-bash-badge"
+            className="mb-1.5 inline-flex items-center gap-1.5 rounded-md border border-hairline bg-surface px-2.5 py-1 text-[11px] font-mono text-ink-secondary"
+          >
+            <span className={cn("h-1.5 w-1.5 rounded-full", parsedBash.excludeFromContext ? "bg-ink-muted" : "bg-accent-warm")} />
+            <span>{t(parsedBash.excludeFromContext ? "composer.piBashExcluded" : "composer.piBashInContext")}</span>
+          </div>
         )}
 
         <ComposerBanners
@@ -553,7 +702,7 @@ export function Composer({
                 onChange={(e) => { void handleFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }}
                 className="hidden"
               />
-              <ComposerActions conversationId={conversationId} workspaceFolder={workspaceFolder}
+              <ComposerActions conversationId={conversationId} workspaceFolder={workspaceFolder ?? null}
                 attachmentCount={attachments.length} dismissSignal={dismissPopovers}
                 onChooseLocal={() => fileInputRef.current?.click()} onAttachWorkspace={attachItems} />
 

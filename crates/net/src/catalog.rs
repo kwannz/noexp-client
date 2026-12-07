@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use kernel::{
     published_context_window, published_reasoning_efforts, sha256_hex, AppError, AppResult,
-    ErrorClass, GlobalConfig, ModelKind, ModelSpec, ReasoningEffort,
+    ErrorClass, GlobalConfig, ModelKind, ModelProviderConfig, ModelSpec, ReasoningEffort,
 };
 use serde::Deserialize;
 
@@ -20,6 +20,8 @@ pub trait CatalogPersistence: Send + Sync {
     fn save(&self, origin: &str, api_key_hash: &str, models: &[ModelSpec]);
     fn clear(&self, _origin: &str, _api_key_hash: &str) {}
 }
+
+type CatalogPersist = (Arc<dyn CatalogPersistence>, Arc<[ModelSpec]>);
 
 #[derive(Deserialize)]
 struct Directory {
@@ -62,6 +64,7 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+#[allow(clippy::redundant_closure)]
 fn catalog_model(entry: Entry, kind: ModelKind) -> AppResult<ModelSpec> {
     let context_window = entry
         .context_window
@@ -129,10 +132,8 @@ fn catalog_model(entry: Entry, kind: ModelKind) -> AppResult<ModelSpec> {
             Some(name) if !name.trim().is_empty() => name,
             Some(_) | None => entry.id.clone(),
         },
-        provider: match entry.owned_by {
-            Some(owner) => owner,
-            None => String::new(),
-        },
+        provider: entry.owned_by.unwrap_or_else(|| String::new()),
+        provider_id: kernel::default_provider_id(),
         context_window,
         kind,
         is_estimated: context_window.is_none(),
@@ -143,22 +144,23 @@ fn catalog_model(entry: Entry, kind: ModelKind) -> AppResult<ModelSpec> {
     })
 }
 
-/// Reads the live NOEXP directory and returns its chat models in directory order.
-pub(crate) async fn discover(
+/// Reads one OpenAI-compatible `/models` directory.
+async fn discover_source(
     client: &reqwest::Client,
     origin: &str,
-    config: &GlobalConfig,
+    api_key: &str,
+    label: &str,
 ) -> AppResult<Vec<ModelSpec>> {
     let mut request = client
         .get(format!("{origin}/models"))
         .header("Accept", "application/json");
-    if !config.api_key.trim().is_empty() {
-        request = request.bearer_auth(config.api_key.trim());
+    if !api_key.trim().is_empty() {
+        request = request.bearer_auth(api_key.trim());
     }
     let response = request
         .send()
         .await
-        .map_err(|_| AppError::Gateway("Could not contact the NOEXP model directory".into()))?;
+        .map_err(|_| AppError::Gateway(format!("Could not contact the {label} model directory")))?;
     let status = response.status();
     if !status.is_success() {
         let (code, class) = match status.as_u16() {
@@ -170,13 +172,13 @@ pub(crate) async fn discover(
         return Err(AppError::coded(
             code,
             class,
-            format!("NOEXP model directory returned HTTP {}", status.as_u16()),
+            format!("{label} model directory returned HTTP {}", status.as_u16()),
         ));
     }
     let directory: Directory = response
         .json()
         .await
-        .map_err(|_| AppError::Gateway("Invalid model directory response".into()))?;
+        .map_err(|_| AppError::Gateway(format!("Invalid {label} model directory response")))?;
     let models: Vec<ModelSpec> = directory
         .data
         .into_iter()
@@ -188,15 +190,45 @@ pub(crate) async fn discover(
         .collect::<AppResult<_>>()?;
     if models.is_empty() {
         return Err(AppError::coded(
-            "NET-011",
+            "NET-099",
             ErrorClass::UserFixable,
-            "The NOEXP model directory lists no supported model",
+            format!("The {label} model directory lists no supported model"),
         ));
     }
     Ok(models)
 }
 
-/// The chat model `model_id` among `models`, or `NET-011` naming it.
+/// Reads the live NOEXP directory and returns its chat models in directory order.
+pub(crate) async fn discover(
+    client: &reqwest::Client,
+    origin: &str,
+    config: &GlobalConfig,
+) -> AppResult<Vec<ModelSpec>> {
+    discover_source(client, origin, &config.api_key, "NOEXP").await
+}
+
+/// Reads one external provider directory and returns its models with the mandatory
+/// `<provider_id>/<upstream_model_id>` IDs and `provider_id` set.
+pub(crate) async fn discover_provider(
+    client: &reqwest::Client,
+    provider: &ModelProviderConfig,
+) -> AppResult<Vec<ModelSpec>> {
+    let origin = provider.base_url.trim().trim_end_matches('/');
+    let label = if provider.name.trim().is_empty() {
+        provider.id.as_str()
+    } else {
+        provider.name.trim()
+    };
+    let mut models = discover_source(client, origin, &provider.api_key, label).await?;
+    for model in &mut models {
+        model.id = format!("{}/{}", provider.id, model.id);
+        model.provider_id = provider.id.clone();
+        model.provider = label.to_string();
+    }
+    Ok(models)
+}
+
+/// The chat model `model_id` among `models`, or `NET-100` naming it.
 pub(crate) fn find(models: &[ModelSpec], model_id: &str) -> AppResult<ModelSpec> {
     let id = model_id.trim();
     models
@@ -205,7 +237,7 @@ pub(crate) fn find(models: &[ModelSpec], model_id: &str) -> AppResult<ModelSpec>
         .cloned()
         .ok_or_else(|| {
             AppError::coded(
-                "NET-011",
+                "NET-100",
                 ErrorClass::UserFixable,
                 format!("{id} is not a chat model in the NOEXP model directory"),
             )
@@ -284,7 +316,7 @@ impl CatalogSwrCache {
         let cache = self.clone();
         handle.spawn(async move {
             let res = tokio::time::timeout(timeout, discover(&client, &origin, &config)).await;
-            let mut persist_to_save: Option<(Arc<dyn CatalogPersistence>, Arc<[ModelSpec]>)> = None;
+            let mut persist_to_save: Option<CatalogPersist> = None;
             {
                 let mut g = cache.lock();
                 g.bg_refreshing.remove(&cache_key);
@@ -449,6 +481,68 @@ impl CatalogSwrCache {
             {
                 g.cold_locks.remove(&cache_key);
             }
+            g.persistence.clone()
+        };
+        if let Some(p) = persistence {
+            p.save(origin, &api_key_hash, &arc);
+        }
+        Ok(arc)
+    }
+
+    pub(crate) async fn provider_directory(
+        &self,
+        client: &reqwest::Client,
+        provider: &ModelProviderConfig,
+        refresh: bool,
+        timeout: Duration,
+    ) -> AppResult<Arc<[ModelSpec]>> {
+        let origin = provider.base_url.trim().trim_end_matches('/');
+        let api_key_hash = sha256_hex(provider.api_key.trim().as_bytes());
+        let cache_key = format!("provider:{} {origin} {api_key_hash}", provider.id);
+
+        if !refresh {
+            let persistence = {
+                let g = self.lock();
+                if let Some(entry) = g.entries.get(&cache_key) {
+                    return Ok(Arc::clone(&entry.models));
+                }
+                g.persistence.clone()
+            };
+            if let Some(p) = persistence {
+                if let Some(persisted) = p.load(origin, &api_key_hash).filter(|v| !v.is_empty()) {
+                    let arc: Arc<[ModelSpec]> = Arc::from(persisted);
+                    self.lock().entries.insert(
+                        cache_key,
+                        CachedCatalogEntry {
+                            models: Arc::clone(&arc),
+                            fetched_at: Instant::now(),
+                        },
+                    );
+                    return Ok(arc);
+                }
+            }
+        }
+
+        let deadline = tokio::time::Instant::now() + timeout;
+        let models = tokio::time::timeout_at(deadline, discover_provider(client, provider))
+            .await
+            .map_err(|_| {
+                AppError::Gateway(format!(
+                    "Provider '{}' directory timed out after {}ms",
+                    provider.id,
+                    timeout.as_millis()
+                ))
+            })??;
+        let arc: Arc<[ModelSpec]> = Arc::from(models);
+        let persistence = {
+            let mut g = self.lock();
+            g.entries.insert(
+                cache_key,
+                CachedCatalogEntry {
+                    models: Arc::clone(&arc),
+                    fetched_at: Instant::now(),
+                },
+            );
             g.persistence.clone()
         };
         if let Some(p) = persistence {

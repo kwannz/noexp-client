@@ -8,12 +8,15 @@ pub use crate::catalog::{CatalogPersistence, DEFAULT_CATALOG_SWR_TTL};
 use crate::protocol::AttemptFailure;
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures_util::future::join_all;
 use kernel::{
     AppError, AppResult, ErrorClass, GlobalConfig, ModelClient, ModelSpec, ModelStreamRequest,
     StreamAttemptError, StreamAttemptOutput,
 };
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
@@ -23,6 +26,8 @@ pub const MAX_FIRST_BYTE_TIMEOUT: Duration = DEFAULT_FIRST_BYTE_TIMEOUT;
 pub const DEFAULT_CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const ERROR_BODY_WAIT: Duration = Duration::from_secs(5);
 const ERROR_REASON_CHARS: usize = 600;
+
+type CatalogFetch = (Option<String>, AppResult<Vec<ModelSpec>>);
 
 pub(crate) fn is_retryable_status(status: u64) -> bool {
     matches!(status, 408 | 429 | 500..=599)
@@ -238,6 +243,20 @@ pub struct HttpModelClient {
 }
 
 impl HttpModelClient {
+    fn noexp_configured(&self, config: &GlobalConfig) -> bool {
+        if !config.api_key.trim().is_empty() {
+            return true;
+        }
+        #[cfg(any(test, feature = "test-gateway"))]
+        {
+            self.gateway.is_loopback()
+        }
+        #[cfg(not(any(test, feature = "test-gateway")))]
+        {
+            false
+        }
+    }
+
     async fn directory(&self, config: &GlobalConfig, refresh: bool) -> AppResult<Arc<[ModelSpec]>> {
         let origin = self.origin(config)?;
         let timeout =
@@ -508,10 +527,60 @@ impl ModelClient for HttpModelClient {
         cancel_rx: &mut watch::Receiver<bool>,
         on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync),
     ) -> Result<StreamAttemptOutput, StreamAttemptError> {
+        let target = kernel::resolve_model_target(req.config, req.model);
+        if target.provider_id != kernel::NOEXP_PROVIDER_ID {
+            let provider = crate::chat_completions::provider_for(req.config, &target.provider_id)
+                .ok_or_else(|| {
+                attempt_err(
+                    AppError::coded(
+                        "NET-010",
+                        ErrorClass::UserFixable,
+                        format!("Provider '{}' is not configured", target.provider_id),
+                    ),
+                    false,
+                    None,
+                    None,
+                )
+            })?;
+            if provider.api_kind != kernel::ProviderApiKind::OpenAiCompletions {
+                return Err(attempt_err(
+                    AppError::coded(
+                        "NET-010",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Provider '{}' does not use the Chat Completions protocol",
+                            target.provider_id
+                        ),
+                    ),
+                    false,
+                    None,
+                    None,
+                ));
+            }
+            return crate::chat_completions::stream(
+                self, &req, &target, &provider, cancel_rx, on_parsed,
+            )
+            .await;
+        }
         let origin = self
             .origin(req.config)
             .map_err(|e| attempt_err(e, false, None, None))?;
-        crate::responses::stream(self, &req, origin, cancel_rx, on_parsed).await
+        if target.upstream_model_id == req.model {
+            return crate::responses::stream(self, &req, origin, cancel_rx, on_parsed).await;
+        }
+        let adjusted = ModelStreamRequest {
+            directory_wait: req.directory_wait,
+            config: req.config,
+            model: &target.upstream_model_id,
+            instructions: req.instructions,
+            input: req.input.clone(),
+            tools: req.tools,
+            reasoning_effort: req.reasoning_effort,
+            on_accepted: req.on_accepted,
+            on_notice: req.on_notice,
+            prompt_cache_key: req.prompt_cache_key,
+        };
+        crate::responses::stream(self, &adjusted, origin, cancel_rx, on_parsed).await
     }
 
     async fn model_spec(
@@ -520,11 +589,102 @@ impl ModelClient for HttpModelClient {
         model_id: &str,
         refresh: bool,
     ) -> AppResult<ModelSpec> {
-        catalog::find(&self.directory(config, refresh).await?, model_id)
+        let target = kernel::resolve_model_target(config, model_id);
+        if target.provider_id != kernel::NOEXP_PROVIDER_ID {
+            let provider = config
+                .providers
+                .iter()
+                .find(|provider| provider.id == target.provider_id)
+                .cloned()
+                .ok_or_else(|| {
+                    AppError::coded(
+                        "NET-011",
+                        ErrorClass::UserFixable,
+                        format!("Provider '{}' is not configured", target.provider_id),
+                    )
+                })?;
+            if !provider.enabled {
+                return Err(AppError::coded(
+                    "NET-102",
+                    ErrorClass::UserFixable,
+                    format!("Provider '{}' is disabled", provider.id),
+                ));
+            }
+            let models = self
+                .catalog_cache
+                .provider_directory(self.client(), &provider, refresh, self.first_byte_timeout)
+                .await?;
+            return catalog::find(&models, &target.canonical_model_id());
+        }
+        let models = self.directory(config, refresh).await?;
+        catalog::find(&models, &target.upstream_model_id)
     }
 
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
-        Ok(self.directory(config, true).await?.to_vec())
+        let mut tasks: Vec<Pin<Box<dyn Future<Output = CatalogFetch> + Send + '_>>> = Vec::new();
+        if self.noexp_configured(config) {
+            tasks.push(Box::pin(async move {
+                (
+                    None,
+                    self.directory(config, true)
+                        .await
+                        .map(|models| models.to_vec()),
+                )
+            }));
+        }
+        for provider in config
+            .providers
+            .iter()
+            .filter(|provider| provider.enabled && !provider.api_key.trim().is_empty())
+        {
+            let provider = provider.clone();
+            let timeout = self.first_byte_timeout;
+            tasks.push(Box::pin(async move {
+                let result = match tokio::time::timeout(
+                    timeout,
+                    catalog::discover_provider(self.client(), &provider),
+                )
+                .await
+                {
+                    Ok(res) => res,
+                    Err(_) => Err(AppError::Gateway(format!(
+                        "Provider '{}' directory timed out after {}ms",
+                        provider.id,
+                        timeout.as_millis()
+                    ))),
+                };
+                (Some(provider.id), result)
+            }));
+        }
+        if tasks.is_empty() {
+            return self
+                .directory(config, true)
+                .await
+                .map(|models| models.to_vec());
+        }
+        let mut models = Vec::new();
+        let mut first_error = None;
+        for (source, result) in join_all(tasks).await {
+            match result {
+                Ok(mut fetched) => models.append(&mut fetched),
+                Err(error) => {
+                    tracing::warn!(
+                        code = error.code(),
+                        source = source.as_deref().unwrap_or("noexp"),
+                        "Model directory source failed"
+                    );
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        if models.is_empty() {
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+        }
+        Ok(models)
     }
 }
 

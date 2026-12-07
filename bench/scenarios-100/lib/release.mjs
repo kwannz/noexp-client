@@ -10,8 +10,8 @@ import { repo } from "../../app-eval/fixture.mjs";
 import { record } from "./execution.mjs";
 export async function packages(ctx) {
   const manifest = await loadManifest(repo);
-  assert.equal(manifest.version, "1.7.0");
-  await verifyFile(process.env.NOEXP_PI_BIN, manifest.assets[`${process.platform}-${process.arch}`].binarySha256, "host pi v1.7.0");
+  assert.equal(manifest.version, "1.8.0");
+  await verifyFile(process.env.NOEXP_PI_BIN, manifest.assets[`${process.platform}-${process.arch}`].binarySha256, "host pi v1.8.0");
   const results = [];
   for (const target of ["macos-arm64", "macos-x64", "linux-x64", "linux-arm64", "windows-x64"]) {
     const dir = path.join(repo, "dist-release", target);

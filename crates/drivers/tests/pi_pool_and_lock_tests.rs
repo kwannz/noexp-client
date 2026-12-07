@@ -1,6 +1,6 @@
-//! 职责：验证会话级文件锁串行化（`SessionFileLock`）、`PiProcessPool` `<= 4` 硬上限 + LRU 驱逐 + FIFO 背压 + RSS 回收，以及本地真实 `pi` v1.7.0 `--mode rpc` 端到端冒烟测试。
+//! 职责：验证会话级文件锁串行化（`SessionFileLock`）、`PiProcessPool` `<= 4` 硬上限 + LRU 驱逐 + FIFO 背压 + RSS 回收，以及本地真实 `pi` v1.8.0 `--mode rpc` 端到端冒烟测试。
 //! 边界与依赖：位于 `crates/drivers/tests`，连接真实子进程与真实本地回环 HTTP 套接字（零 mock）。
-//! 核心不变量/约束：并发存活进程数恒 `<= 4`；同一 JSONL 会话锁跨协程与跨 OS 进程互斥（`PI-007`）；真实 `pi` v1.7.0 二进制通过嵌入清单 SHA-256 与 Seatbelt 沙箱双重校验。
+//! 核心不变量/约束：并发存活进程数恒 `<= 4`；同一 JSONL 会话锁跨协程与跨 OS 进程互斥（`PI-007`）；真实 `pi` v1.8.0 二进制通过嵌入清单 SHA-256 与 Seatbelt 沙箱双重校验。
 
 #![cfg(unix)]
 
@@ -364,12 +364,11 @@ while True:
 
 #[cfg(target_os = "macos")]
 fn locate_local_real_pi_binary() -> Option<PathBuf> {
+    let manifest_rel = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../third_party/pi/dist/darwin-arm64/package/pi");
     let candidates = [
-        PathBuf::from(
-            "/Users/leon/Desktop/noexp-client-src-2026-12-03/.claude/worktrees/pi-core/third_party/pi/dist/darwin-arm64/package/pi",
-        ),
-        PathBuf::from(".claude/worktrees/pi-core/third_party/pi/dist/darwin-arm64/package/pi"),
         PathBuf::from("third_party/pi/dist/darwin-arm64/package/pi"),
+        manifest_rel,
     ];
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -570,9 +569,9 @@ export default function (pi: any) {
     let lease = pool
         .acquire("real-smoke", spec, Some(bridge))
         .await
-        .expect("spawn verified real pi v1.7.0");
+        .expect("spawn verified real pi v1.8.0");
     assert!(lease.process().is_sandboxed());
-    assert_eq!(lease.process().verified_binary().version, "1.7.0");
+    assert_eq!(lease.process().verified_binary().version, "1.8.0");
 
     lease
         .process()

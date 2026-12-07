@@ -77,6 +77,7 @@ impl Session {
                         run_id: Some(run_id),
                         content: text,
                         queued_message_id: None,
+                        delivery_mode: Some(kernel::PiQueueDeliveryMode::Steer),
                     })
                     .await?;
                 Ok(())

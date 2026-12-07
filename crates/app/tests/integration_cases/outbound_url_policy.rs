@@ -24,9 +24,15 @@ async fn refused(ctx: &AppContext, base: &GlobalConfig, target: &str) -> AppErro
     let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
     let mut draft = base.clone();
     draft.gateway_base_url = target.to_owned();
-    ctx.dispatch(Command::TestGatewayConnection { config: draft }, sink)
-        .await
-        .expect_err(&format!("D8a must refuse draft gateway {target}"))
+    ctx.dispatch(
+        Command::TestGatewayConnection {
+            config: draft,
+            provider_id: None,
+        },
+        sink,
+    )
+    .await
+    .expect_err(&format!("D8a must refuse draft gateway {target}"))
 }
 
 #[test]
@@ -123,7 +129,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
         let mut control_draft = base_draft.clone();
         control_draft.gateway_base_url = DEFAULT_GATEWAY_URL.to_string();
         let control_res = ctx
-            .dispatch(Command::TestGatewayConnection { config: control_draft.clone() }, Arc::clone(&sink))
+            .dispatch(Command::TestGatewayConnection { config: control_draft.clone(), provider_id: None }, Arc::clone(&sink))
             .await
             .expect("D8a control with the NOEXP gateway must succeed");
         assert_eq!(control_res[0]["id"], DEFAULT_MODEL_ID, "control must report the directory model: {control_res}");
@@ -132,7 +138,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
 
         // D8b: the gateway answers HTTP 500 with a marker in its body.
         let err = ctx
-            .dispatch(Command::TestGatewayConnection { config: control_draft }, Arc::clone(&sink))
+            .dispatch(Command::TestGatewayConnection { config: control_draft, provider_id: None }, Arc::clone(&sink))
             .await
             .expect_err("D8b HTTP 500 must return error");
         assert_eq!(gw_hits(), 2, "D8b request must reach the gateway once");

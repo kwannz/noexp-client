@@ -293,7 +293,7 @@ impl SqliteStore {
             if let Some(ref pid) = parent_id {
                 recompute_ancestor_progress(c, pid, &now)?;
             }
-            if let Some(ref old_pid) = old_parent_id.as_ref().filter(|_| old_parent_id != parent_id) {
+            if let Some(old_pid) = old_parent_id.as_ref().filter(|_| old_parent_id != parent_id) {
                 recompute_ancestor_progress(c, old_pid, &now)?;
             }
             WORK_TASK_REPO.get(c, &id)

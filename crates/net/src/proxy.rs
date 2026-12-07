@@ -530,6 +530,7 @@ mod tests {
         std::env::remove_var("HTTPS_PROXY");
         assert_eq!(resolve(&target), None);
 
+        crate::ensure_rustls_provider();
         let _client = reqwest::Client::builder()
             .proxy(for_reqwest())
             .build()

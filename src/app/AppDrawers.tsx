@@ -11,7 +11,7 @@ import { formatShortcut } from "@/ui/platform";
 import { DrawerBackdrop } from "@/ui/primitives";
 import type { CommandPaletteAction } from "@/ui/useCommandList";
 import { ErrorToast } from "@/app/ErrorToast";
-import { inspectRun, reportErrorView } from "@/app/diagnosticsRouting";
+import { inspectRun, quickReportErrorView, reportErrorView } from "@/app/diagnosticsRouting";
 import { useShellStore } from "@/app/shellStore";
 import {
   DRAWER_TOOLS,
@@ -39,6 +39,7 @@ export function AppDrawers() {
   const toast = useShellStore((s) => s.toast);
   const dismissToast = useShellStore((s) => s.dismissToast);
   const services = useToolServices();
+  const accountEmail = services.account?.summary?.email?.trim() || null;
   const desktopAvailable = isTauriRuntime();
 
   const quickActions = useMemo<CommandPaletteAction[]>(() => {
@@ -95,6 +96,7 @@ export function AppDrawers() {
         onDismiss={dismissToast}
         onInspectRun={inspectRun}
         onReportIssue={reportErrorView}
+        onQuickReport={(view) => { void quickReportErrorView(view, { accountEmail }); }}
         onOpenSettings={openSettingsForGateway}
       />
     </>

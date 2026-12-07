@@ -22,6 +22,12 @@ CREATE TABLE pi_turn_checkpoints (conversation_id TEXT NOT NULL REFERENCES conve
 CREATE TABLE pi_history_heads (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT, entry_id TEXT);
 ";
 
+const PROVIDERS_DDL: &str = "
+CREATE TABLE model_providers (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, base_url TEXT NOT NULL, api_kind TEXT NOT NULL DEFAULT 'openai_completions' CHECK (api_kind IN ('openai_completions','openai_responses')), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), has_api_key INTEGER NOT NULL DEFAULT 0 CHECK (has_api_key IN (0,1)), updated_at TEXT NOT NULL);
+CREATE TABLE provider_catalog_cache (provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE, model_id TEXT NOT NULL, spec_json TEXT NOT NULL, synced_at TEXT NOT NULL, PRIMARY KEY (provider_id, model_id));
+CREATE INDEX idx_provider_catalog_cache_provider ON provider_catalog_cache(provider_id, synced_at DESC);
+";
+
 pub const BASELINE_SCHEMA_VERSION: u32 = 1;
 
 const BASELINE_DDL: &str = "
@@ -223,7 +229,8 @@ pub(crate) fn is_empty_database(conn: &Connection) -> AppResult<bool> {
 
 fn install_baseline_ddl(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(BASELINE_DDL)?;
-    conn.execute_batch(HISTORY_DDL)
+    conn.execute_batch(HISTORY_DDL)?;
+    conn.execute_batch(PROVIDERS_DDL)
 }
 
 pub(crate) fn apply_baseline(conn: &mut Connection) -> AppResult<()> {
@@ -253,7 +260,7 @@ pub(crate) fn ensure_canonical_in_place(conn: &mut Connection) -> AppResult<()> 
         SchemaFingerprint::canonical(),
         SchemaFingerprint::compute(conn)?,
     );
-    if actual != *expected && upgrade_history_schema(conn, &actual)? {
+    if actual != *expected && upgrade_known_schema(conn, &actual)? {
         actual = SchemaFingerprint::compute(conn)?;
     }
     if actual != *expected || !recorded_baseline_matches(conn, expected)? {
@@ -274,7 +281,7 @@ pub(crate) fn open_or_archive_canonical(
     }
     let expected = SchemaFingerprint::canonical().clone();
     let mut actual = SchemaFingerprint::compute(&conn)?;
-    if actual != expected && upgrade_history_schema(&mut conn, &actual)? {
+    if actual != expected && upgrade_known_schema(&mut conn, &actual)? {
         actual = SchemaFingerprint::compute(&conn)?;
     }
     if actual == expected && recorded_baseline_matches(&conn, &expected)? {
@@ -474,17 +481,35 @@ pub(crate) fn table_has_column(
     .any(|c| c == column_name))
 }
 
-// Upgrade only the exact previously shipped schema; arbitrary drift still follows the
+// Upgrade only the exact previously shipped schemas; arbitrary drift still follows the
 // existing archive path. The new tables and fingerprint are one atomic transaction.
-fn upgrade_history_schema(conn: &mut Connection, actual: &SchemaFingerprint) -> AppResult<bool> {
-    let previous = Connection::open_in_memory().db()?;
-    previous.execute_batch(BASELINE_DDL).db()?;
-    let fingerprint = SchemaFingerprint::compute(&previous)?;
-    if *actual != fingerprint || !recorded_baseline_matches(conn, &fingerprint)? {
+fn upgrade_known_schema(conn: &mut Connection, actual: &SchemaFingerprint) -> AppResult<bool> {
+    let baseline = Connection::open_in_memory().db()?;
+    baseline.execute_batch(BASELINE_DDL).db()?;
+    let baseline_fp = SchemaFingerprint::compute(&baseline)?;
+    drop(baseline);
+
+    let baseline_history = Connection::open_in_memory().db()?;
+    baseline_history.execute_batch(BASELINE_DDL).db()?;
+    baseline_history.execute_batch(HISTORY_DDL).db()?;
+    let history_fp = SchemaFingerprint::compute(&baseline_history)?;
+    drop(baseline_history);
+
+    let (previous_fp, applies_history) = if *actual == baseline_fp {
+        (&baseline_fp, true)
+    } else if *actual == history_fp {
+        (&history_fp, false)
+    } else {
+        return Ok(false);
+    };
+    if !recorded_baseline_matches(conn, previous_fp)? {
         return Ok(false);
     }
     let tx = conn.transaction().db()?;
-    tx.execute_batch(HISTORY_DDL).db()?;
+    if applies_history {
+        tx.execute_batch(HISTORY_DDL).db()?;
+    }
+    tx.execute_batch(PROVIDERS_DDL).db()?;
     tx.execute(
         "UPDATE schema_baseline SET fingerprint = ?1 WHERE id = 1",
         [SchemaFingerprint::canonical().as_str()],

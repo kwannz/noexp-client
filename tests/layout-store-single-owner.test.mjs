@@ -24,8 +24,8 @@ test("[2.4] useLayoutStore enforces mutually-exclusive activeDrawer & modelPalet
   assert.equal(useLayoutStore.getState().activeDrawer, null);
   assert.equal(useLayoutStore.getState().modelPaletteOpen, false);
 
-  useLayoutStore.getState().openDrawer("diagnostics");
-  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
+  useLayoutStore.getState().openDrawer("feedback");
+  assert.equal(useLayoutStore.getState().activeDrawer, "feedback");
 
   // Switching drawers replaces the active drawer cleanly (never two open at once)
   useLayoutStore.getState().openDrawer("tasks");
@@ -132,20 +132,25 @@ test("[2.4] getActiveRunIdForConversation reads directly from useRunStore withou
   assert.equal(getActiveRunIdForConversation("conv-1"), null);
 });
 
-test("[2.7] consolidated Diagnostics & Tasks hub tabs switch inside single activeDrawer without separate drawers", async () => {
+test("[2.7] feedback, Settings Developer and the sidebar side share the single layout store", async () => {
   const { useLayoutStore } = await loadTsModule(
     "src/core/layoutStore.ts",
     "layoutStore27.mjs",
   );
 
   useLayoutStore.getState().closeAllOverlays();
-  useLayoutStore.getState().openDiagnosticsTab("monitor");
-  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
+  useLayoutStore.getState().openDrawer("feedback");
+  assert.equal(useLayoutStore.getState().activeDrawer, "feedback");
+
+  useLayoutStore.getState().openSettingsSection("developer", "monitor");
+  assert.equal(useLayoutStore.getState().activeDrawer, "settings");
+  assert.equal(useLayoutStore.getState().settingsSection, "developer");
   assert.equal(useLayoutStore.getState().diagnosticsTab, "monitor");
 
-  useLayoutStore.getState().openDiagnosticsTab("feedback");
-  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
-  assert.equal(useLayoutStore.getState().diagnosticsTab, "feedback");
+  useLayoutStore.getState().setSidebarSide("right");
+  assert.equal(useLayoutStore.getState().layout.sidebar.side, "right");
+  useLayoutStore.getState().setSidebarSide("left");
+  assert.equal(useLayoutStore.getState().layout.sidebar.side, "left");
 
   useLayoutStore.getState().openTasksTab("workflows");
   assert.equal(useLayoutStore.getState().activeDrawer, "tasks");

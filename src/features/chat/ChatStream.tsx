@@ -37,6 +37,7 @@ interface ChatStreamProps {
   activePreset: Skill | null;
   streamingMessageId: string | null;
   harnessPhase: RunPhase;
+  phaseDetail?: string | null;
   hasApiKey: boolean;
   gatewayLabel?: string;
   scrollSignal: number;
@@ -71,7 +72,7 @@ const STARTER_CARDS: Array<{ icon: typeof Box; badgeKey: TranslationKey; titleKe
 
 export function ChatStream({
   emptyView, conversationId, activePath, nodes, activePreset, streamingMessageId,
-  harnessPhase, hasApiKey, gatewayLabel, scrollSignal, onOpenSettings, onSwitchBranch,
+  harnessPhase, phaseDetail = null, hasApiKey, gatewayLabel, scrollSignal, onOpenSettings, onSwitchBranch,
   onRetryWithModel, onForkFromMessage, onReturnToParent, contextEndMessageId, onToggleMute, onDeleteMessage,
   onPreviewArtifact, onQuickPrompt, interruptedRuns, onContinueInterruptedRun, groundingWarningsByMessage, workflowPlanSlot,
   turnError = null, purchaseUrl = null, onDismissTurnError, onRecoverySignIn, onRetryTurn,
@@ -191,6 +192,9 @@ export function ChatStream({
     void ipc.getRunTrace({ conversationId, limit: 200 })
       .then((events) => { if (active) setTraceDelegateCards(extractDelegateCardsFromTraceEvents(events)); })
       .catch((err) => logWarn("chat", "load_delegated_sub_run_trace_failed", err));
+    void ipc.listConversationToolCalls(conversationId)
+      .then((items) => { if (active) useChatStore.getState().setPersistedToolCalls(conversationId, items); })
+      .catch((err) => logWarn("chat", "load_persisted_tool_calls_failed", err));
     return () => { active = false; };
   }, [conversationId, streamingMessageId, activePath.length]);
 
@@ -447,6 +451,7 @@ export function ChatStream({
                     hasSiblings={parent !== null && siblings.length > 1}
                     branchDir={parent ? branchDirByParent[parent.id] : undefined}
                     isStreamingThis={isStreamingThis} harnessPhase={effectivePhase}
+                    phaseDetail={isStreamingThis ? phaseDetail : null}
                     highlighted={highlightedMessageId === msg.id} locatableMessageIds={locatableMessageIds}
                     interruptedRun={interruptedByMessage[msg.id] ?? null}
                     onContinueInterruptedRun={onContinueInterruptedRun ? handleContinueInterruptedRun : undefined}

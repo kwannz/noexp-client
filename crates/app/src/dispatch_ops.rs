@@ -410,7 +410,7 @@ impl AppContext {
                 || job
                     .next_run_at
                     .as_deref()
-                    .map_or(true, |s| s.trim().is_empty())
+                    .is_none_or(|s| s.trim().is_empty())
             {
                 job.next_run_at = computed_next;
             }

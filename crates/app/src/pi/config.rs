@@ -2,7 +2,7 @@
 //! 边界与依赖：位于 `crates/app/src/pi`，依赖 `drivers::pi`、`store::SqliteStore` 与 `kernel`，绝不读取未信任工作区 `.pi/mcp.json`。
 //! 核心不变量/约束：`defaultProjectTrust` 恒锁定 `"never"`；按模型集合与指令全量内容寻址隔离 `agent_profiles/<fp>`；`NOEXP_PI_BIN` 未设时强制校验打包侧车 SHA-256。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,12 +14,12 @@ use drivers::pi::{
 use kernel::{
     format_mcp_tool_name, sanitize_mcp_identifier, AppError, AppResult, ErrorClass, GlobalConfig,
     PermissionMode, PluginRecord, PluginStatus, ReasoningEffort, SandboxAvailability, Skill,
-    DEFAULT_MODEL_ID,
 };
 use serde_json::{json, Value};
 use store::SqliteStore;
 
 pub const PI_PROVIDER_ID: &str = "noexp";
+pub(crate) use super::profile_models::pi_provider_key;
 
 #[derive(Debug, Clone)]
 pub struct PiRuntimePaths {
@@ -83,10 +83,10 @@ fn compile_time_repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn resource_roots(
+fn resource_roots_with_installed(
     executable: Option<&Path>,
     app_dir: Option<&Path>,
-    installed: &Path,
+    installed: &[&Path],
     source: &Path,
     cwd: Option<&Path>,
 ) -> Vec<PathBuf> {
@@ -100,8 +100,11 @@ fn resource_roots(
     }
     if let Some(app_dir) = app_dir {
         roots.push(app_dir.join("usr/lib/noexp"));
+        roots.push(app_dir.join("usr/lib/noexp-gray"));
     }
-    roots.push(installed.to_path_buf());
+    for dir in installed {
+        roots.push(dir.to_path_buf());
+    }
     roots.push(source.to_path_buf());
     if let Some(cwd) = cwd {
         roots.push(cwd.to_path_buf());
@@ -109,13 +112,36 @@ fn resource_roots(
     roots
 }
 
-fn runtime_resource_roots() -> Vec<PathBuf> {
+fn resource_roots(
+    executable: Option<&Path>,
+    app_dir: Option<&Path>,
+    installed: &Path,
+    source: &Path,
+    cwd: Option<&Path>,
+) -> Vec<PathBuf> {
+    resource_roots_with_installed(executable, app_dir, &[installed], source, cwd)
+}
+
+pub(super) fn runtime_resource_roots() -> Vec<PathBuf> {
     resource_roots(
         std::env::current_exe().ok().as_deref(),
         std::env::var_os("APPDIR").map(PathBuf::from).as_deref(),
         Path::new("/usr/lib/noexp"),
         &compile_time_repo_root(),
         std::env::current_dir().ok().as_deref(),
+    )
+}
+
+pub(super) fn pstack_resource_roots() -> Vec<PathBuf> {
+    resource_roots_with_installed(
+        std::env::current_exe().ok().as_deref(),
+        std::env::var_os("APPDIR").map(PathBuf::from).as_deref(),
+        &[
+            Path::new("/usr/lib/noexp"),
+            Path::new("/usr/lib/noexp-gray"),
+        ],
+        &compile_time_repo_root(),
+        None,
     )
 }
 
@@ -207,11 +233,7 @@ pub fn thinking_level_str(effort: ReasoningEffort, enable_thinking: bool) -> &'s
     }
 }
 
-fn atomic_write_json(target: &Path, value: &Value) -> AppResult<()> {
-    let bytes = serde_json::to_vec_pretty(value)?;
-    if fs::read(target).is_ok_and(|existing| existing == bytes) {
-        return Ok(());
-    }
+pub(super) fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> AppResult<()> {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let tmp = parent.join(format!(
@@ -219,9 +241,19 @@ fn atomic_write_json(target: &Path, value: &Value) -> AppResult<()> {
         target.file_name().and_then(|s| s.to_str()).unwrap_or("cfg"),
         uuid::Uuid::new_v4().simple()
     ));
-    fs::write(&tmp, &bytes)?;
-    fs::rename(&tmp, target)?;
+    if let Err(err) = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, target)) {
+        let _removed = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
     Ok(())
+}
+
+fn atomic_write_json(target: &Path, value: &Value) -> AppResult<()> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    if fs::read(target).is_ok_and(|existing| existing == bytes) {
+        return Ok(());
+    }
+    atomic_write_bytes(target, &bytes)
 }
 
 pub struct SyncedAgentProfile {
@@ -273,26 +305,21 @@ pub fn sync_managed_agent_profile(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let mut model_ids: BTreeSet<String> = BTreeSet::new();
-    model_ids.insert(DEFAULT_MODEL_ID.to_string());
-    if !config.default_model.trim().is_empty() {
-        model_ids.insert(config.default_model.trim().to_string());
-    }
-    for &extra in extra_model_ids {
-        let trimmed = extra.trim();
-        if !trimmed.is_empty() {
-            model_ids.insert(trimmed.to_string());
-        }
-    }
-
+    let profile_models = super::profile_models::build_profile_models(
+        store,
+        config,
+        proxy_base_url,
+        extra_model_ids,
+        clean_instr,
+    )?;
     let reserve_tokens = match config.compaction.reserve {
         kernel::CompactionReserve::Default => 30_000,
         kernel::CompactionReserve::Percent(p) => 2_000 * p,
         kernel::CompactionReserve::Tokens(t) => t,
     };
     let fp_material = format!(
-        "url={proxy_base_url}\ndefault={}\nmodels={model_ids:?}\nreserve={reserve_tokens}:{}\nmcp={}\ninstr={}",
-        config.default_model.trim(),
+        "v181\nurl={proxy_base_url}\n{}\nreserve={reserve_tokens}:{}\nmcp={}\ninstr={}",
+        profile_models.fingerprint,
         config.compaction.keep_recent_tokens,
         serde_json::to_string(&mcp_json)?,
         clean_instr.unwrap_or("")
@@ -305,56 +332,13 @@ pub fn sync_managed_agent_profile(
         .join(&fingerprint);
     fs::create_dir_all(&target_agent_dir)?;
 
-    let models_entries: Vec<Value> = model_ids
-        .into_iter()
-        .map(|id| {
-            let mut obj = json!({
-                "id": id,
-                "name": id,
-                "reasoning": true,
-                "thinkingLevelMap": {
-                    "minimal": "minimal",
-                    "low": "low",
-                    "medium": "medium",
-                    "high": "high",
-                    "xhigh": "xhigh",
-                    "max": "max"
-                },
-                "input": ["text", "image"],
-                "cost": { "input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0 },
-                "contextWindow": 200_000,
-                "maxTokens": 16_384
-            });
-            if let Some(instr) = clean_instr {
-                obj["samplingParams"] = json!({ "instructions": instr });
-            }
-            obj
-        })
-        .collect();
-
-    let models_json = json!({
-        "providers": {
-            PI_PROVIDER_ID: {
-                "name": "NOEXP Gateway Proxy",
-                "baseUrl": proxy_base_url,
-                "api": "openai-responses",
-                "apiKey": "closure-managed",
-                "compat": {
-                    "supportsDeveloperRole": false,
-                    "supportsStrictMode": false,
-                    "supportsMaxOutputTokens": false,
-                    "supportsLongCacheRetention": false,
-                    "supportsExplicitPromptCacheMode": false
-                },
-                "models": models_entries
-            }
-        }
-    });
     let settings_json = json!({
-        "defaultProvider": PI_PROVIDER_ID,
-        "defaultModel": config.default_model,
+        "defaultProvider": profile_models.default_provider,
+        "defaultModel": profile_models.default_model,
         "defaultThinkingLevel": "off",
         "defaultProjectTrust": "never",
+        "defaultTools": ["+grep", "+find", "+ls", "+codemode", "+tool_search"],
+        "enableSkillCommands": true,
         "transport": "sse",
         "steeringMode": "all",
         "followUpMode": "all",
@@ -368,7 +352,10 @@ pub fn sync_managed_agent_profile(
         "branchSummary": { "skipPrompt": true },
         "retry": { "enabled": false, "maxRetries": 0, "provider": { "maxRetries": 0 } }
     });
-    atomic_write_json(&target_agent_dir.join("models.json"), &models_json)?;
+    atomic_write_json(
+        &target_agent_dir.join("models.json"),
+        &profile_models.models_json,
+    )?;
     atomic_write_json(&target_agent_dir.join("settings.json"), &settings_json)?;
     atomic_write_json(&target_agent_dir.join("mcp.json"), &mcp_json)?;
 
@@ -502,13 +489,20 @@ fn build_managed_mcp_json(plugins: &[PluginRecord]) -> (Value, bool, Vec<String>
         }
         has_enabled = true;
     }
-    (json!({ "mcpServers": servers }), has_enabled, enabled_tools)
+    (
+        json!({
+            "$schema": "https://pi.dev/schemas/mcp.schema.json",
+            "mcpServers": servers
+        }),
+        has_enabled,
+        enabled_tools,
+    )
 }
 
 pub fn write_managed_skills(paths: &PiRuntimePaths, skills: &[Skill]) -> AppResult<Vec<PathBuf>> {
     let mut out = Vec::with_capacity(skills.len());
     for skill in skills {
-        let safe_id = sanitize_mcp_identifier(&skill.id);
+        let safe_id = super::system_skills::sanitize_skill_name(&skill.id);
         let dir = paths.skills_dir.join(&safe_id);
         fs::create_dir_all(&dir)?;
         let md_path = dir.join("SKILL.md");
@@ -517,14 +511,19 @@ pub fn write_managed_skills(paths: &PiRuntimePaths, skills: &[Skill]) -> AppResu
         } else {
             skill.subtitle.trim()
         };
-        fs::write(
-            &md_path,
-            format!(
-                "---\nname: {safe_id}\ndescription: {}\n---\n\n{}\n",
-                desc.replace('\n', " "),
-                skill.system_prompt.trim()
-            ),
-        )?;
+        let desc_single_line = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+        let desc_yaml = serde_json::to_string(if desc_single_line.is_empty() {
+            safe_id.as_str()
+        } else {
+            desc_single_line.as_str()
+        })?;
+        let content = format!(
+            "---\nname: {safe_id}\ndescription: {desc_yaml}\n---\n\n{}\n",
+            skill.system_prompt.trim()
+        );
+        if !fs::read(&md_path).is_ok_and(|existing| existing == content.as_bytes()) {
+            fs::write(&md_path, content.as_bytes())?;
+        }
         out.push(md_path);
     }
     Ok(out)
@@ -537,6 +536,7 @@ pub struct LaunchSpecParams<'a> {
     pub workspace_root: Option<PathBuf>,
     pub session: PiSessionTarget,
     pub mode: PermissionMode,
+    pub provider: &'a str,
     pub model_id: &'a str,
     pub thinking_level: &'a str,
     pub tools: Vec<String>,
@@ -544,6 +544,7 @@ pub struct LaunchSpecParams<'a> {
     pub system_prompt: Option<String>,
     pub append_system_prompts: Vec<String>,
     pub skills: Vec<PathBuf>,
+    pub extra_read_only_paths: Vec<PathBuf>,
     pub enable_builtin_mcp: bool,
     pub proxy_port: Option<u16>,
     pub proxy_uds_path: Option<PathBuf>,
@@ -560,6 +561,27 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
             .parent()
             .map_or_else(|| bundled_extension.clone(), Path::to_path_buf),
     );
+    for ro in params.extra_read_only_paths {
+        if !read_only_paths.contains(&ro) {
+            read_only_paths.push(ro);
+        }
+    }
+    for skill_entry in &params.skills {
+        let dir_opt = if skill_entry.is_dir() {
+            Some(skill_entry.as_path())
+        } else {
+            skill_entry.parent()
+        };
+        if let Some(dir) = dir_opt {
+            let dir_buf = dir.to_path_buf();
+            let covered = read_only_paths
+                .iter()
+                .any(|existing| existing.is_dir() && dir_buf.starts_with(existing));
+            if !covered && !read_only_paths.contains(&dir_buf) {
+                read_only_paths.push(dir_buf);
+            }
+        }
+    }
 
     let mut spec = PiLaunchSpec::new(bundled_extension, params.cwd);
     spec.explicit_binary = explicit_binary;
@@ -608,11 +630,17 @@ pub fn build_launch_spec(params: LaunchSpecParams<'_>) -> AppResult<PiLaunchSpec
     }
     spec.agent_dir = Some(effective_agent_dir.clone());
     spec.skills = params.skills;
-    spec.provider = Some(PI_PROVIDER_ID.to_string());
+    spec.provider = Some(params.provider.to_string());
     spec.model = Some(params.model_id.to_string());
     spec.thinking_level = Some(params.thinking_level.to_string());
     spec.tools = if params.tools.is_empty() {
-        vec!["+grep".to_string(), "+find".to_string(), "+ls".to_string()]
+        vec![
+            "+grep".to_string(),
+            "+find".to_string(),
+            "+ls".to_string(),
+            "+codemode".to_string(),
+            "+tool_search".to_string(),
+        ]
     } else {
         params.tools
     };
@@ -683,13 +711,15 @@ mod tests {
                     workspace_root: has_ws.then_some(ws_dir),
                     session: PiSessionTarget::Ephemeral,
                     mode,
-                    model_id: DEFAULT_MODEL_ID,
+                    provider: PI_PROVIDER_ID,
+                    model_id: kernel::DEFAULT_MODEL_ID,
                     thinking_level: "off",
                     tools: Vec::new(),
                     exclude_tools: Vec::new(),
                     system_prompt: None,
                     append_system_prompts: Vec::new(),
                     skills: Vec::new(),
+                    extra_read_only_paths: Vec::new(),
                     enable_builtin_mcp: enable_mcp,
                     proxy_port: Some(proxy_port),
                     proxy_uds_path: Some(uds_sock.clone()),
@@ -796,5 +826,94 @@ mod tests {
             data,
             Some(home)
         ));
+    }
+
+    #[test]
+    fn build_launch_spec_uses_noexp_p_provider_and_upstream_model() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let paths = PiRuntimePaths::from_data_dir(&tmp.path().join("data"));
+        let spec = build_launch_spec(LaunchSpecParams {
+            paths: &paths,
+            agent_dir_override: None,
+            cwd: paths.scratch_workspace_dir.clone(),
+            workspace_root: None,
+            session: PiSessionTarget::Ephemeral,
+            mode: PermissionMode::Yolo,
+            provider: "noexp-p-deepseek",
+            model_id: "deepseek-chat",
+            thinking_level: "off",
+            tools: Vec::new(),
+            exclude_tools: Vec::new(),
+            system_prompt: None,
+            append_system_prompts: Vec::new(),
+            skills: Vec::new(),
+            extra_read_only_paths: Vec::new(),
+            enable_builtin_mcp: false,
+            proxy_port: None,
+            proxy_uds_path: None,
+        })
+        .expect("launch spec");
+        assert_eq!(spec.provider.as_deref(), Some("noexp-p-deepseek"));
+        assert_eq!(spec.model.as_deref(), Some("deepseek-chat"));
+    }
+
+    #[test]
+    fn managed_profile_writes_provider_grouped_models_json() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let paths = PiRuntimePaths::from_data_dir(&tmp.path().join("data"));
+        let store = SqliteStore::open_in_memory().expect("store");
+        let provider = kernel::ModelProviderConfig {
+            id: "deepseek".into(),
+            name: "DeepSeek".into(),
+            base_url: kernel::DEFAULT_DEEPSEEK_BASE_URL.into(),
+            api_kind: kernel::ProviderApiKind::OpenAiCompletions,
+            enabled: true,
+            api_key: String::new(),
+            has_api_key: false,
+        };
+        crate::pi::credentials::seed_provider_for_tests(&store, &provider).expect("provider");
+        store
+            .save_provider_catalog_cache(
+                "deepseek",
+                &[kernel::ModelSpec {
+                    id: "deepseek/deepseek-chat".into(),
+                    name: "deepseek-chat".into(),
+                    provider: "DeepSeek".into(),
+                    provider_id: "deepseek".into(),
+                    context_window: Some(128_000),
+                    kind: kernel::ModelKind::Chat,
+                    is_estimated: false,
+                    supported_efforts: Vec::new(),
+                    default_effort: None,
+                    unsupported_efforts: Vec::new(),
+                }],
+            )
+            .expect("catalog");
+        let mut config = GlobalConfig::default();
+        config.providers = vec![provider];
+        config.default_model = "deepseek/deepseek-chat".into();
+        let profile = sync_managed_agent_profile(
+            &paths,
+            &store,
+            &config,
+            "http://127.0.0.1:4242/v1",
+            &["deepseek/deepseek-chat"],
+            None,
+        )
+        .expect("profile");
+        let raw = fs::read_to_string(profile.agent_dir.join("models.json")).expect("models.json");
+        let models: Value = serde_json::from_str(&raw).expect("models json");
+        assert!(models["providers"].get("deepseek").is_none());
+        let deepseek = &models["providers"]["noexp-p-deepseek"];
+        assert_eq!(deepseek["api"], "openai-responses");
+        assert_eq!(deepseek["apiKey"], "closure-managed");
+        assert_eq!(deepseek["baseUrl"], "http://127.0.0.1:4242/v1");
+        assert_eq!(deepseek["models"][0]["id"], "deepseek-chat");
+        let settings: Value = serde_json::from_str(
+            &fs::read_to_string(profile.agent_dir.join("settings.json")).expect("settings"),
+        )
+        .expect("settings json");
+        assert_eq!(settings["defaultProvider"], "noexp-p-deepseek");
+        assert_eq!(settings["defaultModel"], "deepseek-chat");
     }
 }

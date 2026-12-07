@@ -461,7 +461,7 @@ export async function runM5M6R9(ctx) {
         updatedAt: "",
       },
     });
-    const managedSkillPath = path.join(dataDir, "pi", "skills", "bench_audit", "SKILL.md");
+    const managedSkillPath = path.join(dataDir, "pi", "skills", "bench-audit", "SKILL.md");
 
     const convR9 = await client.command("create_conversation", {
       title: "R9 Unified SKILL.md",
@@ -537,7 +537,7 @@ export async function runM5M6R9(ctx) {
 
     const r9IndexOnly =
       r9SystemPrompt.includes("<available_skills>") &&
-      r9SystemPrompt.includes("bench_audit") &&
+      r9SystemPrompt.includes("bench-audit") &&
       r9SystemPrompt.includes("Audit workspace configs on demand") &&
       !r9SystemPrompt.includes("R9_BENCH_SECRET_BODY_V1") &&
       !r9InitialAllText.includes("R9_BENCH_SECRET_BODY_V1");

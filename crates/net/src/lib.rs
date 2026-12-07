@@ -4,6 +4,7 @@
 
 pub mod account;
 pub mod catalog;
+pub mod chat_completions;
 mod gateway_refusal;
 pub mod images;
 mod outbound;
@@ -30,12 +31,11 @@ pub use sse::{
 /// Installs the shared `ring` rustls provider once before constructing any `reqwest` 0.13 client
 /// with `rustls-no-provider`, matching `tauri-plugin-updater` without pulling in `aws-lc-rs`.
 pub(crate) fn ensure_rustls_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        if rustls::crypto::ring::default_provider()
+    if rustls::crypto::CryptoProvider::get_default().is_none()
+        && rustls::crypto::ring::default_provider()
             .install_default()
             .is_err()
-        {
-            tracing::debug!("rustls default CryptoProvider was already installed concurrently");
-        }
+    {
+        tracing::debug!("rustls default CryptoProvider was already installed concurrently");
     }
 }

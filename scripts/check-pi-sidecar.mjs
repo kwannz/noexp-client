@@ -1,7 +1,7 @@
 /**
- * 职责：静态检查 #22（PI-CORE-01 / ADR-018），离线验证 `third_party/pi/` 固定版本清单、许可证、说明文档与任何本地已解压侧车的哈希完整性。
- * 边界与依赖：复用 `scripts/pi-sidecar.mjs` 的常量与流式 SHA-256 函数，被 `scripts/check.mjs` 并行调用，零网络访问。
- * 核心不变量/约束：不要求全新工作树已解压 `third_party/pi/dist/`（完全离线可通过）；`darwin-arm64` 必须固定 `binarySha256`；一旦存在本地安装记录或缓存归档则严格校验 SHA-256。
+ * 职责：静态检查 #24（PI-CORE-01 / ADR-018），离线验证 `third_party/pi/` 固定版本清单与 `third_party/pstack/` 内置技能包的哈希与安全完整性。
+ * 边界与依赖：复用 `scripts/pi-sidecar.mjs` 与 `scripts/sync-pstack-skills.mjs`，被 `scripts/check.mjs` 并行调用，零网络访问。
+ * 核心不变量/约束：不要求全新工作树已解压 `third_party/pi/dist/`（完全离线可通过）；`darwin-arm64` 必须固定 `binarySha256`；主仓库同时强制校验 `third_party/pstack/` 整树 SHA-256、UI 禁用词与安全扫描。
  */
 
 import { readFile, stat } from "node:fs/promises";
@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { PLATFORMS, checkInstalled, installedSidecar, sha256Of } from "./pi-sidecar.mjs";
+import { verifyPstackBundle } from "./sync-pstack-skills.mjs";
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
@@ -27,29 +28,11 @@ async function readJson(file) {
   return JSON.parse(await readFile(file, "utf8"));
 }
 
-export async function checkPiSidecar(rootDir) {
-  const findings = [];
-  const add = (file, line, message) => findings.push({ rule: "pi-sidecar", file, line, message });
+async function checkPiDir(rootDir, add) {
   const manifestFile = path.join(rootDir, "third_party/pi/manifest.json");
-  const isRepositoryRoot = path.resolve(rootDir) === REPOSITORY_ROOT;
-
-  // Partial trees used by synthetic check unit tests have no sidecar directory at all.
-  if (!(await exists(path.join(rootDir, "third_party/pi")))) {
-    if (!isRepositoryRoot) {
-      return {
-        status: "reserved",
-        severity: "error",
-        findings,
-        note: "third_party/pi is not part of this tree",
-      };
-    }
+  if (!(await exists(path.join(rootDir, "third_party/pi"))) || !(await exists(manifestFile))) {
     add("third_party/pi/manifest.json", 1, "missing; the client needs a pinned pi release");
-    return { status: "active", severity: "error", findings };
-  }
-
-  if (!(await exists(manifestFile))) {
-    add("third_party/pi/manifest.json", 1, "missing; the client needs a pinned pi release");
-    return { status: "active", severity: "error", findings };
+    return;
   }
 
   let manifest;
@@ -57,7 +40,7 @@ export async function checkPiSidecar(rootDir) {
     manifest = await readJson(manifestFile);
   } catch (error) {
     add("third_party/pi/manifest.json", 1, `cannot read: ${error.message}`);
-    return { status: "active", severity: "error", findings };
+    return;
   }
 
   if (manifest.schemaVersion !== 1) add("third_party/pi/manifest.json", 1, "schemaVersion must be 1");
@@ -194,6 +177,29 @@ export async function checkPiSidecar(rootDir) {
     if (actual !== source.sha256) {
       add("third_party/pi/.cache", 1, `cached source archive SHA-256 mismatch: ${actual}`);
     }
+  }
+}
+
+export async function checkPiSidecar(rootDir) {
+  const findings = [];
+  const add = (file, line, message) => findings.push({ rule: "pi-sidecar", file, line, message });
+  const isRepositoryRoot = path.resolve(rootDir) === REPOSITORY_ROOT;
+  const hasPi = await exists(path.join(rootDir, "third_party/pi"));
+  const hasPstack = await exists(path.join(rootDir, "third_party/pstack"));
+
+  if (!isRepositoryRoot && !hasPi && !hasPstack) {
+    return {
+      status: "reserved",
+      severity: "error",
+      findings,
+      note: "third_party/pi and third_party/pstack are not part of this tree",
+    };
+  }
+
+  if (isRepositoryRoot || hasPi) await checkPiDir(rootDir, add);
+  if (isRepositoryRoot || hasPstack) {
+    const pstack = await verifyPstackBundle(rootDir);
+    for (const finding of pstack.findings) add(finding.file, 1, finding.message);
   }
 
   return { status: "active", severity: "error", findings };

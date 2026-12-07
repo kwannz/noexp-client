@@ -575,6 +575,9 @@ async fn execute_delegated_sub_run_inner(
         }
     };
 
+    let mut total_input: u64 = 0;
+    let mut total_output: u64 = 0;
+    let mut total_cached: u64 = 0;
     for rework in 0..=1_u32 {
         rework_attempts = rework;
         let wid = if rework == 0 {
@@ -606,6 +609,15 @@ async fn execute_delegated_sub_run_inner(
                 }
             };
 
+        total_input = total_input.saturating_add(u64::from(
+            worker_out.reported_usage.prompt_tokens.unwrap_or(0),
+        ));
+        total_output = total_output.saturating_add(u64::from(
+            worker_out.reported_usage.completion_tokens.unwrap_or(0),
+        ));
+        total_cached = total_cached.saturating_add(u64::from(
+            worker_out.reported_usage.cached_tokens.unwrap_or(0),
+        ));
         bash_exit_codes = worker_out.bash_exit_codes;
         let (rep_st, parsed_conc, parsed_ev) =
             parse_structured_conclusion_with_evidence(&worker_out.content);
@@ -653,7 +665,15 @@ async fn execute_delegated_sub_run_inner(
         )
         .await
         {
-            Ok(GuardedSubTurn::Completed(out)) => out,
+            Ok(GuardedSubTurn::Completed(out)) => {
+                total_input = total_input
+                    .saturating_add(u64::from(out.reported_usage.prompt_tokens.unwrap_or(0)));
+                total_output = total_output
+                    .saturating_add(u64::from(out.reported_usage.completion_tokens.unwrap_or(0)));
+                total_cached = total_cached
+                    .saturating_add(u64::from(out.reported_usage.cached_tokens.unwrap_or(0)));
+                out
+            }
             Ok(GuardedSubTurn::Cancelled(_)) => {
                 sub_guard.cancel();
                 return Ok(cancelled_delegate_json(
@@ -744,12 +764,21 @@ async fn execute_delegated_sub_run_inner(
         "sub_run_end",
         &format!("status={final_status} verified={verified}"),
     );
-    Ok(json!({
+    let mut out = json!({
         "status": final_status, "role": spec.role, "summary": conclusion, "conclusion": conclusion,
         "evidence": evidence_ids, "childRunId": sub_run_id, "reworkAttempts": rework_attempts,
         "verified": verified, "verificationFeedback": verifier_summary,
         "verifierSummary": verifier_summary, "bashExitCodes": bash_exit_codes,
-    }))
+    });
+    if total_input > 0 || total_output > 0 {
+        out["usage"] = json!({
+            "model": spec.model_id,
+            "inputTokens": total_input,
+            "outputTokens": total_output,
+            "cachedTokens": total_cached,
+        });
+    }
+    Ok(out)
 }
 
 impl PiRuntime {

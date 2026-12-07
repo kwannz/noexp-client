@@ -15,11 +15,12 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 use ts_rs::TS;
 
 use crate::events::GatewayReportedUsage;
 use crate::secret::Secret;
-use crate::types::{Attachment, GatewayTransport, MessageRole, TokenUsage};
+use crate::types::{Attachment, GatewayTransport, MessageNode, MessageRole, TokenUsage};
 
 /// Response returned immediately when an asynchronous conversation run is accepted and spawned.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -32,10 +33,80 @@ pub struct RunStartedResponse {
     pub assistant_message_id: String,
 }
 
+/// Delivery timing for mid-run message injection (`pi` RPC `steer` vs `follow_up`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PiQueueDeliveryMode {
+    #[default]
+    Steer,
+    FollowUp,
+}
+
+/// Result of clearing queued messages (`Alt+Up` / `Escape` dequeue back to editor).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearRunQueueResult {
+    pub conversation_id: String,
+    pub restored_messages: Vec<String>,
+    pub removed_count: u32,
+}
+
+/// Persisted tool invocation paired with its output for historical chat tool cards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedToolCall {
+    pub call_id: String,
+    pub message_id: String,
+    pub turn: u32,
+    pub tool_name: String,
+    pub arguments: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+}
+
+/// Result of `!cmd` / `!!cmd` direct workspace bash execution appended to a conversation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PiUserBashResult {
+    pub exec_id: String,
+    pub command: String,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    #[ts(type = "number")]
+    pub duration_ms: u64,
+    pub timed_out: bool,
+    pub excluded_from_context: bool,
+    pub message_node: MessageNode,
+}
+
+/// Result of exporting a conversation session via `pi` `export_html` RPC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PiExportHtmlResult {
+    pub conversation_id: String,
+    pub file_name: String,
+    pub saved_path: String,
+    pub html: String,
+}
+
+/// Portable or managed skill discovered for `/skill:<name>` completion and `--skill` injection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PiDiscoveredSkill {
+    pub name: String,
+    pub description: String,
+    pub path: String,
+    pub scope: String,
+}
+
 /// Zero-loopback-port `ctx.ui.editor` bridge title prefix used between bundled `sidecar/pi-extension` and `app::pi::bridge`.
 pub const PI_BRIDGE_TITLE_PREFIX: &str = "__noexp_bridge_v1__:";
 
-/// Sanitizes an MCP server or tool identifier segment using `pi` v1.7.0's exact `[a-zA-Z0-9_]` rule.
+/// Sanitizes an MCP server or tool identifier segment using `pi` v1.8.0's exact `[a-zA-Z0-9_]` rule.
 pub fn sanitize_mcp_identifier(raw: &str) -> String {
     let out: String = raw
         .trim()
@@ -55,7 +126,7 @@ pub fn sanitize_mcp_identifier(raw: &str) -> String {
     }
 }
 
-/// Formats the exact model-facing MCP tool name (`mcp__<server>__<tool>`) registered by `pi` v1.7.0.
+/// Formats the exact model-facing MCP tool name (`mcp__<server>__<tool>`) registered by `pi` v1.8.0.
 pub fn format_mcp_tool_name(plugin_id: &str, tool_name: &str) -> String {
     format!(
         "mcp__{}__{}",
@@ -86,7 +157,7 @@ macro_rules! impl_str_wire {
     };
 }
 
-/// Canonical built-in workspace tools exposed natively by `pi` v1.7.0.
+/// Canonical built-in workspace tools exposed natively by `pi` v1.8.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PiBuiltinTool {
     Read,
@@ -323,6 +394,18 @@ impl fmt::Debug for PiProxyTokenGrant {
             .field("run_id", &self.run_id)
             .finish()
     }
+}
+
+/// Per-run provider binding for the loopback `pi` gateway proxy (ADR-018). Each grant
+/// carries exactly one provider so concurrent runs never share a mutable active provider.
+#[derive(Debug, Clone, Default)]
+pub struct PiProxyRunSpec {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub provider_id: String,
+    pub prompt_cache_key: Option<String>,
+    pub declared_tools: Vec<String>,
+    pub cancel_rx: Option<watch::Receiver<bool>>,
 }
 
 /// Gateway credentials resolved inside Rust memory via `CredentialProvider` (`net` never sees `store`).
@@ -635,10 +718,10 @@ mod tests {
         let manifest_raw = include_str!("../../../third_party/pi/manifest.json");
         let manifest: PiSidecarManifest =
             serde_json::from_str(manifest_raw).expect("parse third_party/pi/manifest.json");
-        assert_eq!(manifest.version, "1.7.0");
+        assert_eq!(manifest.version, "1.8.0");
         assert_eq!(
             manifest.assets["darwin-arm64"].binary_sha256.as_deref(),
-            Some("39160fbe09f95af841ff8d5b99b8d51f0249deeb55013eca6568b8c2a438e02e")
+            Some("24b988e6dce506cffd16fe663cb737efa6b6415dbfeb82821de0179182c30b58")
         );
     }
 

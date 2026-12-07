@@ -159,10 +159,9 @@ test("[Goal-1B] useGlobalShortcuts Escape stack covers all drawers via unified a
 
   assert.equal(resolveTopEscapeSurface(base), null);
   for (const drawerId of [
-    "diagnostics",
+    "feedback",
     "memory",
     "plugins",
-    "rules",
     "roles",
     "skills",
     "tasks",
@@ -178,7 +177,7 @@ test("[Goal-1B] useGlobalShortcuts Escape stack covers all drawers via unified a
     resolveTopEscapeSurface({
       ...base,
       modelPaletteOpen: true,
-      activeDrawer: "diagnostics",
+      activeDrawer: "feedback",
     }),
     "modelPalette",
   );

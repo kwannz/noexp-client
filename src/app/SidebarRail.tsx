@@ -1,5 +1,5 @@
 /**
- * 职责：侧栏折叠时保留 50px CREAO 风格极简图标导航、品牌黑方标、圆形新建对话、搜索、创建群聊与底部账户/设置入口。
+ * 职责：侧栏折叠时保留 50px CREAO 风格极简图标导航、品牌黑方标、圆形新建对话、搜索、创建群聊与底部账户/反馈/设置入口。
  * 边界与依赖：仅消费现有工具注册表与布局状态，不另建功能入口清单。
  * 核心不变量：宽度恒定 50px；只在桌面折叠态挂载，与展开侧栏互斥；每个工具仅挂载唯一 `data-tool-entry`。
  */
@@ -99,7 +99,7 @@ export function SidebarRail({
       )}
 
       <div className="mt-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-visible">
-        {[...toolsWithEntry("sidebar"), ...toolsWithEntry("sidebar-more")].map((tool) => (
+        {toolsWithEntry("sidebar").map((tool) => (
           <Tooltip key={tool.id} label={t(tool.labelKey)} align={tooltipAlign}>
             <Button
               size="icon"

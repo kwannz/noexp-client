@@ -66,7 +66,7 @@ export async function runModelsCatalog(ctx) {
       .every(({ status, text }) => status === 400 && text.includes("MDL-002"));
 
     directory = { object: "list", data: ["tts-1", "text-embedding-3-small"].map((id) => directoryEntry(id)) };
-    const missing = (await query()).every(({ status, text }) => status >= 400 && text.includes("NET-011"));
+    const missing = (await query()).every(({ status, text }) => status >= 400 && text.includes("NET-099"));
     gateway.on("__models__", { status: 500, rawBody: "Directory unavailable" });
     const upstreamError = (await query()).every(({ status, text }) => status >= 400 && text.includes("500"));
     await gateway.close();

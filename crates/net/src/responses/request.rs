@@ -158,6 +158,7 @@ pub(crate) fn validate_model_and_tools(
     Ok((model, tools, declared_tools))
 }
 
+#[allow(clippy::redundant_closure)]
 pub(crate) fn parse_responses_payload(
     raw: &[u8],
     slot_declared: &[String],
@@ -187,7 +188,7 @@ pub(crate) fn parse_responses_payload(
         .or_else(|| fallback_cache_key.map(str::to_owned));
     Ok(ParsedResponsesRequest {
         model,
-        instructions: body.instructions.unwrap_or_else(String::new),
+        instructions: body.instructions.unwrap_or_else(|| String::new()),
         input,
         tools,
         declared_tools,

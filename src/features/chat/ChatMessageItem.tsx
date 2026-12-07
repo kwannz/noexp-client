@@ -20,7 +20,8 @@ import { extractDelegateCardsFromContent, replyDeckArtifact, replyNarrationArtif
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
 import { ReasoningCard } from "@/features/chat/ReasoningAndTrace";
 import { StreamingMessage } from "@/features/chat/StreamingMessage";
-import { useStreamingBufferStore } from "@/features/chat/store";
+import { useChatStore, useStreamingBufferStore } from "@/features/chat/store";
+import { fromPersistedToolCall, ToolExecutionList } from "@/features/chat/ToolExecutionCard";
 
 const COPY_FEEDBACK_RESET_MS = 1800;
 
@@ -61,6 +62,7 @@ export interface ChatMessageItemProps {
   branchDir: -1 | 1 | undefined;
   isStreamingThis: boolean;
   harnessPhase: RunPhase;
+  phaseDetail?: string | null;
   highlighted?: boolean;
   locatableMessageIds?: ReadonlySet<string>;
   interruptedRun?: InterruptedRunInfo | null;
@@ -77,15 +79,21 @@ export interface ChatMessageItemProps {
   onLocateMessage?: (messageId: string) => void;
   onMeasureHeight: (messageId: string, height: number) => void;
   bot?: GroupBot;
+  botName?: string;
 }
 
 export const ChatMessageItem = memo(function ChatMessageItem({
   msg, parentId, siblings, siblingIndex, hasSiblings, branchDir, isStreamingThis,
-  harnessPhase, highlighted = false, locatableMessageIds, interruptedRun = null,
+  harnessPhase, phaseDetail = null, highlighted = false, locatableMessageIds, interruptedRun = null,
   onContinueInterruptedRun, onSwitchBranch, onRetryWithModel, onForkFromMessage,
   referenceOnly = false, onReturnToParent, onToggleMute, onDeleteMessage, isLeaf = false,
-  onPreviewArtifact, onLocateMessage, onMeasureHeight, bot,
+  onPreviewArtifact, onLocateMessage, onMeasureHeight, bot, botName,
 }: ChatMessageItemProps) {
+  const persistedTools = useChatStore((s) => s.persistedToolCalls[msg.conversationId]?.[msg.id]);
+  const normalizedPersistedTools = useMemo(
+    () => (persistedTools ? persistedTools.map(fromPersistedToolCall) : []),
+    [persistedTools],
+  );
   const { t } = useI18n();
   const articleRef = useRef<HTMLElement>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -111,11 +119,12 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const canReplyStudio = msg.role === "assistant" && Boolean(extractedDelegates.remainingText.trim()) && !isStreamingThis;
   const botMeta = bot ? parseBotProfileMeta(bot.role) : null;
   const botPalette = bot ? resolveBotAvatarColor(bot) : null;
+  const resolvedBotName = bot?.name ?? botName;
   const authorLabel = msg.role === "user"
     ? t("common.you")
     : msg.role === "tool"
       ? t("delegate.toolRoleLabel")
-      : msg.botId ? `${bot?.name ?? t("group.formerMember")} · ${msg.model ?? ""}` : (msg.model ?? t("common.assistant"));
+      : msg.botId ? `${resolvedBotName ?? t("group.formerMember")} · ${msg.model ?? ""}` : (msg.model ?? t("common.assistant"));
 
   return (
     <article ref={articleRef} data-message-id={msg.id} className={cn(
@@ -193,6 +202,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               content={msg.content}
               reasoning={msg.reasoning}
               phase={harnessPhase}
+              phaseDetail={phaseDetail}
               reasoningDurationMs={msg.reasoningDurationMs}
             />
           ) : (
@@ -200,6 +210,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               {Boolean(msg.reasoning) && (
                 <ReasoningCard reasoning={msg.reasoning ?? ""} durationMs={msg.reasoningDurationMs} isStreaming={false} />
               )}
+              <ToolExecutionList items={normalizedPersistedTools} />
               {extractedDelegates.cards.map((card) => (
                 <DelegateCard key={card.id} result={card} conversationId={msg.conversationId} messageId={msg.id}
                   locatableMessageIds={locatableMessageIds} onPreviewArtifact={onPreviewArtifact} onLocateMessage={onLocateMessage} />

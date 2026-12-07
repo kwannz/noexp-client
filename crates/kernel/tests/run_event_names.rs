@@ -118,6 +118,22 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
             "account:sign_in",
             json!({"loginId": "l1", "phase": "timed_out", "errorCode": "ACC-002"}),
         ),
+        (
+            "run:tool_execution",
+            with(
+                run_ids(),
+                json!({
+                    "toolCallId": "tc1",
+                    "toolName": "bash",
+                    "phase": "end",
+                    "argumentsJson": "{\"command\":\"pwd\"}",
+                    "output": "/tmp",
+                    "isError": false,
+                    "exitCode": 0,
+                    "diff": null
+                }),
+            ),
+        ),
     ]
 }
 

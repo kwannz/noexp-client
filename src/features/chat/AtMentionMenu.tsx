@@ -4,7 +4,7 @@
  * 核心不变量/约束：鼠标按下阻止失焦以保留输入框光标选区；活动项变化时自动滚入可视区域。
  */
 import React, { useEffect, useRef } from "react";
-import { Bot, FileText, Folder, GitCompare, Globe, Plug, Slash, Sparkles, Users } from "lucide-react";
+import { Bot, FileText, Folder, GitCompare, Globe, Layers, Plug, Slash, Sparkles, Users } from "lucide-react";
 import type { MentionTarget, Skill } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { Badge } from "@/ui/primitives";
@@ -13,7 +13,7 @@ import { cn } from "@/ui/utils";
 export interface MentionItem {
   id: string;
   group: "commands" | "members" | "roles" | "skills" | "tools" | "files";
-  kind: "command" | "member" | "role" | "preset" | "space" | "mcp" | "file" | "folder" | "diff";
+  kind: "command" | "member" | "role" | "preset" | "systemSkill" | "space" | "mcp" | "file" | "folder" | "diff";
   label: string;
   subtitle: string;
   badge: string;
@@ -46,6 +46,7 @@ const KIND_ICON: Record<MentionItem["kind"], { Icon: typeof Bot; color: string }
   role: { Icon: Bot, color: "text-accent-cool" },
   mcp: { Icon: Plug, color: "text-accent-cool" },
   preset: { Icon: Sparkles, color: "text-accent-warm" },
+  systemSkill: { Icon: Layers, color: "text-accent-cool" },
   space: { Icon: Globe, color: "text-accent-emerald" },
 };
 

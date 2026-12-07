@@ -170,7 +170,16 @@ impl AccountClient {
             .send()
             .await
             .map_err(|e| unreachable_gateway(&e))?;
-        let account: AccountSummary = client_response(self, response).await?;
+        let mut account: AccountSummary = client_response(self, response).await?;
+        // Never invent an email: trim the gateway value and store an absent/empty field as None.
+        account.email = account.email.and_then(|email| {
+            let email = email.trim();
+            if email.is_empty() {
+                None
+            } else {
+                Some(email.to_string())
+            }
+        });
         // The public numbers must survive JSON/JavaScript without becoming fabricated values.
         let valid_amount = |amount: f64| amount.is_finite() && amount >= 0.0;
         if !account.balance.is_finite()

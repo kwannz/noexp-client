@@ -4,7 +4,7 @@
  * 核心不变量/约束：悬停期间严格保留剩余展示毫秒数；退场动画期间 `inert` 释放指针点击。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Activity, AlertCircle, Bug, Check, CheckCircle2, Copy, Settings, X } from "lucide-react";
+import { Activity, AlertCircle, Bug, Check, CheckCircle2, Copy, Send, Settings, X } from "lucide-react";
 import type { ThreePartErrorView } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { exitingAttrs, presenceClass, usePresentValue } from "@/ui/motion";
@@ -101,21 +101,28 @@ export function createToastAutoDismissController(
   };
 }
 
-function ActionChip({ className, onClick, children }: { className: string; onClick: () => void; children: ReactNode }) {
+function ActionChip({ className, onClick, testId, children }: {
+  className: string;
+  onClick: () => void;
+  testId?: string;
+  children: ReactNode;
+}) {
   return (
-    <button type="button" onClick={onClick} className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]", className)}>
+    <button type="button" onClick={onClick} data-testid={testId}
+      className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]", className)}>
       {children}
     </button>
   );
 }
 
 export function ErrorToast({
-  toast, onDismiss, onInspectRun, onReportIssue, onOpenSettings,
+  toast, onDismiss, onInspectRun, onReportIssue, onQuickReport, onOpenSettings,
 }: {
   toast: ToastMessage | null;
   onDismiss: () => void;
   onInspectRun: (runId: string) => void;
   onReportIssue?: (view: ThreePartErrorView) => void;
+  onQuickReport?: (view: ThreePartErrorView) => void;
   onOpenSettings?: () => void;
 }) {
   const { t } = useI18n();
@@ -188,6 +195,12 @@ export function ErrorToast({
                     <ActionChip onClick={() => { const rid = view.runId; onDismiss(); if (rid) onInspectRun(rid); }}
                       className="border-accent-cool/35 bg-[var(--accent-cool-soft)] text-accent-cool hover:opacity-90">
                       <Activity className="h-3 w-3" />{t("diag.whatHappened")}
+                    </ActionChip>
+                  )}
+                  {onQuickReport && (
+                    <ActionChip testId="toast-quick-report" onClick={() => { onDismiss(); onQuickReport(view); }}
+                      className="border-accent-warm/45 bg-[var(--accent-warm-soft)] text-accent-warm hover:opacity-90">
+                      <Send className="h-3 w-3" />{t("toast.quickReport")}
                     </ActionChip>
                   )}
                   {onReportIssue && (

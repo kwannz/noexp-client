@@ -34,6 +34,7 @@ use super::projector::{
 use super::runner::{active_leaf_id, distill_single_user_turn, resolve_active_workspace_path};
 use super::sequencer::PiRunSequencer;
 use super::side_chat::{verify_side_chat_retry_allowed, PiUsageTracker};
+use super::system_skills::SystemSkillRegistry;
 pub(crate) use super::turn_exec::PreparedRootTurn;
 pub(crate) use super::turn_sub::{EphemeralTurnSpec, GroupMemberTurnSpec};
 use crate::memory_router::RoutedMemoryStore;
@@ -50,6 +51,7 @@ pub(crate) struct SteerInjection {
     pub(crate) content: String,
     pub(crate) attachments: Vec<Attachment>,
     pub(crate) queued_message_id: Option<String>,
+    pub(crate) delivery_mode: kernel::PiQueueDeliveryMode,
     pub(crate) ack_tx: Option<oneshot::Sender<()>>,
 }
 
@@ -92,6 +94,7 @@ pub(super) struct ActivePiRunControl {
     done_tx: watch::Sender<bool>,
     pub(super) done_rx: watch::Receiver<bool>,
     pub(super) steer_tx: Option<mpsc::UnboundedSender<SteerInjection>>,
+    pub(super) clear_queue_tx: Option<mpsc::UnboundedSender<oneshot::Sender<Vec<String>>>>,
     pub(super) scheduled_queue_ids: Arc<Mutex<Vec<String>>>,
     sequencer: Option<PiRunSequencer>,
     pub(super) is_root_run: bool,
@@ -107,6 +110,7 @@ struct RootTurnSeed {
     req_effort: Option<ReasoningEffort>,
     req_thinking: bool,
     direct_delegations: Vec<DirectDelegation>,
+    preload_skills: Vec<String>,
     session_prep: PreparedPiSession,
     is_retry: bool,
     ssh_cb: Option<SshExecCallback>,
@@ -121,6 +125,7 @@ pub(crate) struct PiRuntimeInner {
     pub(crate) proxy: OnceCell<PiGatewayProxy>,
     pub(crate) pool: PiProcessPool,
     pub(crate) paths: PiRuntimePaths,
+    pub(crate) system_skills: SystemSkillRegistry,
     pub(crate) browser: Arc<dyn BrowserDriver>,
     pub(crate) ssh: Arc<SshManager>,
     pub(crate) memory: Arc<RoutedMemoryStore>,
@@ -173,6 +178,7 @@ impl PiRuntime {
     ) -> AppResult<Self> {
         let paths = PiRuntimePaths::from_data_dir(data_dir);
         paths.ensure_dirs()?;
+        let system_skills = SystemSkillRegistry::new(&paths.data_dir.join("pi"));
         Ok(Self {
             inner: Arc::new(PiRuntimeInner {
                 store,
@@ -182,6 +188,7 @@ impl PiRuntime {
                 proxy: OnceCell::new(),
                 pool: PiProcessPool::new(PiPoolConfig::default()),
                 paths,
+                system_skills,
                 browser,
                 ssh,
                 memory,
@@ -218,6 +225,9 @@ impl PiRuntime {
     }
     pub fn pool_telemetry(&self) -> PiPoolTelemetry {
         self.inner.pool.telemetry()
+    }
+    pub fn system_skills(&self) -> &SystemSkillRegistry {
+        &self.inner.system_skills
     }
     pub(crate) fn store(&self) -> &Arc<SqliteStore> {
         &self.inner.store
@@ -322,6 +332,7 @@ impl PiRuntime {
             done_tx,
             done_rx,
             steer_tx: None,
+            clear_queue_tx: None,
             scheduled_queue_ids: Arc::new(Mutex::new(Vec::new())),
             sequencer: None,
             is_root_run: false,
@@ -446,6 +457,7 @@ impl PiRuntime {
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (done_tx, done_rx) = watch::channel(false);
         let (steer_tx, steer_rx) = mpsc::unbounded_channel();
+        let (clear_queue_tx, clear_queue_rx) = mpsc::unbounded_channel();
         self.push_active_run(ActivePiRunControl {
             run_id: seed.run_id.clone(),
             conversation_id: conv.id.clone(),
@@ -453,6 +465,7 @@ impl PiRuntime {
             done_tx,
             done_rx,
             steer_tx: (!is_image_model).then_some(steer_tx),
+            clear_queue_tx: (!is_image_model).then_some(clear_queue_tx),
             scheduled_queue_ids: Arc::new(Mutex::new(Vec::new())),
             sequencer: Some(sequencer.clone()),
             is_root_run: true,
@@ -476,11 +489,13 @@ impl PiRuntime {
             reasoning_effort,
             enable_thinking,
             direct_delegations: seed.direct_delegations,
+            preload_skills: seed.preload_skills,
             session_prep: seed.session_prep,
             is_retry_existing_user: seed.is_retry,
             sequencer,
             cancel_rx,
             steer_rx,
+            clear_queue_rx,
             ssh_cb: seed.ssh_cb,
         };
         let (gate_tx, gate_rx) = oneshot::channel();
@@ -606,6 +621,7 @@ impl PiRuntime {
                 req_effort: req.reasoning_effort,
                 req_thinking: req.enable_thinking,
                 direct_delegations: req.direct_delegations,
+                preload_skills: req.preload_skills,
                 session_prep,
                 is_retry: false,
                 ssh_cb,
@@ -683,6 +699,7 @@ impl PiRuntime {
                 req_effort: req.reasoning_effort,
                 req_thinking: req.enable_thinking,
                 direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
                 session_prep,
                 is_retry: true,
                 ssh_cb,
@@ -855,7 +872,7 @@ impl PiRuntime {
             )?;
             let (eff, thk) = resolve_reasoning(None, false, conv.reasoning_effort);
             let proxy = self.ensure_proxy().await?;
-            let (_, _, spec) = self
+            let (_, _, spec, _) = self
                 .prepare_root_launch(
                     &cfg,
                     &conv,

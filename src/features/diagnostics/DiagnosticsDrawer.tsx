@@ -6,7 +6,7 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle, Bot, Bug, Check, ChevronDown, ChevronRight, Clock,
-  Copy, GitBranch, Hammer, RotateCcw, Search, ShieldCheck, Terminal, Wrench,
+  Copy, GitBranch, Hammer, RotateCcw, Search, Send, ShieldCheck, Terminal, Wrench,
 } from "lucide-react";
 import { describeAppError, describeErrorSummary, type ReportContext } from "@/core/errors";
 import { useI18n, type TranslateFn, type TranslationKey } from "@/core/i18n";
@@ -102,11 +102,12 @@ function RunTraceBranch({ group, childLabel, collapsedIds, onToggleCollapse }: {
   );
 }
 
-export function DiagnosticsDrawer({ open, onClose, embedded = false, onReportIssue }: {
+export function DiagnosticsDrawer({ open, onClose, embedded = false, onReportIssue, onQuickReport }: {
   open: boolean;
   onClose: () => void;
   embedded?: boolean;
   onReportIssue?: (prefill: ReportContext) => void;
+  onQuickReport?: (prefill: ReportContext) => void;
 }) {
   const { t } = useI18n();
   const {
@@ -148,6 +149,15 @@ export function DiagnosticsDrawer({ open, onClose, embedded = false, onReportIss
     }
   };
 
+  const currentReportContext = (): ReportContext => {
+    const firstErr = events.find((e) => e.errorCode);
+    return {
+      runId: firstErr?.runId ?? selectedRunId,
+      conversationId: firstErr?.conversationId ?? selectedConversationId ?? events.find((e) => e.runId === selectedRunId)?.conversationId ?? null,
+      errorCode: firstErr?.errorCode ?? null,
+    };
+  };
+
   return (
     <EntityDrawer open={open} onClose={onClose} embedded={embedded} title={t("diag.title")}
       subtitle={selectedRunId ? t("diag.subtitleRun", { runId: selectedRunId }) : t("diag.subtitle")}
@@ -167,15 +177,14 @@ export function DiagnosticsDrawer({ open, onClose, embedded = false, onReportIss
             </Button>
           )}
           {onReportIssue && (
-            <Button size="xs" variant="outline" onClick={() => {
-              const firstErr = events.find((e) => e.errorCode);
-              onReportIssue({
-                runId: firstErr?.runId ?? selectedRunId,
-                conversationId: firstErr?.conversationId ?? selectedConversationId ?? events.find((e) => e.runId === selectedRunId)?.conversationId ?? null,
-                errorCode: firstErr?.errorCode ?? null,
-              });
-            }}>
+            <Button size="xs" variant="outline" onClick={() => onReportIssue(currentReportContext())}>
               <Bug className="h-3 w-3 text-accent-rose" />{t("toast.reportIssue")}
+            </Button>
+          )}
+          {onQuickReport && (
+            <Button size="xs" variant="outline" data-testid="diagnostics-quick-report-btn"
+              onClick={() => onQuickReport(currentReportContext())}>
+              <Send className="h-3 w-3 text-accent-warm" />{t("toast.quickReport")}
             </Button>
           )}
           <Button size="xs" variant="outline" disabled={diagnoseLoading} onClick={() => void runDiagnose()}>

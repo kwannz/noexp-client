@@ -34,7 +34,7 @@ struct FnProbe {
 }
 
 impl FnProbe {
-    fn new<F, Fut>(name: &'static str, f: F) -> Box<dyn HealthProbe>
+    fn boxed<F, Fut>(name: &'static str, f: F) -> Box<dyn HealthProbe>
     where
         F: Fn() -> Fut + Send + Sync + 'static,
         Fut: Future<Output = AppResult<String>> + Send + 'static,
@@ -75,7 +75,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
     let pi = ctx.pi.clone();
 
     let probes: Vec<Box<dyn HealthProbe>> = vec![
-        FnProbe::new("store", move || {
+        FnProbe::boxed("store", move || {
             let store = Arc::clone(&store_s);
             async move {
                 let cfg = store.get_config_without_secret()?;
@@ -102,7 +102,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                 ))
             }
         }),
-        FnProbe::new("keychain", move || {
+        FnProbe::boxed("keychain", move || {
             let store = Arc::clone(&store_k);
             async move {
                 match store.last_secret_op() {
@@ -139,11 +139,12 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                 }
             }
         }),
-        FnProbe::new("gateway", move || {
+        FnProbe::boxed("gateway", move || {
             let store = Arc::clone(&store_g);
             let client = Arc::clone(&model_client);
             async move {
-                let cfg = store.get_config()?;
+                let mut cfg = store.get_config()?;
+                crate::pi::credentials::attach_provider_keys(&store, &mut cfg)?;
                 let raw_url = cfg.gateway_base_url.trim();
                 if raw_url.is_empty() {
                     return Err(AppError::coded(
@@ -156,7 +157,12 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                 let loopback = lower.starts_with("http://127.0.0.1")
                     || lower.starts_with("http://localhost")
                     || lower.starts_with("http://[::1]");
-                if cfg.api_key.trim().is_empty() && !loopback {
+                let provider_sources = cfg
+                    .providers
+                    .iter()
+                    .filter(|provider| provider.enabled && !provider.api_key.trim().is_empty())
+                    .count();
+                if cfg.api_key.trim().is_empty() && provider_sources == 0 && !loopback {
                     return Err(AppError::coded(
                         "NET-021",
                         ErrorClass::UserFixable,
@@ -165,13 +171,14 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                 }
                 let models = client.sync_gateway_models(&cfg).await?;
                 Ok(format!(
-                    "Gateway reachable ({}, {} models)",
+                    "Gateway reachable ({}, {} model source(s), {} models)",
                     cfg.gateway_base_url,
+                    usize::from(!cfg.api_key.trim().is_empty()) + provider_sources,
                     models.len()
                 ))
             }
         }),
-        FnProbe::new("memory_palaces", move || {
+        FnProbe::boxed("memory_palaces", move || {
             let store = Arc::clone(&store_m);
             let memory = Arc::clone(&memory);
             async move {
@@ -203,11 +210,11 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                 }
             }
         }),
-        FnProbe::new("browser", move || {
+        FnProbe::boxed("browser", move || {
             let browser = Arc::clone(&browser);
             async move { browser.health_check().await }
         }),
-        FnProbe::new("ssh", move || {
+        FnProbe::boxed("ssh", move || {
             let ssh = Arc::clone(&ssh);
             async move {
                 let bin_path = PathBuf::from(drivers::resolve_ssh_binary("ssh"));
@@ -228,7 +235,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
                 ))
             }
         }),
-        FnProbe::new("plugins", move || {
+        FnProbe::boxed("plugins", move || {
             let store = Arc::clone(&store_p);
             let pi = pi.clone();
             async move {

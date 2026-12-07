@@ -13,9 +13,11 @@ mod mentions;
 pub mod model_kind;
 pub mod pi;
 pub mod ports;
+pub mod providers;
 mod redact;
 mod run_items;
 pub mod secret;
+pub mod system_skills;
 pub mod terminal;
 pub mod text;
 pub mod trace;
@@ -36,9 +38,9 @@ pub use events::{
     ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, EventSink,
     GatewayReportedUsage, LastRequestCache, MemoryRememberedPayload, ModelStreamRequest,
     PromptCacheKey, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload, RunErrorPayload,
-    RunEvent, RunPhasePayload, RunUsagePayload, SignInPhase, SshRawOutput, StreamAttemptError,
-    StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest, CONTEXT_OVERFLOW_CODE,
-    MAX_HONORED_RETRY_AFTER,
+    RunEvent, RunPhasePayload, RunToolExecutionPayload, RunUsagePayload, SignInPhase, SshRawOutput,
+    StreamAttemptError, StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest,
+    ToolExecutionPhase, CONTEXT_OVERFLOW_CODE, MAX_HONORED_RETRY_AFTER,
 };
 pub use group::*;
 pub use mentions::{MentionTarget, WorkspaceMentionIndex};
@@ -46,14 +48,16 @@ pub use model_kind::ModelKind;
 pub use pi::*;
 pub use ports::{
     BrowserDriver, CredentialProvider, HealthProbe, MemoryStore, ModelClient, SandboxAvailability,
-    SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost,
+    SecretStore, SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost,
     WorkspaceProvisionStep, WorktreeMergeOutcome,
 };
+pub use providers::*;
 pub use redact::{redact, redact_log_record};
 pub use run_items::{
     estimate_response_items_tokens, RunItem, RunItemRecord, RunItemsByMessage, NO_RESULT_PROVIDED,
 };
 pub use secret::Secret;
+pub use system_skills::*;
 pub use terminal::*;
 pub use text::{
     constant_time_eq, estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,

@@ -116,7 +116,7 @@ fn check_speech_wav(wav: &[u8]) -> AppResult<()> {
                 format = true;
             }
             b"data" => {
-                if data || !format || size == 0 || size % 2 != 0 {
+                if data || !format || size == 0 || !size.is_multiple_of(2) {
                     return Err(invalid("The WAV file has no usable audio samples"));
                 }
                 if size > MAX_DATA_BYTES {

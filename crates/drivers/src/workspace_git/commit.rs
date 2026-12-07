@@ -356,7 +356,7 @@ pub async fn resolve_push_target(
                     .map(str::trim)
                     .filter(|l| !l.is_empty())
                     .collect();
-                if remotes.iter().any(|r| *r == "origin") {
+                if remotes.contains(&"origin") {
                     "origin".to_string()
                 } else if let Some(first) = remotes.first() {
                     validate_remote_name(first)?

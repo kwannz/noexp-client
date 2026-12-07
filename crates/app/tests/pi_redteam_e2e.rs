@@ -1,11 +1,9 @@
 //! 职责：阶段 3B-2 安全红队对抗与存量 SQLite 到 `pi` JSONL v3 全量迁移端到端验收套件（`PI-REDTEAM-01` / `PI-STORE-01`）。
 //! 边界与依赖：位于 `crates/app/tests`，驱动真实 `pi` v1.7.0 侧车、`sandbox-exec`、`PiGatewayProxy`、`AppContext` 与真实 SQLite。
 //! 核心不变量/约束：恶意工作区 `.pi/` 扩展与 MCP 零加载；指向密钥与 `~/.ssh` 的符号链接双重阻断；子进程 `env` 零令牌/API Key 泄露；桥接超时或断连一律 fail-closed 拒止；`Plan` 零写入；LAN 拒绝桌面专属命令；存量分支/草稿/定时/群聊无损幂等迁移。
-
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
 mod support;
-
 use std::fs;
 use std::future::Future;
 #[cfg(unix)]
@@ -131,6 +129,19 @@ impl CredentialProvider for StaticRedteamCreds {
                 extra_headers: Vec::new(),
             })
         })
+    }
+
+    fn resolve_provider_credentials<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        provider_id: &'life1 str,
+    ) -> Pin<Box<dyn Future<Output = AppResult<GatewayCredentials>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        let _ = provider_id;
+        self.resolve_gateway_credentials()
     }
 
     fn refresh_oauth_if_needed<'a, 'b>(
@@ -485,6 +496,8 @@ fn redteam_bridge_disconnect_and_timeout_fail_closed_in_real_pi_process() {
             .issue_run_grant(PiProxyRunSpec {
                 run_id: "run-redteam-bridge".into(),
                 conversation_id: "conv-redteam-bridge".into(),
+                provider_id: kernel::default_provider_id(),
+                allowed_models: Vec::new(),
                 prompt_cache_key: None,
                 declared_tools: Default::default(),
                 cancel_rx: None,

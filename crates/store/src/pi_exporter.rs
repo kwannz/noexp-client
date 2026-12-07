@@ -269,6 +269,7 @@ fn order_parents_first(mut convs: Vec<Conversation>) -> Vec<Conversation> {
     out
 }
 
+#[allow(clippy::redundant_closure)]
 fn build_conversation_jsonl_v3(
     conv: &Conversation,
     sid: &str,
@@ -300,7 +301,7 @@ fn build_conversation_jsonl_v3(
             .parent_id
             .as_deref()
             .and_then(|pid| tail_by_node.get(pid).cloned());
-        let records = run_items.remove(&node.id).unwrap_or_else(Vec::new);
+        let records = run_items.remove(&node.id).unwrap_or_else(|| Vec::new());
         tail_by_node.insert(
             node.id.clone(),
             emit_node_entries(conv, node, parent_tail, &records, &mut out),

@@ -47,7 +47,7 @@ async fn generation_requires_terra_from_the_current_key_directory() {
         )
         .await
         .expect_err("Terra absent from the real directory must reject this generation");
-    assert_eq!(error.error.code(), "NET-011");
+    assert_eq!(error.error.code(), "NET-100");
     assert_eq!(*routes.lock().expect("request log"), ["/v1/models"]);
     stop.send(()).expect("stop gateway");
 }
@@ -106,7 +106,7 @@ async fn cold_concurrent_calls_share_a_check_and_a_changed_key_gets_its_own_verd
         .stream_turn(request(&alternate, &[], &[]), &mut c1, &|_, _| {})
         .await
         .expect_err("separate key");
-    assert_eq!(error.error.code(), "NET-011");
+    assert_eq!(error.error.code(), "NET-099");
     let seen = recorded.lock().expect("routes");
     assert_eq!(
         seen.as_slice(),
@@ -273,7 +273,7 @@ async fn generation_sends_the_requested_directory_model_and_rejects_an_unlisted_
         )
         .await
         .expect_err("a model absent from the directory must not be requested");
-    assert_eq!(error.error.code(), "NET-011");
+    assert_eq!(error.error.code(), "NET-100");
     let sent: Vec<String> = bodies
         .lock()
         .expect("body log")

@@ -152,10 +152,10 @@ fn oauth_failure(status: StatusCode, body: &str, step: Step) -> AppError {
     tracing::warn!(
         code = "ACC-004",
         status = status.as_u16(),
-        oauth_error = code.as_deref().unwrap_or("none"),
+        oauth_error = code.unwrap_or("none"),
         "NOEXP sign-in request was refused"
     );
-    match code.as_deref() {
+    match code {
         _ if status.is_server_error() => gateway_busy(),
         Some("server_error") | Some("temporarily_unavailable") => gateway_busy(),
         Some("invalid_grant") | Some("invalid_client") if matches!(step, Step::Refresh) => {
@@ -172,7 +172,7 @@ fn oauth_failure(status: StatusCode, body: &str, step: Step) -> AppError {
             format!(
                 "The NOEXP gateway refused the sign-in request ({}, {})",
                 status.as_u16(),
-                code.as_deref().unwrap_or("no OAuth error code")
+                code.unwrap_or("no OAuth error code")
             ),
         ),
     }

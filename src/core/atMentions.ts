@@ -29,6 +29,7 @@ export const M6_ROLE_CARDS: readonly M6RoleCardMeta[] = [
 export interface KnownSkillRef {
   id: string;
   title: string;
+  explicitOnly?: boolean;
 }
 
 export interface ParsedAtMentions {
@@ -53,9 +54,15 @@ function matchRoleToken(token: string): string | null {
 function matchSkillToken(token: string, knownSkills: ReadonlyArray<KnownSkillRef>): string | null {
   const trimmed = token.trim();
   if (!trimmed) return null;
-  if (trimmed.toLowerCase().startsWith("skill:")) return trimmed.slice("skill:".length).trim() || null;
-  const norm = normalizeTokenKey(trimmed);
-  return knownSkills.find((sk) => normalizeTokenKey(sk.id) === norm || normalizeTokenKey(sk.title) === norm)?.id ?? null;
+  const explicit = trimmed.toLowerCase().startsWith("skill:");
+  const target = explicit ? trimmed.slice("skill:".length).trim() : trimmed;
+  if (!target) return null;
+  const norm = normalizeTokenKey(target);
+  if (!norm) return explicit ? target : null;
+  const hit = knownSkills.find(
+    (sk) => (explicit || !sk.explicitOnly) && (normalizeTokenKey(sk.id) === norm || normalizeTokenKey(sk.title) === norm),
+  );
+  return hit?.id ?? (explicit ? target : null);
 }
 
 export function formatAtomicRoleToken(localizedName: string): string {

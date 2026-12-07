@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check, ChevronDown, Download, FolderOpen, GitBranch, MessageSquare,
-  PanelLeftClose, PanelRightClose, Pencil, Plus, RotateCcw, Search, Tag, Trash2, Users, X,
+  PanelLeft, PanelLeftClose, PanelRight, PanelRightClose, Pencil, Plus, RotateCcw, Search, Tag, Trash2, Users, X,
 } from "lucide-react";
 import type { Conversation } from "@/core/bindings";
 import { formatRelativeTimeLocalized, useI18n } from "@/core/i18n";
@@ -29,6 +29,7 @@ interface SidebarProps {
   isOverlay: boolean;
   onCloseOverlay: () => void;
   onCollapse?: () => void;
+  onFlipSide?: () => void;
   nav?: ReactNode;
   footer?: ReactNode;
   conversations: Conversation[];
@@ -69,7 +70,7 @@ function groupByWorkspace(conversations: Conversation[]): { root: string | null;
 }
 
 export function Sidebar({
-  open, side = "left", isOverlay, onCloseOverlay, onCollapse, nav, footer,
+  open, side = "left", isOverlay, onCloseOverlay, onCollapse, onFlipSide, nav, footer,
   conversations, activeConversationId, runningConversationIds, approvalConversationIds,
   searchQuery, onOpenSearch, onSelectConversation, onNewChat, onCreateGroupRoom, onNewChatInWorkspace,
   onRenameConversation, onExportConversation, onDeleteConversation, onUpdateConversationTags,
@@ -186,6 +187,7 @@ export function Sidebar({
   };
 
   const CollapseIcon = side === "right" ? PanelRightClose : PanelLeftClose;
+  const FlipIcon = side === "right" ? PanelLeft : PanelRight;
 
   const innerContent = (
     <div className={cn("w-sidebar max-sm:w-[min(20rem,86vw)] h-full flex flex-col bg-sidebar border-hairline select-none", side === "right" ? "border-l" : "border-r")}>
@@ -197,6 +199,12 @@ export function Sidebar({
             title={`${t("sidebar.searchAria")} · ${formatShortcut("⌘⇧F", "Ctrl+Shift+F")}`} className="text-ink-sidebar">
             <Search className="h-4 w-4" strokeWidth={1.6} />
           </Button>
+          {!isOverlay && onFlipSide && (
+            <Button type="button" variant="ghost" size="icon" data-testid="sidebar-flip-side" onClick={onFlipSide}
+              aria-label={t("layout.flipSidebar")} title={t("layout.flipSidebar")} className="text-ink-sidebar">
+              <FlipIcon className="h-4 w-4" strokeWidth={1.6} />
+            </Button>
+          )}
           {isOverlay ? (
             <Button type="button" variant="ghost" size="icon" onClick={onCloseOverlay} aria-label={t("sidebar.closeAria")} className="text-ink-sidebar">
               <X className="h-4 w-4" strokeWidth={1.6} />

@@ -8,6 +8,7 @@ import { AlertCircle, Layers, Loader2, X } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
+import { groupModelsByProvider } from "@/core/models";
 import { Button, Dialog } from "@/ui/primitives";
 import { useFanoutStore } from "@/features/fanout/store";
 
@@ -38,8 +39,10 @@ export function FanoutLauncherModal({
   const chatModels = models.filter((m) => m.kind !== "image");
   const validConvModel = conversationModelId && chatModels.some((m) => m.id === conversationModelId) ? conversationModelId : null;
   const startModel = validConvModel ?? chatModels[0]?.id ?? "";
-  const choices = chatModels.some((m) => m.id === startModel) || !startModel
-    ? chatModels : [{ id: startModel, name: startModel }, ...chatModels];
+  const choices: Array<Pick<ModelSpec, "id" | "name"> & { providerId?: string }> =
+    chatModels.some((m) => m.id === startModel) || !startModel
+      ? chatModels : [{ id: startModel, name: startModel, providerId: "noexp" }, ...chatModels];
+  const choiceGroups = groupModelsByProvider(choices);
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -75,7 +78,7 @@ export function FanoutLauncherModal({
       <div data-testid="fanout-launcher-modal" className="p-4 flex flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-accent-warm shrink-0" />
+            <Layers className="h-4 w-4 text-ink-secondary shrink-0" />
             <div>
               <h2 className="text-sm font-semibold text-ink-primary">{t("fanout.title")}</h2>
               <p className="text-[11.5px] text-ink-secondary mt-0.5">{t("fanout.launcherDesc")}</p>
@@ -96,7 +99,7 @@ export function FanoutLauncherModal({
           <label htmlFor="fanout-prompt" className="text-xs font-medium text-ink-secondary">{t("fanout.promptLabel")}</label>
           <textarea id="fanout-prompt" data-testid="fanout-prompt-input" rows={3} value={prompt}
             onChange={(e) => setPrompt(e.target.value)} placeholder={t("fanout.promptPlaceholder")}
-            className="w-full rounded-xl border border-hairline bg-elevated px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none resize-y" />
+            className="w-full rounded-xl border border-hairline bg-elevated px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:border-strong focus:outline-none resize-y" />
         </div>
 
         <label className="flex items-center justify-between gap-3 text-xs font-medium text-ink-secondary">
@@ -121,7 +124,13 @@ export function FanoutLauncherModal({
                 });
               }}
               className="min-w-0 max-w-[60%] rounded-lg border border-hairline bg-elevated px-2 py-1 text-ink-primary">
-              {choices.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              {choiceGroups.length > 1
+                ? choiceGroups.map((g) => (
+                  <optgroup key={g.providerId} label={g.label}>
+                    {g.items.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  </optgroup>
+                ))
+                : choices.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </label>
         ))}

@@ -11,7 +11,7 @@ pub mod recall;
 pub(crate) mod stored_output;
 mod summary_prompt;
 
-pub use compactor::compact_conversation_with_model;
+pub use compactor::compact_conversation_with_config;
 pub use rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
 pub use recall::{
     auto_distill_pure_user_memories, format_recalled_memories_block, recall_mounted_memories,

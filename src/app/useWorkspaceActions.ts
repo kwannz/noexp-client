@@ -20,6 +20,7 @@ import type { SplitPaneTab } from "@/core/layoutModel";
 import { logError, logWarn } from "@/core/log";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { getActiveRunIdForConversation, useRunStore } from "@/core/runStore";
+import { selectEnabledSystemSkills, useSystemSkillsCatalog } from "@/core/systemSkillsCatalog";
 import { forgetConversationSlideDrafts } from "@/core/slideDrafts";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
@@ -478,7 +479,11 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       useChatStore.getState().setTurnError(convId, null);
       updateDraft(convId, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
 
-      const parsedMentions = options?.returnToParent ? { directDelegations: [], preloadSkills: [] } : parseAtMentions(content, presets);
+      const enabledSystemSkills = selectEnabledSystemSkills(useSystemSkillsCatalog.getState().catalog);
+      const knownSkills = enabledSystemSkills.length > 0
+        ? [...presets, ...enabledSystemSkills.map((s) => ({ id: s.id, title: s.name, explicitOnly: true }))]
+        : presets;
+      const parsedMentions = options?.returnToParent ? { directDelegations: [], preloadSkills: [] } : parseAtMentions(content, knownSkills);
       const started = await settleDraftSend(owner, sentDraft, ipc.sendMessage({
         conversationId: convId, parentId, content, model, skillId, attachments: sentAttachments,
         enableThinking: reasoningEffort !== "default", enableBrowser: draft.enableBrowser, reasoningEffort,
@@ -602,11 +607,13 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       }
       showToast(t("toast.settingsSaved"));
       if (configured) {
-        void handleSyncModels(false);
-        for (const pending of useChatStore.getState().takeConfiguredGatewaySends(saved)) {
+        await handleSyncModels(false);
+        const refreshed = await ipc.getConfig().catch(() => saved);
+        setConfig(refreshed);
+        for (const pending of useChatStore.getState().takeConfiguredGatewaySends(refreshed)) {
           void handleSend(pending.content, {
             conversationId: pending.conversationId, returnToParent: pending.returnToParent,
-            overrideConfig: saved, overrideAttachments: pending.attachments, clearDraftOnSuccess: !pending.isOverride,
+            overrideConfig: refreshed, overrideAttachments: pending.attachments, clearDraftOnSuccess: !pending.isOverride,
           });
         }
       }
@@ -796,7 +803,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isImeComposing(e) || anyDrawerOpen || !activeConvId) return;
-      if (e.key !== "Tab" || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.toLowerCase() !== "m" || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
       if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.tagName === "SELECT" || target.isContentEditable)) return;
       e.preventDefault();

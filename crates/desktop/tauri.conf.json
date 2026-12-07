@@ -40,7 +40,8 @@
       "../../third_party/pi/dist/bundle/package/": "pi/package/",
       "../../third_party/pi/manifest.json": "pi/manifest.json",
       "../../third_party/pi/LICENSE": "pi/LICENSE",
-      "../../sidecar/pi-extension/": "sidecar/pi-extension/"
+      "../../sidecar/pi-extension/": "sidecar/pi-extension/",
+      "../../third_party/pstack/": "pstack/"
     },
     "icon": [
       "icons/32x32.png",

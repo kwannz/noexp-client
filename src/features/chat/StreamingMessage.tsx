@@ -7,6 +7,7 @@ import { memo, useMemo, useRef } from "react";
 import type { RunPhase } from "@/core/bindings";
 import { LiveAgentTrace, ReasoningCard } from "@/features/chat/ReasoningAndTrace";
 import { useStreamingBufferStore } from "@/features/chat/store";
+import { fromLiveToolItem, ToolExecutionList } from "@/features/chat/ToolExecutionCard";
 
 export type StreamingBlock = { kind: "text"; text: string } | { kind: "code"; language: string; code: string };
 
@@ -113,11 +114,13 @@ const StreamingBlockView = memo(function StreamingBlockView({ block }: { block: 
 });
 
 export const StreamingMessage = memo(function StreamingMessage({
-  content, messageId, reasoning, phase, reasoningDurationMs,
+  content, messageId, reasoning, phase, phaseDetail, reasoningDurationMs,
 }: {
-  content: string; messageId?: string; reasoning?: string | null; phase?: RunPhase; reasoningDurationMs?: number | null;
+  content: string; messageId?: string; reasoning?: string | null; phase?: RunPhase; phaseDetail?: string | null; reasoningDurationMs?: number | null;
 }) {
   const buffered = useStreamingBufferStore((s) => (messageId ? s.byMessageId[messageId] : undefined));
+  const liveTools = useStreamingBufferStore((s) => (messageId ? s.toolCallsByMessage[messageId] : undefined));
+  const normalizedTools = useMemo(() => (liveTools ?? []).map(fromLiveToolItem), [liveTools]);
   const liveContent = buffered ? buffered.content : content;
   const liveReasoning = buffered ? (buffered.reasoning || reasoning || "") : (reasoning ?? "");
   const scannerRef = useRef<StreamingBlockScanner | null>(null);
@@ -136,8 +139,9 @@ export const StreamingMessage = memo(function StreamingMessage({
   if (!phase) return body;
   return (
     <>
-      <LiveAgentTrace phase={phase} contentLength={liveContent.length} reasoningLength={liveReasoning.length} />
+      <LiveAgentTrace phase={phase} phaseDetail={phaseDetail} contentLength={liveContent.length} reasoningLength={liveReasoning.length} />
       {Boolean(liveReasoning) && <ReasoningCard reasoning={liveReasoning} durationMs={reasoningDurationMs} isStreaming={!liveContent} />}
+      <ToolExecutionList items={normalizedTools} />
       {body}
     </>
   );

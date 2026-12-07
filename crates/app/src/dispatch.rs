@@ -10,8 +10,10 @@ use core::{enhance_prompt_via_gateway, PromptEnhanceResult};
 use kernel::{
     AppError, AppResult, AskDecision, AskKind, AskRequest, AskResolvedPayload, BrowserExecRequest,
     BrowserExecResult, BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation,
-    ConversationTreeView, EventSink, GlobalConfig, MemoryStore, ModelSpec, RiskCategory, RuleLayer,
-    RunEvent, RunStartedResponse, RunTraceEvent, SendMessageRequest, Skill, TokenBudget,
+    ConversationTreeView, ErrorClass, EventSink, GlobalConfig, MemoryStore, ModelSpec,
+    RiskCategory, RuleLayer, RunEvent, RunStartedResponse, RunTraceEvent, SendMessageRequest,
+    Skill, SystemSkillContent, SystemSkillPrefOp, SystemSkillsCatalog, TokenBudget,
+    BUILTIN_DEEPSEEK_PROVIDER_ID, NOEXP_PROVIDER_ID,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -23,6 +25,9 @@ use crate::Command;
 
 fn sanitize_config_for_client(mut cfg: GlobalConfig) -> GlobalConfig {
     cfg.api_key.clear();
+    for provider in &mut cfg.providers {
+        provider.api_key.clear();
+    }
     cfg
 }
 
@@ -87,6 +92,7 @@ impl AppContext {
     }
 
     pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
+        kernel::validate_model_providers(&config.providers)?;
         core::guard::site_policy::validate_gateway_config_url(&config.gateway_base_url)?;
         self.store
             .save_config(config)
@@ -97,25 +103,217 @@ impl AppContext {
         &self,
         config: &GlobalConfig,
     ) -> AppResult<Vec<ModelSpec>> {
-        let models = self.model_client.sync_gateway_models(config).await?;
-        let ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
-        self.store.record_model_directory(&ids)?;
+        let mut effective = config.clone();
+        crate::pi::credentials::attach_provider_keys(&self.store, &mut effective)?;
+        let models = self.model_client.sync_gateway_models(&effective).await?;
+        let noexp_ids: Vec<String> = models
+            .iter()
+            .filter(|model| model.provider_id == NOEXP_PROVIDER_ID)
+            .map(|model| model.id.clone())
+            .collect();
+        if !noexp_ids.is_empty() {
+            self.store.record_model_directory(&noexp_ids)?;
+        }
+        for provider in effective
+            .providers
+            .iter()
+            .filter(|provider| provider.enabled)
+        {
+            let provider_models: Vec<ModelSpec> = models
+                .iter()
+                .filter(|model| model.provider_id == provider.id)
+                .cloned()
+                .collect();
+            if provider_models.is_empty() {
+                continue;
+            }
+            if let Err(error) = self
+                .store
+                .save_provider_catalog_cache(&provider.id, &provider_models)
+            {
+                tracing::warn!(
+                    code = error.code(),
+                    provider = %provider.id,
+                    "Failed to persist provider catalog cache"
+                );
+            }
+        }
         Ok(models)
     }
 
     pub async fn sync_gateway_models(&self) -> AppResult<Vec<ModelSpec>> {
-        let config = self.store.get_config()?;
+        let mut config = self.store.get_config()?;
         core::guard::site_policy::validate_outbound_url(
             &config.gateway_base_url,
             Some(&config.gateway_base_url),
             "NET-040",
             "NET-041",
         )?;
-        self.sync_model_directory(&config).await
+        crate::pi::credentials::attach_provider_keys(&self.store, &mut config)?;
+        let mut models = match self.sync_model_directory(&config).await {
+            Ok(live) => live,
+            Err(err) => {
+                let mut cached = Vec::new();
+                self.merge_cached_provider_models(&config, &mut cached);
+                if cached.is_empty() {
+                    return Err(err);
+                }
+                cached
+            }
+        };
+        self.merge_cached_provider_models(&config, &mut models);
+        if config.api_key.trim().is_empty() && config.default_model == kernel::DEFAULT_MODEL_ID {
+            let preferred = format!("{BUILTIN_DEEPSEEK_PROVIDER_ID}/deepseek-chat");
+            let adopted = models
+                .iter()
+                .find(|model| model.id == preferred)
+                .or_else(|| {
+                    models.iter().find(|model| {
+                        model.provider_id == BUILTIN_DEEPSEEK_PROVIDER_ID
+                            && model.kind == kernel::ModelKind::Chat
+                    })
+                })
+                .or_else(|| {
+                    models.iter().find(|model| {
+                        model.provider_id != NOEXP_PROVIDER_ID
+                            && model.kind == kernel::ModelKind::Chat
+                    })
+                });
+            if let Some(model) = adopted {
+                self.store.adopt_provider_default_model(&model.id)?;
+            }
+        }
+        Ok(models)
+    }
+
+    /// Merges cached external provider models from SQLite `provider_catalog_cache` for any
+    /// enabled provider with credentials whose live directory did not return entries.
+    pub(crate) fn merge_cached_provider_models(
+        &self,
+        cfg: &GlobalConfig,
+        live: &mut Vec<ModelSpec>,
+    ) {
+        let mut seen_providers: std::collections::HashSet<String> =
+            live.iter().map(|model| model.provider_id.clone()).collect();
+        let mut seen_ids: std::collections::HashSet<String> =
+            live.iter().map(|model| model.id.clone()).collect();
+        for provider in &cfg.providers {
+            let has_creds = !provider.api_key.trim().is_empty() || provider.has_api_key;
+            if !provider.enabled || !has_creds || seen_providers.contains(&provider.id) {
+                continue;
+            }
+            if let Ok(cached) = self.store.load_provider_catalog_cache(&provider.id) {
+                if !cached.is_empty() {
+                    seen_providers.insert(provider.id.clone());
+                    for model in cached {
+                        if seen_ids.insert(model.id.clone()) {
+                            live.push(model);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tests the NOEXP gateway or one external provider by fetching its live `/models`
+    /// directory through the shared pinned, redirect-free client.
+    pub async fn test_gateway_connection(
+        &self,
+        config: &GlobalConfig,
+        provider_id: Option<&str>,
+    ) -> AppResult<Vec<ModelSpec>> {
+        let provider_id = provider_id.unwrap_or(NOEXP_PROVIDER_ID);
+        if provider_id == NOEXP_PROVIDER_ID {
+            let mut effective = config.clone();
+            effective.providers.clear();
+            if effective.api_key.trim().is_empty() && effective.has_api_key {
+                effective.api_key = self.store.get_config()?.api_key;
+            }
+            return self.sync_model_directory(&effective).await;
+        }
+
+        kernel::validate_provider_id(provider_id)?;
+        let mut provider = config
+            .providers
+            .iter()
+            .find(|provider| provider.id == provider_id)
+            .cloned()
+            .or_else(|| {
+                self.store
+                    .load_model_providers()
+                    .ok()
+                    .and_then(|providers| {
+                        providers
+                            .into_iter()
+                            .find(|provider| provider.id == provider_id)
+                    })
+            })
+            .ok_or_else(|| {
+                AppError::coded(
+                    "CFG-016",
+                    ErrorClass::UserFixable,
+                    format!("Provider '{provider_id}' is not configured"),
+                )
+            })?;
+        provider.base_url = kernel::normalize_provider_base_url(&provider.base_url)?;
+        if !provider.enabled {
+            return Err(AppError::coded(
+                "CFG-018",
+                ErrorClass::UserFixable,
+                format!("Provider '{provider_id}' is disabled"),
+            ));
+        }
+        if provider.api_key.trim().is_empty() {
+            let origin = store::normalize_origin(&provider.base_url)?;
+            if let Some(key) = self.store.get_api_key_for_origin(&origin)? {
+                provider.api_key = key;
+                provider.has_api_key = true;
+            }
+        }
+        if provider.api_key.trim().is_empty() {
+            return Err(AppError::coded(
+                "CFG-017",
+                ErrorClass::UserFixable,
+                format!("Save an API key for provider '{provider_id}'"),
+            ));
+        }
+        let mut effective = config.clone();
+        effective.api_key.clear();
+        effective.providers = vec![provider.clone()];
+        let models = self.sync_model_directory(&effective).await?;
+        let provider_models: Vec<ModelSpec> = models
+            .into_iter()
+            .filter(|model| model.provider_id == provider_id)
+            .collect();
+        if provider_models.is_empty() {
+            return Err(AppError::coded(
+                "NET-101",
+                ErrorClass::UserFixable,
+                format!("Provider '{provider_id}' lists no supported model"),
+            ));
+        }
+        Ok(provider_models)
     }
 
     pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
         self.store.list_skills()
+    }
+
+    pub fn list_system_skills(&self) -> AppResult<SystemSkillsCatalog> {
+        self.pi.system_skills().catalog()
+    }
+
+    pub fn get_system_skill_content(&self, skill_id: &str) -> AppResult<SystemSkillContent> {
+        self.pi.system_skills().read_skill_content(skill_id)
+    }
+
+    pub fn update_system_skill_state(
+        &self,
+        op: SystemSkillPrefOp,
+    ) -> AppResult<SystemSkillsCatalog> {
+        let catalog = self.pi.system_skills().apply_pref_op(op)?;
+        self.pi.evict_idle_processes();
+        Ok(catalog)
     }
 
     pub fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
@@ -287,7 +485,8 @@ impl AppContext {
         skill_id: Option<&str>,
         model_id: Option<&str>,
     ) -> AppResult<PromptEnhanceResult> {
-        let config = self.store.get_config()?;
+        let mut config = self.store.get_config()?;
+        crate::pi::credentials::attach_provider_keys(&self.store, &mut config)?;
         let preset = match skill_id.map(str::trim).filter(|s| !s.is_empty()) {
             Some(pid) => self.store.get_skill(pid)?,
             None => None,
@@ -295,6 +494,13 @@ impl AppContext {
         let effective_model = model_id.map(str::trim).filter(|s| {
             !s.is_empty() && kernel::ModelKind::infer(s) == Some(kernel::ModelKind::Chat)
         });
+        if let Some(model) = effective_model {
+            config.default_model = model.to_string();
+        } else {
+            let fallback =
+                crate::pi::fallback_provider_model(&self.store, &config, &config.default_model);
+            config.default_model = fallback;
+        }
         enhance_prompt_via_gateway(
             self.model_client.as_ref(),
             &config,

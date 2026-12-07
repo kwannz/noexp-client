@@ -8,7 +8,7 @@ import { Search, X } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import type { ModelCatalogStatus } from "@/core/models";
+import { formatProviderLabel, groupModelsByProvider, type ModelCatalogStatus } from "@/core/models";
 import { Badge, Button, Dialog, InlineNotice } from "@/ui/primitives";
 import { useCommandList, type CommandPaletteAction } from "@/ui/useCommandList";
 import { cn, formatContextWindow } from "@/ui/utils";
@@ -90,14 +90,28 @@ export function ModelCommandPalette({
   const hasQuery = tokens.length > 0;
   const listed = models.some((model) => model.id === activeModelId);
 
-  const filteredModels = useMemo(
+  const rankedModels = useMemo(
     () => rankFilter(models, tokens, (model) => matchRank(
       tokens,
       [model.name, model.id],
-      [model.provider, model.kind === "image" ? "image 生图 生圖 图像" : "chat 对话 對話 text"],
+      [model.provider, model.providerId, model.kind === "image" ? "image 生图 生圖 图像" : "chat 对话 對話 text"],
     )),
     [models, tokens],
   );
+
+  const { groupedModels, filteredModels } = useMemo(() => {
+    const groups: Array<{ providerId: string; label: string; items: Array<{ model: ModelSpec; index: number }> }> = [];
+    const flat: ModelSpec[] = [];
+    for (const group of groupModelsByProvider(rankedModels)) {
+      const items = group.items.map((model) => {
+        const index = flat.length;
+        flat.push(model);
+        return { model, index };
+      });
+      groups.push({ providerId: group.providerId, label: group.label, items });
+    }
+    return { groupedModels: groups, filteredModels: flat };
+  }, [rankedModels]);
 
   const filteredActions = useMemo(
     () => rankFilter(quickActions, tokens, (action) => matchRank(tokens, [action.label, action.id], [action.shortcut, ...action.keywords])),
@@ -204,67 +218,81 @@ export function ModelCommandPalette({
             </div>
 
             {filteredModels.length > 0 && (
-              <div className="space-y-1" data-testid="model-palette-list">
-                {filteredModels.map((model, index) => {
-                  const current = model.id === activeModelId;
-                  const disabled = !canChoose || current;
-                  const selected = index === activeIndex;
-                  return (
-                    <button
-                      key={model.id}
-                      id={optionId(index)}
-                      type="button"
-                      role="option"
-                      data-testid={`model-option-${model.id}`}
-                      aria-selected={selected}
-                      aria-pressed={current}
-                      aria-disabled={disabled || undefined}
-                      disabled={disabled}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onMouseMove={() => {
-                        if (!disabled && index !== activeIndex) setActiveIndex(index);
-                      }}
-                      onClick={() => {
-                        if (disabled) return;
-                        onSelect(model.id);
-                        onClose();
-                      }}
-                      className={cn(
-                        "w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors duration-fast disabled:cursor-default",
-                        current
-                          ? "border-strong bg-elevated"
-                          : selected
-                            ? "border-strong bg-subtle"
-                            : "border-hairline hover:border-strong hover:bg-subtle",
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-medium text-ink-primary truncate">{model.name}</span>
-                          <Badge variant={model.kind === "image" ? "cool" : "neutral"} className="shrink-0">
-                            {t(model.kind === "image" ? "models.kindImage" : "models.kindChat")}
-                          </Badge>
-                        </div>
-                        <span className="text-[11px] text-ink-muted shrink-0">
-                          {current ? t("common.current") : t("models.listedByNoexp")}
-                        </span>
+              <div className="space-y-2" data-testid="model-palette-list">
+                {groupedModels.map((group) => (
+                  <div key={group.providerId} data-testid={`model-group-${group.providerId}`} className="space-y-1">
+                    {groupedModels.length > 1 && (
+                      <div className="px-2 pt-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">
+                        {group.label}
                       </div>
-                      <div className="mt-0.5 space-y-0.5 text-[11.5px] text-ink-secondary">
-                        <div className="font-mono">
-                          {model.id}{model.provider ? ` · ${model.provider}` : ""}
-                        </div>
-                        <div>
-                          {model.kind === "image"
-                            ? t("models.imageGenerationHint")
-                            : model.contextWindow !== null
-                              ? t("models.ctxWindow", { size: formatContextWindow(model.contextWindow) })
-                              : t("models.ctxUnpublished")}
-                          {" · "}{t("models.priceUnavailable")}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                    )}
+                    {group.items.map(({ model, index }) => {
+                      const current = model.id === activeModelId;
+                      const disabled = !canChoose || current;
+                      const selected = index === activeIndex;
+                      const sourceLabel = current
+                        ? t("common.current")
+                        : model.providerId && model.providerId !== "noexp"
+                          ? formatProviderLabel(model.providerId)
+                          : t("models.listedByNoexp");
+                      return (
+                        <button
+                          key={model.id}
+                          id={optionId(index)}
+                          type="button"
+                          role="option"
+                          data-testid={`model-option-${model.id}`}
+                          aria-selected={selected}
+                          aria-pressed={current}
+                          aria-disabled={disabled || undefined}
+                          disabled={disabled}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onMouseMove={() => {
+                            if (!disabled && index !== activeIndex) setActiveIndex(index);
+                          }}
+                          onClick={() => {
+                            if (disabled) return;
+                            onSelect(model.id);
+                            onClose();
+                          }}
+                          className={cn(
+                            "w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors duration-fast disabled:cursor-default",
+                            current
+                              ? "border-strong bg-elevated"
+                              : selected
+                                ? "border-strong bg-subtle"
+                                : "border-hairline hover:border-strong hover:bg-subtle",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-medium text-ink-primary truncate">{model.name}</span>
+                              <Badge variant={model.kind === "image" ? "cool" : "neutral"} className="shrink-0">
+                                {t(model.kind === "image" ? "models.kindImage" : "models.kindChat")}
+                              </Badge>
+                            </div>
+                            <span className="text-[11px] text-ink-muted shrink-0">
+                              {sourceLabel}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 space-y-0.5 text-[11.5px] text-ink-secondary">
+                            <div className="font-mono">
+                              {model.id}{model.provider ? ` · ${model.provider}` : ""}
+                            </div>
+                            <div>
+                              {model.kind === "image"
+                                ? t("models.imageGenerationHint")
+                                : model.contextWindow !== null
+                                  ? t("models.ctxWindow", { size: formatContextWindow(model.contextWindow) })
+                                  : t("models.ctxUnpublished")}
+                              {" · "}{t("models.priceUnavailable")}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             )}
 

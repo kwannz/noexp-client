@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use core::context::compact_conversation_with_model;
+use core::context::compact_conversation_with_config;
 use drivers::pi::{PiBridgeHandler, PiSessionTarget};
 use kernel::pi::{BeforeToolCallDecision, PiBridgeOp, PiProxyTokenGrant};
 use kernel::{
@@ -21,8 +21,28 @@ use tokio::sync::{watch, Mutex};
 
 use super::config::thinking_level_str;
 use super::projector::{prepare_conversation_pi_session, project_compaction_tail};
-use super::runner::{active_leaf_id, resolve_workspace_cwd, PiLaunchOpts};
+use super::runner::{active_leaf_id, fallback_provider_model, resolve_workspace_cwd, PiLaunchOpts};
 use super::runtime::PiRuntime;
+
+/// Builds an isolated compaction `GlobalConfig` routed to the conversation's provider.
+/// Clears the NOEXP key on the cloned config when compacting an external-provider model so
+/// `ModelStreamRequest::auxiliary` routes strictly to that provider instead of NOEXP Terra.
+fn prepare_compaction_config(
+    store: &SqliteStore,
+    base: &kernel::GlobalConfig,
+    candidate_model: &str,
+) -> (String, kernel::GlobalConfig) {
+    let compaction_model = fallback_provider_model(store, base, candidate_model);
+    let mut compaction_cfg = base.clone();
+    compaction_cfg.default_model = compaction_model.clone();
+    if kernel::resolve_model_target(base, &compaction_model).provider_id
+        != kernel::NOEXP_PROVIDER_ID
+    {
+        compaction_cfg.api_key.clear();
+        compaction_cfg.has_api_key = false;
+    }
+    (compaction_model, compaction_cfg)
+}
 
 pub async fn run_bridge_compaction(
     store: &SqliteStore,
@@ -40,9 +60,15 @@ pub async fn run_bridge_compaction(
         .get("firstKeptEntryId")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let seg = compact_conversation_with_model(
+    let mut config = store.get_config()?;
+    crate::pi::credentials::attach_provider_keys(store, &mut config)?;
+    let conversation = store.get_conversation(conversation_id)?;
+    let (_compaction_model, compaction_cfg) =
+        prepare_compaction_config(store, &config, &conversation.active_model);
+    let seg = compact_conversation_with_config(
         store as &dyn Store,
         model_client,
+        &compaction_cfg,
         conversation_id,
         custom,
         cancel_rx,
@@ -98,7 +124,8 @@ impl PiRuntime {
         let store = self.store();
         let conv = store.get_conversation(conversation_id)?;
         super::side_chat::verify_side_chat_compaction_allowed(store, &conv)?;
-        let cfg = store.get_config()?;
+        let mut cfg = store.get_config()?;
+        crate::pi::credentials::attach_provider_keys(store, &mut cfg)?;
 
         sink.emit(RunEvent::CompactionStart(CompactionStartPayload {
             conversation_id: conv.id.clone(),
@@ -118,7 +145,7 @@ impl PiRuntime {
             let prep =
                 prepare_conversation_pi_session(store, self.paths(), &conv.id, leaf.as_deref())?;
             let (cwd, ws_root) = resolve_workspace_cwd(&conv, self.paths());
-            let compaction_model = if kernel::ModelKind::infer(&conv.active_model)
+            let candidate = if kernel::ModelKind::infer(&conv.active_model)
                 == Some(kernel::ModelKind::Chat)
             {
                 conv.active_model.as_str()
@@ -128,10 +155,12 @@ impl PiRuntime {
             } else {
                 kernel::DEFAULT_MODEL_ID
             };
+            let (compaction_model, compaction_cfg) =
+                prepare_compaction_config(store, &cfg, candidate);
             let (_, spec) = self.build_pi_launch(PiLaunchOpts {
                 cfg: &cfg,
                 proxy,
-                model_id: compaction_model,
+                model_id: &compaction_model,
                 thinking_level: thinking_level_str(conv.reasoning_effort, false),
                 session: PiSessionTarget::Persistent {
                     session_dir: prep.jsonl_path.parent().map(PathBuf::from),
@@ -143,13 +172,18 @@ impl PiRuntime {
                 append_system_prompts: Vec::new(),
                 exclude_tools: Vec::new(),
                 skills: Vec::new(),
+                extra_read_only_paths: Vec::new(),
                 allow_mcp: false,
             })?;
 
+            let (provider_id, allowed_models) =
+                super::runner::proxy_binding(&cfg, &compaction_model);
             let (grant, _proxy_lease, _sideband_rx) = proxy.issue_scoped_run_grant(
                 PiProxyRunSpec {
                     run_id: format!("compact-{}", uuid::Uuid::new_v4().simple()),
                     conversation_id: conv.id.clone(),
+                    provider_id,
+                    allowed_models,
                     prompt_cache_key: Some(conv.id.clone()),
                     declared_tools: Vec::new(),
                     cancel_rx: Some(cancel_rx.clone()),
@@ -260,9 +294,10 @@ impl PiRuntime {
                         Some(s) => s,
                         None => {
                             let mut crx = cancel_rx.clone();
-                            compact_conversation_with_model(
+                            compact_conversation_with_config(
                                 store.as_ref() as &dyn Store,
                                 self.model_client(),
+                                &compaction_cfg,
                                 &conv.id,
                                 instructions,
                                 &mut crx,
@@ -309,7 +344,9 @@ impl PiRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::super::config::{build_launch_spec, LaunchSpecParams, PiRuntimePaths};
+    use super::super::config::{
+        build_launch_spec, LaunchSpecParams, PiRuntimePaths, PI_PROVIDER_ID,
+    };
     use super::*;
     use store::{SecretBackendMode, SqliteStore};
 
@@ -341,6 +378,7 @@ mod tests {
                 session_file,
             },
             mode: PermissionMode::Plan,
+            provider: PI_PROVIDER_ID,
             model_id: &conv.active_model,
             thinking_level: "off",
             tools: Vec::new(),
@@ -348,6 +386,7 @@ mod tests {
             system_prompt: None,
             append_system_prompts: Vec::new(),
             skills: Vec::new(),
+            extra_read_only_paths: Vec::new(),
             enable_builtin_mcp: false,
             proxy_port: Some(18080),
             proxy_uds_path: None,
@@ -358,5 +397,51 @@ mod tests {
         assert!(!spec.sandbox.allow_outbound_network);
         assert!(!spec.sandbox.allow_unsandboxed);
         assert_eq!(spec.cwd, paths.scratch_workspace_dir);
+    }
+
+    #[test]
+    fn external_provider_compaction_config_routes_to_provider_even_when_noexp_key_present() {
+        use proptest::test_runner::{Config, TestCaseError, TestRunner};
+
+        let store = SqliteStore::open_in_memory().expect("in-memory store");
+        let mut runner = TestRunner::new(Config::with_cases(32));
+        let strat = ("[a-z][a-z0-9-]{1,10}", "[a-z][a-z0-9._-]{1,16}");
+        runner
+            .run(&strat, |(provider_id, upstream_id)| {
+                if provider_id == kernel::NOEXP_PROVIDER_ID {
+                    return Ok(());
+                }
+                let mut cfg = kernel::GlobalConfig {
+                    api_key: "sk-noexp-present".to_string(),
+                    has_api_key: true,
+                    ..kernel::GlobalConfig::default()
+                };
+                cfg.providers.push(kernel::ModelProviderConfig {
+                    id: provider_id.clone(),
+                    name: "Ext".to_string(),
+                    base_url: format!("https://{provider_id}.example.com/v1"),
+                    api_kind: kernel::ProviderApiKind::OpenAiCompletions,
+                    enabled: true,
+                    api_key: "sk-ext-present".to_string(),
+                    has_api_key: true,
+                });
+                let canonical = format!("{provider_id}/{upstream_id}");
+                let (selected, compaction_cfg) =
+                    prepare_compaction_config(&store, &cfg, &canonical);
+                let aux = kernel::ModelStreamRequest::auxiliary(&compaction_cfg, "sys", "prompt");
+                if selected != canonical || aux.model != canonical {
+                    return Err(TestCaseError::fail(format!(
+                        "expected compaction aux model {canonical}, got selected={selected}, aux={}",
+                        aux.model
+                    )));
+                }
+                if !compaction_cfg.api_key.is_empty() {
+                    return Err(TestCaseError::fail(
+                        "external compaction config must clear NOEXP api_key".to_string(),
+                    ));
+                }
+                Ok(())
+            })
+            .expect("external provider compaction routing property");
     }
 }

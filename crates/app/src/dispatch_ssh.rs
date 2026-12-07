@@ -74,6 +74,7 @@ impl AppContext {
             .set_conversation_ssh_profile(conversation_id, profile_id)
     }
 
+    #[allow(clippy::too_many_arguments, clippy::redundant_closure)]
     pub(crate) async fn try_trust_unknown_ssh_host_with_hooks<FScan, FPersist>(
         &self,
         alias: &str,
@@ -243,6 +244,7 @@ impl AppContext {
         self.execute_ssh_command_with_cancel(req, None, sink).await
     }
 
+    #[allow(clippy::redundant_closure)]
     pub(crate) async fn execute_ssh_command_with_cancel(
         &self,
         req: SshExecRequest,
@@ -250,7 +252,7 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshExecResult> {
         let profile = self.ssh.get_profile(&req.profile_id).await?;
-        let conv_id = req.conversation_id.clone().unwrap_or_else(String::new);
+        let conv_id = req.conversation_id.clone().unwrap_or_else(|| String::new());
         let mode = match req
             .conversation_id
             .as_deref()

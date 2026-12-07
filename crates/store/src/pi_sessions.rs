@@ -742,10 +742,12 @@ fn resolve_scoped_row_id(
     }
 }
 
+type EntryAncestor = (String, Option<String>, String, Option<String>);
+
 fn walk_entry_ancestors(
     ctx: &PiSessionTx<'_>,
     start_eid: Option<&str>,
-) -> AppResult<Vec<(String, Option<String>, String, Option<String>)>> {
+) -> AppResult<Vec<EntryAncestor>> {
     let (mut out, mut visited, mut cursor) =
         (Vec::new(), HashSet::new(), start_eid.map(str::to_owned));
     let sql = "SELECT message_id, parent_entry_id, kind, summary FROM pi_entries WHERE session_id = ?1 AND entry_id = ?2";

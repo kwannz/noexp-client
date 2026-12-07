@@ -523,20 +523,42 @@ pub fn finalize_turn_projection(input: TurnFinalizeInput<'_>) -> AppResult<bool>
         input.jsonl_path,
     )?;
 
-    if !input.user_attachments.is_empty() {
+    if !input.is_retry_existing_user {
         if let Ok(existing_user) = input.store.get_message_node(input.user_message_id) {
-            if existing_user.attachments != input.user_attachments {
+            let attachments_differ = !input.user_attachments.is_empty()
+                && existing_user.attachments != input.user_attachments;
+            let content_expanded = existing_user.content != input.user_content
+                && (existing_user.content.starts_with("<skill ")
+                    || existing_user.content.starts_with("<preloaded_skills>")
+                    || existing_user.content.ends_with("</preloaded_skills>"));
+            if attachments_differ || content_expanded {
+                let restored_content = if content_expanded {
+                    input.user_content.to_string()
+                } else {
+                    existing_user.content
+                };
+                let restored_attachments = if attachments_differ {
+                    input.user_attachments.to_vec()
+                } else {
+                    existing_user.attachments
+                };
+                let parent_entry_id = parsed_tail
+                    .iter()
+                    .find(|v| v.get("id").and_then(Value::as_str) == Some(input.user_message_id))
+                    .and_then(|v| v.get("parentId").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .or(existing_user.parent_id);
                 input.store.upsert_transcript_event(
                     input.conv_id,
                     input.session_id,
                     &TranscriptEvent::MessageEntry {
                         entry_id: input.user_message_id.to_string(),
-                        parent_entry_id: existing_user.parent_id,
+                        parent_entry_id,
                         role: MessageRole::User,
                         model: None,
-                        content: existing_user.content,
+                        content: restored_content,
                         reasoning: None,
-                        attachments: input.user_attachments.to_vec(),
+                        attachments: restored_attachments,
                         token_usage: None,
                         created_at: existing_user.created_at,
                     },

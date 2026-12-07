@@ -280,14 +280,8 @@ impl ManagedTerminal {
         let status = output.status;
         let stdout = captured_text(&output.stdout, self.max_capture_bytes);
         let raw_stderr = captured_text(&output.stderr, self.max_capture_bytes);
-        let duration_ms = match u32::try_from(started.elapsed().as_millis()) {
-            Ok(ms) => ms,
-            Err(_) => u32::MAX,
-        };
-        let exit_code = match status.code() {
-            Some(code) => code,
-            None => -1,
-        };
+        let duration_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let exit_code = status.code().unwrap_or(-1);
         let stderr =
             if sandboxed && exit_code != 0 && sandbox::looks_like_sandbox_denial(&raw_stderr) {
                 sandbox::annotate_sandbox_boundary_stderr(raw_stderr)

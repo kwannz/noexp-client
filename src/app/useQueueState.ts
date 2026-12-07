@@ -4,7 +4,7 @@
  * 核心不变量/约束：切换会话时立即取消在途拉取与事件回调，防止跨会话串写队列状态。
  */
 import { useCallback, useEffect, useState } from "react";
-import type { Attachment, MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
+import type { Attachment, MessageQueueSnapshot, PiQueueDeliveryMode, QueuedMessage } from "@/core/bindings";
 import type { ShowToast } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
@@ -68,22 +68,27 @@ export function useQueueState({ activeConvId, activeRunId, showToast }: UseQueue
     if (activeConvId) await mutate(async () => setQueue(await ipc.resumeMessageQueue(activeConvId)), false);
   }, [activeConvId, mutate]);
 
-  const handleClearQueue = useCallback(async () => {
-    if (!activeConvId || !queue) return;
-    await mutate(async () => {
-      for (const item of queue.items.filter((i) => i.status === "pending")) await ipc.deleteQueuedMessage(item.id);
-    });
-  }, [activeConvId, queue, mutate]);
+  const handleClearQueue = useCallback(async (): Promise<string[]> => {
+    if (!activeConvId) return [];
+    try {
+      const res = await ipc.clearRunQueue(activeConvId);
+      setQueue(await ipc.listQueuedMessages(activeConvId));
+      return res.restoredMessages;
+    } catch (err) {
+      showToast(err, "error");
+      return [];
+    }
+  }, [activeConvId, showToast]);
 
   const handleInjectQueuedItem = useCallback(async (item: QueuedMessage) => {
     if (!activeConvId) return;
-    await mutate(() => ipc.injectRunMessage({ conversationId: activeConvId, runId: activeRunId, content: item.content, queuedMessageId: item.id }));
+    await mutate(() => ipc.injectRunMessage({ conversationId: activeConvId, runId: activeRunId, content: item.content, queuedMessageId: item.id, deliveryMode: "steer" }));
   }, [activeConvId, activeRunId, mutate]);
 
-  const handleInjectDraft = useCallback(async (content: string): Promise<boolean> => {
+  const handleInjectDraft = useCallback(async (content: string, deliveryMode: PiQueueDeliveryMode = "steer"): Promise<boolean> => {
     const trimmed = content.trim();
     if (!activeConvId || !trimmed) return false;
-    return mutate(() => ipc.injectRunMessage({ conversationId: activeConvId, runId: activeRunId, content: trimmed, queuedMessageId: null }), false);
+    return mutate(() => ipc.injectRunMessage({ conversationId: activeConvId, runId: activeRunId, content: trimmed, queuedMessageId: null, deliveryMode }));
   }, [activeConvId, activeRunId, mutate]);
 
   return {

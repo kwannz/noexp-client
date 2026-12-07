@@ -635,11 +635,12 @@ fn emit_fanout_progress(
         .iter()
         .filter(|b| !matches!(b.status.as_str(), "pending" | "running"))
         .count();
-    let progress_pct = Some(if total == 0 {
-        0
-    } else {
-        u8::try_from((finished.saturating_mul(100) / total).min(100)).unwrap_or(100)
-    });
+    let progress_pct = Some(
+        finished
+            .saturating_mul(100)
+            .checked_div(total)
+            .map_or(0, |pct| u8::try_from(pct.min(100)).unwrap_or(100)),
+    );
     sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
         task_id: RoutedTaskId::Fanout(&session.session_id).task_id(),
         kind: BackgroundTaskKind::Workflow,

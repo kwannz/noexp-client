@@ -199,7 +199,7 @@ fn check_audible_pcm(wav: &[u8]) -> AppResult<()> {
                         "The speech engine wrote audio that is not 16-bit PCM",
                     ));
                 }
-                let audible = body.chunks_exact(2).any(|pair| {
+                let audible = body.chunks(2).filter(|pair| pair.len() == 2).any(|pair| {
                     i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs() > AUDIBLE_SAMPLE
                 });
                 return if audible {

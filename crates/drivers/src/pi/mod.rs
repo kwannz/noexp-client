@@ -8,6 +8,7 @@ pub mod lock;
 pub mod manifest;
 pub mod policy;
 pub mod pool;
+pub mod rpc_ops;
 pub mod sandbox;
 pub mod transport;
 

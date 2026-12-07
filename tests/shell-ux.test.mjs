@@ -215,16 +215,17 @@ test("[D-07][U-09][U-10] useRunEvents responsive preview split threshold", async
   assert.equal(eventsMod.shouldAutoOpenPreviewSplit(1440), true);
 });
 
-test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gateway pulse, adapts shortcuts & opens Diagnostics from System", async () => {
+test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gateway pulse, adapts shortcuts & routes diagnostics through Settings Developer", async () => {
   const navHarness = await bundleHarness(
     outDir,
     "topnav-ux-harness",
     [
       `export { TopNav } from "@/app/TopNav";`,
-      `export { SidebarMoreMenu } from "@/app/SidebarNav";`,
-      `export { toggleTool } from "@/app/toolRegistry";`,
+      `export { Sidebar } from "@/features/sidebar/Sidebar";`,
+      `export { inspectRun } from "@/app/diagnosticsRouting";`,
       `export { useShellStore } from "@/app/shellStore";`,
       `export { useChatStore } from "@/features/chat/store";`,
+      `export { useDiagnosticsStore } from "@/features/diagnostics/store";`,
       `export { useLayoutStore } from "@/core/layoutStore";`,
       `export { I18nProvider, createTranslator } from "@/core/i18n";`,
     ],
@@ -317,22 +318,62 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
       config: { gatewayBaseUrl: "not-a-valid-url" },
     })));
   assert.ok(malformedUrlHtml.includes("not-a-valid-url"), "TopNav falls back to raw gateway label on malformed URL");
-  // CREAO-UI-01: the former System menu is the sidebar's More menu.
-  const moreHtml = renderToStaticMarkup(React.createElement(navHarness.I18nProvider, null,
-    React.createElement(navHarness.SidebarMoreMenu, { beforeOpen: () => {}, side: "left" })));
-  const systemTrigger = moreHtml.match(/<button\b[^>]*data-testid="sidebar-more-trigger"[^>]*>/)?.[0];
-  assert.ok(systemTrigger, "The sidebar exposes its More menu to keyboard and pointer users");
-  assert.match(systemTrigger, /aria-haspopup="menu"/);
-  assert.match(systemTrigger, /aria-expanded="false"/);
-  assert.ok(moreHtml.includes(`>${tEn("nav.more")}</span>`));
-
-  // The More menu's Diagnostics entry opens the trace, whichever tab was left open.
+  // The Sidebar header keeps its flip control, and the action follows the live layout store.
   const layout = navHarness.useLayoutStore;
-  layout.getState().setDiagnosticsTab("monitor");
-  assert.equal(layout.getState().activeDrawer, null);
-  navHarness.toggleTool("diagnostics");
-  assert.equal(layout.getState().activeDrawer, "diagnostics");
+  const originalLayout = layout.getState().layout;
+  layout.setState({ layout: { ...originalLayout, sidebar: { ...originalLayout.sidebar, side: "left", open: true } } });
+  const noop = () => {};
+  const renderSidebar = () => renderToStaticMarkup(
+    React.createElement(
+      navHarness.I18nProvider,
+      null,
+      React.createElement(navHarness.Sidebar, {
+        open: true, side: layout.getState().layout.sidebar.side, isOverlay: false,
+        onCloseOverlay: noop, onCollapse: noop,
+        onFlipSide: () => layout.getState().flipSidebarSide(),
+        conversations: [], activeConversationId: null, searchQuery: "",
+        onOpenSearch: noop, onSelectConversation: noop, onNewChat: noop,
+        onNewChatInWorkspace: noop, onRenameConversation: noop,
+        onExportConversation: noop, onDeleteConversation: noop,
+      }),
+    ),
+  );
+  const leftSidebar = renderSidebar();
+  assert.match(leftSidebar, /data-testid="sidebar-flip-side"/);
+  assert.match(leftSidebar, /\bborder-r\b/);
+  layout.getState().flipSidebarSide();
+  assert.equal(layout.getState().layout.sidebar.side, "right");
+  assert.match(renderSidebar(), /\bborder-l\b/);
+  layout.getState().flipSidebarSide();
+  assert.equal(layout.getState().layout.sidebar.side, "left");
+
+  // The retired More menu and Diagnostics drawer are gone; trace now lives in Settings -> Developer.
+  layout.getState().openSettingsSection("developer", "trace");
+  assert.equal(layout.getState().activeDrawer, "settings");
+  assert.equal(layout.getState().settingsSection, "developer");
   assert.equal(layout.getState().diagnosticsTab, "trace");
+  layout.getState().setDiagnosticsTab("monitor");
+  assert.equal(layout.getState().diagnosticsTab, "monitor");
+  layout.getState().setDiagnosticsTab("trace");
+  assert.equal(layout.getState().diagnosticsTab, "trace");
+
+  const diagnosticsStore = navHarness.useDiagnosticsStore;
+  const originalLoad = diagnosticsStore.getState().loadForRun;
+  const loaded = [];
+  diagnosticsStore.setState({
+    loadForRun: (runId, conversationId) => {
+      loaded.push([runId, conversationId]);
+      return Promise.resolve();
+    },
+  });
+  layout.getState().setDiagnosticsTab("monitor");
+  navHarness.inspectRun("run-ux", "conv-ux");
+  assert.equal(layout.getState().activeDrawer, "settings");
+  assert.equal(layout.getState().settingsSection, "developer");
+  assert.equal(layout.getState().diagnosticsTab, "trace");
+  assert.deepEqual(loaded, [["run-ux", "conv-ux"]]);
+  diagnosticsStore.setState({ loadForRun: originalLoad });
+  layout.setState({ layout: originalLayout });
   layout.getState().closeAllOverlays();
   navHarness.useChatStore.setState({ trees: {} });
   navHarness.useShellStore.setState({ mainSelection: { phase: "loading", id: null } });

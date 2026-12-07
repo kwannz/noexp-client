@@ -439,21 +439,25 @@ impl PiTurnBridgeContext {
             .as_deref()
             .or(conv.workspace_root.as_deref())
             .map(PathBuf::from);
-        tool_ok_json(
-            cb(DelegateCallSpec {
-                parent_run_id: self.sequencer.run_id().to_string(),
-                conversation_id: self.conversation_id.clone(),
-                parent_mode: delegated_permission_mode(parent_mode),
-                workspace_cwd: self.workspace_cwd.clone(),
-                workspace_root,
-                model_id: conv.active_model,
-                task,
-                role,
-                acceptance_criteria,
-                max_tool_steps,
-                max_duration_secs,
-            })
-            .await?,
-        )
+        let payload = cb(DelegateCallSpec {
+            parent_run_id: self.sequencer.run_id().to_string(),
+            conversation_id: self.conversation_id.clone(),
+            parent_mode: delegated_permission_mode(parent_mode),
+            workspace_cwd: self.workspace_cwd.clone(),
+            workspace_root,
+            model_id: conv.active_model,
+            task,
+            role,
+            acceptance_criteria,
+            max_tool_steps,
+            max_duration_secs,
+        })
+        .await?;
+        let usage = payload.get("usage").cloned();
+        let mut resp = tool_ok_json(payload)?;
+        if let Some(u) = usage {
+            resp["usage"] = u;
+        }
+        Ok(resp)
     }
 }

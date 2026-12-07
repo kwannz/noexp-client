@@ -155,13 +155,17 @@ async function withSettingsPage(t, run) {
     const DIALOG = '[role="dialog"][aria-label="Settings"]';
     const js = (expression) => page.evaluate(expression);
     const rules = `document.querySelector(${JSON.stringify(DIALOG)})?.querySelector("textarea")`;
+    const instructionsTab = `${DIALOG} [data-testid=settings-nav-instructions]`;
     const ctrlComma = () => pressKey(page, ",", "Comma", 2);
     // One Ctrl+, as soon as the Settings entry is on screen must open Settings; no second press.
+    // The rules editor is in Instructions; General holds the desktop update source.
     const open = async () => {
       await until(() => js(`!document.querySelector(${JSON.stringify(DIALOG)}) && !!document.querySelector('button[aria-label="Toggle settings"]')`),
         "Settings must be closed and its entry shown before Ctrl+,");
       await ctrlComma();
-      await until(() => js(`!!${rules}`), "A single Ctrl+, must open Settings");
+      await until(() => js(`!!document.querySelector(${JSON.stringify(DIALOG)})`), "A single Ctrl+, must open Settings");
+      await clickElement(page, instructionsTab);
+      await until(() => js(`!!${rules}`), "Instructions must show the rules editor");
     };
     const closed = () => until(() => js(`!document.querySelector(${JSON.stringify(DIALOG)})`), "Settings must close");
     const fill = async (value) => {
