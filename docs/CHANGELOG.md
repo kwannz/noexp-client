@@ -2,6 +2,11 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-07 CREAO-ORCA-UI-03
+
+- **CREAO 1:1 最终像素齐边与顶栏减重**：解除欢迎页输入框内层 `max-w-thread` 约束，使输入框与下方 820px 账户横幅、本机能力状态条及 4 列卡片严格左右齐平；群聊房间在非面板互换态隐藏冗余 `WorkspacePanelHeader`，避免与 `GroupMembersBar` 重复堆叠；技能详情右上角「隐藏模板」升级为统一描边次级按钮。
+- **全实体删除闭环与跨房间 Orca Bot 资料库同步**：`TasksDrawer` 待办与层级工作任务接入 `ConfirmDeleteModal`，至此全部 8 个实体管理抽屉均统一具备安全确认删除闭环；打开 Bot `私聊 (Home)` 时同步将 `homeConversationId` 写回本地可复用 Orca Bot 资料库，使跨房间复用的同一 Bot 共享唯一持久化私聊会话。
+
 ## [v0.1.0] - 2026-12-07 CREAO-ORCA-UI-02
 
 - **P0 群聊与交互缺陷彻底清零**：空群聊房间隐藏 Welcome Home 并展示专属 Orca `GroupRoomEmptyState`（含成员卡、`@` 提及与 `私聊` 入口）；修复空群聊内点击 `+ 新对话` 死锁；Bot `私聊 (Home)` 持久化并复用 `homeConversationId` 避免重复建会话；顶栏「媒体」快捷动作改接真实 `videoStudioArtifact` 与非斜杠提示词；新建/删除成员或删除群聊自动清理孤儿 `EmbeddedSqlite` 记忆宫殿并清理前端群聊缓存。

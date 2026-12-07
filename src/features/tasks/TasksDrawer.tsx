@@ -8,7 +8,7 @@ import { CheckSquare, GitBranch, ListChecks, Pencil, Plus, Sparkles, Square, Tra
 import type { TodoPriority, WorkTaskItem, WorkTaskStatus } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
-import { EntityDrawer, TagListInput } from "@/ui/EntityDrawer";
+import { ConfirmDeleteModal, EntityDrawer, TagListInput } from "@/ui/EntityDrawer";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Meter } from "@/ui/primitives";
 import {
@@ -143,6 +143,7 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
   const [criteriaText, setCriteriaText] = useState("");
   const [evidenceText, setEvidenceText] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ kind: "todo" | "task"; id: string; title: string } | null>(null);
 
   const todoProgress = useMemo(() => computeTodoProgress(todos), [todos]);
   const allTodoTags = useMemo(() => collectTagsFromItems(todos), [todos]);
@@ -268,7 +269,7 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Badge variant={PRIORITY_VARIANT[item.priority]}>{t(`tasks.priority.${item.priority}`)}</Badge>
                     {item.tags.map((tag) => <Badge key={tag} variant="neutral">#{tag}</Badge>)}
-                    <button type="button" onClick={() => void deleteTodo(item.id)} aria-label={t("common.delete")} className="p-1 text-ink-muted hover:text-accent-rose">
+                    <button type="button" onClick={() => setPendingDelete({ kind: "todo", id: item.id, title: item.title })} aria-label={t("common.delete")} className="p-1 text-ink-muted hover:text-accent-rose">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -371,13 +372,30 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
                     const sk = skills.find((s) => s.id === skillId);
                     if (sk) void createSubtasksFromSkill(parentTask, sk);
                   }}
-                  onDelete={(id) => void deleteWorkTask(id)}
+                  onDelete={(id) => {
+                    const target = workTasks.find((item) => item.id === id);
+                    setPendingDelete({ kind: "task", id, title: target?.title ?? id });
+                  }}
                   onInspectRun={onInspectRun} />
               ))}
             </div>
           )}
         </div>
       )}
+      <ConfirmDeleteModal
+        open={pendingDelete !== null}
+        title={t("common.delete")}
+        description={pendingDelete?.title}
+        busy={saving}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          const target = pendingDelete;
+          setPendingDelete(null);
+          if (target.kind === "todo") void deleteTodo(target.id);
+          else void deleteWorkTask(target.id);
+        }}
+      />
     </EntityDrawer>
   );
 }

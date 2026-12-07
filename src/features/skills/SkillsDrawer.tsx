@@ -555,8 +555,8 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                           <Plus className="h-3 w-3" />{t("skills.installTemplate")}
                         </Button>
                       )}
-                      <Button size="xs" variant="ghost" onClick={() => hideTemplate(selectedTemplate.templateId)} title={hideTemplateLabel}>
-                        <EyeOff className="h-3 w-3" />
+                      <Button size="xs" variant="outline" onClick={() => hideTemplate(selectedTemplate.templateId)} title={hideTemplateLabel}>
+                        <EyeOff className="h-3 w-3" /><span>{hideTemplateLabel}</span>
                       </Button>
                     </div>
                   </div>

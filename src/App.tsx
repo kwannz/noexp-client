@@ -52,7 +52,7 @@ import { usePendingAsks } from "@/features/ask/store";
 import { keepAttachmentCountsOf } from "@/features/chat/attachmentsAtReload";
 import { GroupMembersBar } from "@/features/chat/GroupMembersBar";
 import { GroupRoomModal } from "@/features/chat/GroupRoomModal";
-import { encodeBotProfileMeta, parseBotProfileMeta } from "@/features/chat/groupBotMeta";
+import { encodeBotProfileMeta, parseBotProfileMeta, savedBotProfileFromGroupBot, upsertSavedBotProfile } from "@/features/chat/groupBotMeta";
 import { useGroupStore } from "@/features/chat/groupStore";
 import { videoStudioArtifact } from "@/features/preview/localVideo";
 import { mainConversations, selectChatDraft, useChatStore } from "@/features/chat/store";
@@ -463,6 +463,10 @@ export function App() {
         const nextBots = currentBots.map((item) => item.id === bot.id
           ? { ...item, role: encodeBotProfileMeta({ ...parseBotProfileMeta(item.role), homeConversationId: conv.id }) }
           : item);
+        const updatedTarget = nextBots.find((item) => item.id === bot.id);
+        if (updatedTarget) {
+          upsertSavedBotProfile(savedBotProfileFromGroupBot(updatedTarget));
+        }
         try {
           const saved = await ipc.saveGroupBots(activeConvId, nextBots);
           useGroupStore.getState().patch(activeConvId, { bots: saved, loaded: true });
@@ -544,7 +548,7 @@ export function App() {
   const chatPane = (
     <main key="panel-chat" aria-label={treeView?.conversation.title || t("layout.chatPaneTitle")} data-workspace-home={welcome || undefined} style={{ contain: "layout style" }}
       className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative">
-      {!welcome && <WorkspacePanelHeader compact canSwap={allowSwap} onSwap={swapPanels} swapTestId="chat-swap-btn"
+      {!welcome && (!isGroupRoom || allowSwap) && <WorkspacePanelHeader compact canSwap={allowSwap} onSwap={swapPanels} swapTestId="chat-swap-btn"
         onPointerDown={allowSwap ? (e) => startPanelHeaderDrag(layout.placement.chat, e) : undefined}
         actions={chatActions}>
         <span className="text-[11.5px] font-medium text-ink-secondary truncate">
