@@ -11,8 +11,9 @@ import { useI18n, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { ConfirmDeleteModal, EntityDrawer, FilterSearchBar } from "@/ui/EntityDrawer";
+import { isImeComposing } from "@/ui/ime";
 import { PRESS_TRANSITION } from "@/ui/motion";
-import { Badge, Button } from "@/ui/primitives";
+import { Badge, Button, Select } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { buildPalaceExportJson, createEmptyPalaceDraft, parsePalaceImportJson, validatePalaceDraft } from "@/features/memory/memoryLogic";
 import { useMemoryStore } from "@/features/memory/store";
@@ -32,8 +33,33 @@ const SOURCE_KEYS: Record<MemorySource, TranslationKey> = {
 };
 const INPUT = "w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60";
 
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
+}
+
+function localizePalaceValidationError(locale: string, err: string): string {
+  if (err === "Palace name is required.") {
+    return tr(locale, err, "请输入记忆宫殿名称。", "請輸入記憶宮殿名稱。");
+  }
+  if (err === "Qdrant URL is required for the external Qdrant backend.") {
+    return tr(locale, err, "外部 Qdrant 后端需要填写 Qdrant URL。", "外部 Qdrant 後端需要填寫 Qdrant URL。");
+  }
+  if (err === "Qdrant URL must use http:// or https://.") {
+    return tr(locale, err, "Qdrant URL 必须以 http:// 或 https:// 开头。", "Qdrant URL 必須以 http:// 或 https:// 開頭。");
+  }
+  if (err === "Qdrant URL is not a valid URL.") {
+    return tr(locale, err, "Qdrant URL 格式无效。", "Qdrant URL 格式無效。");
+  }
+  if (err === "Chunk size must be at least 64 characters.") {
+    return tr(locale, err, "分块大小至少为 64 个字符。", "分塊大小至少為 64 個字元。");
+  }
+  return err;
+}
+
 export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: MemoryPalaceDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     palaces, activePalaceId, mountedByConversation, entries, setPalaces, setActivePalaceId,
     setMountedForConversation, toggleMountForConversation, setWritableForConversation, setEntries, removeEntry,
@@ -53,6 +79,7 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
   const [newRoom, setNewRoom] = useState("general");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [confirmDeletePalace, setConfirmDeletePalace] = useState<PalaceConfig | null>(null);
+  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState<MemoryEntry | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const notify = useCallback((text: string) => { setStatusBanner(text); onNotice?.(text); }, [onNotice]);
@@ -93,7 +120,7 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
   const handleSavePalace = async () => {
     if (!draft) return;
     const validationErr = validatePalaceDraft(draft);
-    if (validationErr) { setFormError(validationErr); return; }
+    if (validationErr) { setFormError(localizePalaceValidationError(locale, validationErr)); return; }
     setBusy(true);
     setFormError(null);
     try {
@@ -106,6 +133,7 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
       await refreshPalaces();
       setActivePalaceId(saved.id);
       setEditing(false);
+      notify(tr(locale, "Palace saved", "记忆宫殿已保存", "記憶宮殿已儲存"));
     } catch (err) { setFormError(describeAppError(err, t).summary); }
     finally { setBusy(false); }
   };
@@ -121,6 +149,7 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
         await ipc.mountPalaces({ conversationId, palaceIds: nextIds });
       }
       await refreshPalaces();
+      notify(tr(locale, "Palace deleted", "记忆宫殿已删除", "記憶宮殿已刪除"));
     } catch (err) { notifyFailure(err); }
     finally { setBusy(false); }
   };
@@ -143,13 +172,20 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
       });
       setNewContent("");
       await refreshEntries(selectedPalace.id);
+      notify(tr(locale, "Memory entry added", "记忆条目已添加", "記憶條目已新增"));
     } catch (err) { notifyFailure(err); }
     finally { setBusy(false); }
   };
 
   const handleDeleteEntry = async (entry: MemoryEntry) => {
-    try { await ipc.deleteMemory({ palaceId: entry.palaceId, entryId: entry.id }); removeEntry(entry.id); }
-    catch (err) { notifyFailure(err); }
+    setBusy(true);
+    try {
+      await ipc.deleteMemory({ palaceId: entry.palaceId, entryId: entry.id });
+      removeEntry(entry.id);
+      setConfirmDeleteEntry(null);
+      notify(tr(locale, "Memory entry deleted", "记忆条目已删除", "記憶條目已刪除"));
+    } catch (err) { notifyFailure(err); }
+    finally { setBusy(false); }
   };
 
   const handleExport = async () => {
@@ -159,6 +195,7 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
       const exported = await ipc.exportPalace(selectedPalace.id);
       const filename = buildExportFilename(selectedPalace.name, "json", { fallback: "noexp-palace", uniqueSuffix: selectedPalace.id.slice(0, 8) });
       triggerTextDownload(buildPalaceExportJson(selectedPalace.name, exported), filename, "application/json;charset=utf-8");
+      notify(tr(locale, "Palace exported", "记忆宫殿已导出", "記憶宮殿已匯出"));
     } catch (err) { notifyFailure(err); }
     finally { setBusy(false); }
   };
@@ -231,10 +268,10 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
           </label>
           <label className="block space-y-1">
             <span className="text-[11px] text-ink-secondary">{t("memory.backend")}</span>
-            <select value={draft.backend} onChange={(e) => setDraft({ ...draft, backend: e.target.value === "qdrant" ? "qdrant" : "embedded_sqlite" })} className={INPUT}>
+            <Select wrapperClassName="flex w-full" value={draft.backend} onChange={(e) => setDraft({ ...draft, backend: e.target.value === "qdrant" ? "qdrant" : "embedded_sqlite" })} className="bg-canvas">
               <option value="embedded_sqlite">{t("memory.backend.embedded")}</option>
               <option value="qdrant">{t("memory.backend.qdrant")}</option>
-            </select>
+            </Select>
           </label>
           {draft.backend === "qdrant" && (
             <div className="space-y-2.5 rounded-lg bg-canvas/70 border border-hairline p-2.5">
@@ -318,9 +355,13 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
           </div>
 
           <div className="rounded-xl bg-canvas border border-hairline p-3 flex items-center gap-2">
-            <input value={newRoom} onChange={(e) => setNewRoom(e.target.value)} placeholder={t("memory.addEntryRoom")}
+            <input value={newRoom} onChange={(e) => setNewRoom(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e)) { e.preventDefault(); void handleRememberManual(); } }}
+              placeholder={t("memory.addEntryRoom")}
               className="w-28 h-8 px-2 rounded-lg bg-elevated border border-hairline font-mono text-[11.5px] text-ink-primary focus:outline-none focus:border-accent-warm/60" />
-            <input value={newContent} onChange={(e) => setNewContent(e.target.value)} placeholder={t("memory.addEntryPlaceholder")}
+            <input value={newContent} onChange={(e) => setNewContent(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e)) { e.preventDefault(); void handleRememberManual(); } }}
+              placeholder={t("memory.addEntryPlaceholder")}
               className="flex-1 h-8 px-2.5 rounded-lg bg-elevated border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60" />
             <Button variant="accent" size="xs" className="h-8" disabled={busy || !newContent.trim()} onClick={() => void handleRememberManual()}>
               {t("memory.addEntryButton")}
@@ -350,7 +391,7 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
                         <Badge variant="neutral" className="font-mono text-[9.5px]">{entry.room}</Badge>
                         <Badge variant={entry.source === "auto_distill" ? "cool" : "warm"} className="text-[9.5px]">{t(SOURCE_KEYS[entry.source])}</Badge>
                       </div>
-                      <button type="button" onClick={() => void handleDeleteEntry(entry)} aria-label={t("memory.deleteEntry")}
+                      <button type="button" onClick={() => setConfirmDeleteEntry(entry)} aria-label={t("memory.deleteEntry")}
                         className="p-1 rounded text-ink-muted hover:text-accent-rose hover:bg-[var(--accent-rose-soft)] transition-colors">
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -376,6 +417,9 @@ export function MemoryPalaceDrawer({ open, onClose, conversationId, onNotice }: 
       <ConfirmDeleteModal open={confirmDeletePalace !== null} title={t("memory.deletePalace")} description={confirmDeletePalace?.name}
         busy={busy} onCancel={() => setConfirmDeletePalace(null)}
         onConfirm={() => { if (confirmDeletePalace) void handleDeletePalace(confirmDeletePalace.id); }} />
+      <ConfirmDeleteModal open={confirmDeleteEntry !== null} title={t("memory.deleteEntry")} description={confirmDeleteEntry?.content.slice(0, 120)}
+        busy={busy} onCancel={() => setConfirmDeleteEntry(null)}
+        onConfirm={() => { if (confirmDeleteEntry) void handleDeleteEntry(confirmDeleteEntry); }} />
     </EntityDrawer>
   );
 }

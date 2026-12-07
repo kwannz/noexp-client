@@ -196,7 +196,7 @@ export function FilterSearchBar<T extends string = string>({
                 className={cn(
                   "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
                   selected
-                    ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-accent-warm"
+                    ? "border-primary/40 bg-primary/10 text-ink-primary"
                     : "border-hairline bg-elevated text-ink-secondary hover:text-ink-primary",
                 )}
               >

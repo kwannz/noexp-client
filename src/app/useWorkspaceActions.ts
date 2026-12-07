@@ -155,6 +155,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   }, [showToast]);
 
   const loadConversationTree = useCallback(async (conversationId: string, activate = true) => {
+    if (activate) useLayoutStore.getState().setActivePage(null);
     const intent = activate ? ++navigation.current : navigation.current;
     if (!activate && activeConvIdRef.current !== conversationId) return false;
     const pending: MainChatSelection | null = activate ? { phase: "loading", id: activeConvIdRef.current } : null;
@@ -392,13 +393,22 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
       return;
     }
 
+    const group = groupState(owner);
     const compactCommand = isOverrideSend ? null : parseCompactCommand(content);
     if (compactCommand) {
-      updateDraft(owner, (cur) => ({ text: cur.text === draft.text ? "" : cur.text }));
-      await handleCompactHistory(compactCommand.instructions, owner);
+      if (!isGatewayConfigured(config) && !isGatewayConfigured(options?.overrideConfig ?? null)) {
+        openSettingsForGateway();
+        return;
+      }
+      if (owner && group.activeRoundId) {
+        showToast(t("toast.compactionWaitBeforeSend"));
+        return;
+      }
+      if (await handleCompactHistory(compactCommand.instructions, owner)) {
+        updateDraft(owner, (cur) => ({ text: cur.text === draft.text ? "" : cur.text }));
+      }
       return;
     }
-    const group = groupState(owner);
     const sentDraft: SentDraft | null = isOverrideSend ? null : { text: draft.text, content, attachments: sentAttachments };
     if (owner && queuesForCompaction(isCompactingByHand(useCompactionStore.getState(), owner))) {
       if (group.bots.length > 0) showToast(t("toast.compactionWaitBeforeSend"));
@@ -746,13 +756,14 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
   const gatewayHostLabel = useMemo(() => formatGatewayHost(config?.gatewayBaseUrl), [config?.gatewayBaseUrl]);
 
   const handleChangePermissionMode = useCallback(async (nextMode: PermissionMode) => {
-    if (!activeConvId) return;
+    const targetId = activeConvId ?? (await handleNewChat());
+    if (!targetId) return;
     try {
-      await ipc.setConversationPermission(activeConvId, nextMode);
-      await refreshConversationAndList(activeConvId);
+      await ipc.setConversationPermission(targetId, nextMode);
+      await refreshConversationAndList(targetId);
       showToast(t("perm.cycleTooltip", { mode: t(`perm.mode.${nextMode}`) }));
     } catch (err) { showToast(err, "error"); }
-  }, [activeConvId, refreshConversationAndList, showToast, t]);
+  }, [activeConvId, handleNewChat, refreshConversationAndList, showToast, t]);
 
   const handleDeleteMessage = useCallback(async (messageId: string, owner = activeConvId) => {
     if (!owner) return;
@@ -767,6 +778,7 @@ export function useWorkspaceActions(p: UseWorkspaceActionsParams) {
 
   const handleToggleSplit = useCallback((requestedTab?: SplitPaneTab) => {
     const openSplit = (tabToOpen: SplitPaneTab) => {
+      useLayoutStore.getState().setActivePage(null);
       setSplitTab(tabToOpen);
       setSplitOpen(true);
       if (tabToOpen === "browser" && spaces.length === 0) void handleAllocateSpace();

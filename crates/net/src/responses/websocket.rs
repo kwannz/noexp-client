@@ -452,6 +452,11 @@ async fn connect_direct(target: &str, allow_loopback: bool) -> Result<TcpStream,
     if resolved.is_empty() {
         return Err(OpenError::Unreachable);
     }
+    let target_host = target
+        .rsplit_once(':')
+        .map(|(h, _)| h.trim_start_matches('[').trim_end_matches(']'))
+        .unwrap_or(target);
+    let target_is_ip_literal = target_host.parse::<std::net::IpAddr>().is_ok();
     for addr in &resolved {
         let ip = addr.ip();
         let is_loopback = match ip {
@@ -461,7 +466,12 @@ async fn connect_direct(target: &str, allow_loopback: bool) -> Result<TcpStream,
             }
         };
         if !(allow_loopback && is_loopback) {
-            if let Some(reason) = crate::outbound::check_blocked_ip(ip) {
+            let blocked_reason = if target_is_ip_literal {
+                crate::outbound::check_blocked_ip(ip)
+            } else {
+                crate::outbound::check_blocked_resolved_ip(ip)
+            };
+            if let Some(reason) = blocked_reason {
                 return Err(OpenError::Blocked(AppError::coded(
                     "NET-041",
                     ErrorClass::UserFixable,

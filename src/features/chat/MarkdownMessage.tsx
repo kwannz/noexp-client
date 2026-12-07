@@ -3,18 +3,89 @@
  * 边界与依赖：归属 `src/features/chat/`，依赖 `react-markdown`、`remark-gfm`、`@/core/markdown` 与 `@/ui/*`。
  * 核心不变量/约束：超过 24 行的可预览产物默认折叠为卡片；按顺序精确对齐 `extractPreviewableArtifacts` ID。
  */
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Code2, Copy, Download, Play, Sparkles } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
 import { extractArtifactTitle, extractPreviewableArtifacts, isPreviewableLanguage } from "@/core/markdown";
+import { isTauriRuntime } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { Button, Tooltip } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
 
 const CODE_COPY_RESET_MS = 1800;
+const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+function resolveSafeLink(href: string | undefined): { url: string; protocol: string } | null {
+  if (!href) return null;
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (!SAFE_LINK_PROTOCOLS.has(parsed.protocol)) return null;
+    return { url: trimmed, protocol: parsed.protocol };
+  } catch {
+    return null;
+  }
+}
+
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
+
+  const safe = resolveSafeLink(href);
+  if (!safe) {
+    return <span className="text-ink-secondary">{children}</span>;
+  }
+
+  const isDesktopExternal = isTauriRuntime() && (safe.protocol === "http:" || safe.protocol === "https:");
+
+  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!isDesktopExternal) return;
+    e.preventDefault();
+    const markCopied = () => {
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, CODE_COPY_RESET_MS);
+    };
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(safe.url).then(markCopied, () => {
+        void copyToClipboard(safe.url).then((ok) => { if (ok) markCopied(); });
+      });
+    } else {
+      void copyToClipboard(safe.url).then((ok) => { if (ok) markCopied(); });
+    }
+  };
+
+  return (
+    <a
+      href={safe.url}
+      target={isDesktopExternal ? undefined : "_blank"}
+      rel={isDesktopExternal ? undefined : "noopener noreferrer"}
+      title={copied ? t("account.linkCopied") : isDesktopExternal ? `${t("account.copyLink")}: ${safe.url}` : safe.url}
+      onClick={handleClick}
+      className="text-accent-cool underline decoration-accent-cool/40 underline-offset-2 hover:opacity-85"
+    >
+      {children}
+      {copied && (
+        <span
+          role="status"
+          className="ml-1 inline-flex items-center gap-0.5 rounded bg-[var(--accent-emerald-soft)] px-1 py-0.5 text-[10.5px] font-medium text-accent-emerald no-underline"
+        >
+          <Check className="h-2.5 w-2.5" strokeWidth={2} />
+          {t("account.linkCopied")}
+        </span>
+      )}
+    </a>
+  );
+}
 
 function CodeBlockView({
   language, code, messageId, resolvedArtifact, onPreview,
@@ -134,11 +205,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       li: ({ children }) => <li className="leading-[1.65]">{children}</li>,
       blockquote: ({ children }) => <blockquote className="my-3 pl-3.5 border-l-2 border-accent-warm/60 text-ink-secondary italic">{children}</blockquote>,
       hr: () => <hr className="my-4 border-hairline" />,
-      a: ({ href, children }) => (
-        <a href={href} target="_blank" rel="noreferrer" className="text-accent-cool underline decoration-accent-cool/40 underline-offset-2 hover:opacity-85">
-          {children}
-        </a>
-      ),
+      a: ({ href, children }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
       table: ({ children }) => (
         <div className="my-3 overflow-x-auto rounded-xl border border-hairline">
           <table className="w-full border-collapse text-left text-[12.5px]">{children}</table>

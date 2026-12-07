@@ -4,7 +4,7 @@
  * 核心不变量/约束：弹层/抽屉关闭时自动归还键盘焦点；进度条仅做合成器 `scaleX` 动画；零 `as` 断言与零 `transition-all`。
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, X } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { exitingAttrs, PRESS_TRANSITION, usePresence } from "@/ui/motion";
 import { isImeComposing } from "@/ui/ime";
@@ -19,7 +19,7 @@ const BUTTON_VARIANTS: Record<NonNullable<ButtonProps["variant"]>, string> = {
   default: "bg-elevated text-ink-primary border border-hairline hover:border-strong",
   ghost: "bg-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary",
   outline: "bg-transparent text-ink-primary border border-hairline hover:bg-subtle hover:border-strong",
-  accent: "bg-accent-warm text-accent-warm-ink hover:opacity-90 font-semibold",
+  accent: "bg-primary text-primary-ink hover:opacity-90 font-semibold",
   danger: "bg-[var(--accent-rose-soft)] text-accent-rose border border-accent-rose/35 hover:border-accent-rose/60",
 };
 
@@ -34,7 +34,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "default", size = "md", ...props }, ref) => (
     <button ref={ref} {...props} className={cn(
       PRESS_TRANSITION,
-      "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
+      "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-45 select-none",
       BUTTON_VARIANTS[variant],
       BUTTON_SIZES[size],
       className,
@@ -87,6 +87,36 @@ export function InlineNotice({ tone, children, action }: InlineNoticeProps) {
   );
 }
 
+export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
+  wrapperClassName?: string;
+}
+
+export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
+  ({ className, wrapperClassName, children, disabled, ...props }, ref) => (
+    <span className={cn("relative inline-flex items-center", wrapperClassName)}>
+      <select
+        ref={ref}
+        disabled={disabled}
+        {...props}
+        className={cn(
+          "h-8 w-full appearance-none rounded-lg border border-hairline bg-surface pl-2.5 pr-8 text-xs text-ink-primary focus:border-strong focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-surface [&>option]:text-ink-primary",
+          className,
+        )}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-ink-muted",
+          disabled && "opacity-50",
+        )}
+      />
+    </span>
+  ),
+);
+Select.displayName = "Select";
+
 export interface SwitchProps {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
@@ -99,12 +129,12 @@ export function Switch({ checked, onCheckedChange, disabled, label }: SwitchProp
     <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-base ease-spring active:scale-[0.96] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:opacity-40",
-        checked ? "bg-accent-warm border-accent-warm" : "bg-elevated border-strong",
+        "relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-base ease-spring active:scale-[0.96] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:opacity-40",
+        checked ? "bg-primary border-primary" : "bg-elevated border-strong",
       )}>
       <span className={cn(
         "pointer-events-none block h-3 w-3 rounded-full shadow-sm transition-transform duration-base ease-spring",
-        checked ? "translate-x-[15px] bg-accent-warm-ink" : "translate-x-[2px] bg-ink-secondary",
+        checked ? "translate-x-[15px] bg-primary-ink" : "translate-x-[2px] bg-ink-secondary",
       )} />
     </button>
   );

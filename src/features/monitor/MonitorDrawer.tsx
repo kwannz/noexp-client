@@ -3,7 +3,7 @@
  * 边界与依赖：依赖 `@/ui/EntityDrawer`、`@/ui/primitives`、`./store` 与 `./VersionTab`，移除开发期专用的 `CodeMetricsTab`。
  * 核心不变量/约束：支持独立抽屉与 `DiagnosticsHubDrawer` 嵌入页签双模式，零 `as` 断言与零跨 `features/` 引用。
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, BarChart3, Bug, Clock, FileCode2, Flame, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import type { ErrorHotspot } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
@@ -45,6 +45,10 @@ export function MonitorDrawer({
   const [activeTab, setActiveTab] = useState<MonitorTab>("overview");
   const { windowHours, loading, error, snapshot, recentTrace, setWindowHours, refresh } = useMonitorStore();
 
+  useEffect(() => {
+    if (open) void refresh();
+  }, [open, refresh]);
+
   const kpis = useMemo(() => computeMonitorKpis(snapshot), [snapshot]);
   const buckets = snapshot?.buckets ?? [];
   const hotspots = snapshot?.hotspots ?? [];
@@ -54,12 +58,12 @@ export function MonitorDrawer({
   return (
     <EntityDrawer open={open} onClose={onClose} embedded={embedded} title={t("monitor.title")}
       subtitle={t("monitor.subtitle")} widthClass="w-full sm:w-[620px]" loading={loading}
-      error={activeTab === "overview" ? error : null} onRefresh={() => void refresh()}>
+      error={activeTab === "overview" ? error : null}>
       <div className="flex items-center gap-1.5 border-b border-hairline pb-2.5">
         {MONITOR_TABS.map((tab) => (
           <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)}
             className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-              activeTab === tab.id ? "border-accent-warm/40 bg-[var(--accent-warm-soft)] text-accent-warm"
+              activeTab === tab.id ? "border-primary/40 bg-primary/10 text-ink-primary"
                 : "border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary"
             }`}>
             {t(tab.key)}

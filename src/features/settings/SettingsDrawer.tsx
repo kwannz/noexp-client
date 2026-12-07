@@ -15,7 +15,7 @@ import type { ModelCatalogStatus } from "@/core/models";
 import { THEME_PRESETS, type ThemePreference, type ThemePreset } from "@/core/theme";
 import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
 import { PRESS_TRANSITION } from "@/ui/motion";
-import { Badge, Button, Dialog, SegmentedControl } from "@/ui/primitives";
+import { Badge, Button, Dialog, SegmentedControl, Select } from "@/ui/primitives";
 import { cn, copyToClipboard } from "@/ui/utils";
 import { AccountSection } from "@/features/settings/AccountSection";
 import { CompactionSection } from "@/features/settings/CompactionSection";
@@ -407,13 +407,13 @@ export function SettingsDrawer({
             </Button>
           </div>
           {models.filter((m) => m.kind !== "image").length > 0 ? (
-            <select data-testid="settings-default-model" value={draft.defaultModel} onChange={(e) => patchDraft({ defaultModel: e.target.value })}
-              className="w-full h-9 px-2 rounded-lg bg-elevated border border-hairline text-[12.5px] text-ink-primary focus:outline-none focus:border-accent-warm/60">
+            <Select wrapperClassName="flex w-full" data-testid="settings-default-model" value={draft.defaultModel} onChange={(e) => patchDraft({ defaultModel: e.target.value })}
+              className="h-9 bg-elevated text-[12.5px]">
               {!models.some((m) => m.id === draft.defaultModel && m.kind !== "image") && (
                 <option value={draft.defaultModel}>{`${draft.defaultModel} · ${t("models.unverified")}`}</option>
               )}
               {models.filter((m) => m.kind !== "image").map((m) => <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} (${m.id})`}</option>)}
-            </select>
+            </Select>
           ) : (
             <>
               <div data-testid="settings-default-model" className="font-mono text-sm text-ink-primary">{draft.defaultModel}</div>

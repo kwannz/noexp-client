@@ -24,6 +24,10 @@ export function PermissionModePill({ mode, onChange, dismissSignal = false }: Pe
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   useDismissPopover(open, () => setOpen(false), wrapRef, dismissSignal);
+  const openBelow =
+    typeof window !== "undefined" &&
+    wrapRef.current !== null &&
+    wrapRef.current.getBoundingClientRect().top < window.innerHeight * 0.48;
 
   return (
     <div ref={wrapRef} className="relative">
@@ -45,7 +49,12 @@ export function PermissionModePill({ mode, onChange, dismissSignal = false }: Pe
         </button>
       </Tooltip>
       {open && (
-        <div className="fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:bottom-9 sm:left-0 sm:z-30 sm:w-64 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-1.5 shadow-popover space-y-1">
+        <div
+          className={cn(
+            "fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:left-0 sm:z-30 sm:w-64 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-1.5 shadow-popover space-y-1",
+            openBelow ? "sm:bottom-auto sm:top-9" : "sm:top-auto sm:bottom-9",
+          )}
+        >
           <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-semibold text-ink-muted">
             <span>{t("perm.selectorTitle")}</span><span className="font-mono">{t("perm.shiftTabHint")}</span>
           </div>
@@ -75,6 +84,10 @@ export function QuickSkillPicker({ presets, onApplySkill, onOpenSkillsDrawer, di
   const [filter, setFilter] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
   useDismissPopover(open, () => setOpen(false), wrapRef, dismissSignal);
+  const openBelow =
+    typeof window !== "undefined" &&
+    wrapRef.current !== null &&
+    wrapRef.current.getBoundingClientRect().top < window.innerHeight * 0.48;
 
   const filteredSkills = useMemo(() => presets.filter((p) => matchesSkillQuery(p, filter)), [presets, filter]);
   if (presets.length === 0) return null;
@@ -101,7 +114,13 @@ export function QuickSkillPicker({ presets, onApplySkill, onOpenSkillsDrawer, di
       </button>
 
       {open && (
-        <div data-testid="composer-skill-picker" className="fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:bottom-9 sm:left-0 sm:z-30 sm:w-72 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-2 shadow-popover space-y-1.5">
+        <div
+          data-testid="composer-skill-picker"
+          className={cn(
+            "fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:left-0 sm:z-30 sm:w-72 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-2 shadow-popover space-y-1.5",
+            openBelow ? "sm:bottom-auto sm:top-9" : "sm:top-auto sm:bottom-9",
+          )}
+        >
           <div className="flex items-center justify-between gap-1.5 px-1">
             <span className="text-[11px] font-semibold text-ink-primary">{t("composerSkill.title")}</span>
             {onOpenSkillsDrawer && (

@@ -9,6 +9,7 @@ fn picker() -> ProcessSpec {
     ProcessSpec::new("/usr/bin/osascript").args([
         "-e",
         r#"try
+tell current application to activate
 return POSIX path of (choose folder)
 on error number -128
 return ""

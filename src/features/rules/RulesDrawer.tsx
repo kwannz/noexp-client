@@ -8,7 +8,7 @@ import { Lock, Plus, RotateCcw, Shield, ShieldAlert, Trash2 } from "lucide-react
 import type { UserRuleAction } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ConfirmDeleteModal, EntityDrawer } from "@/ui/EntityDrawer";
-import { Badge, Button } from "@/ui/primitives";
+import { Badge, Button, Select } from "@/ui/primitives";
 import { useRulesStore } from "@/features/rules/store";
 
 type RuleTarget = "all" | "browser" | "ssh" | "plugin";
@@ -54,6 +54,7 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
   };
 
   const busy = loading || saving;
+  const hasDefaultRules = (snapshot?.defaultRules.length ?? 0) > 0;
 
   return (
     <EntityDrawer open={open} onClose={onClose} title={t("rules.title")} subtitle={t("rules.subtitle")}
@@ -72,13 +73,14 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
       <section className="space-y-2.5 rounded-xl border border-hairline bg-elevated/40 p-3.5">
         <h3 className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-primary"><Shield className="h-3.5 w-3.5 text-accent-cool" />{t("rules.defaultSection")}</h3>
         <div className="grid grid-cols-1 gap-2">
-          <select value={exRuleId || snapshot?.defaultRules[0]?.id || ""} onChange={(e) => setExRuleId(e.target.value)} className={INPUT_CLS}>
-            {(snapshot?.defaultRules ?? []).map((r) => <option key={r.id} value={r.id} className="bg-surface">{r.id}</option>)}
-          </select>
+          <Select wrapperClassName="flex w-full" value={exRuleId || snapshot?.defaultRules[0]?.id || ""} disabled={busy || !hasDefaultRules} onChange={(e) => setExRuleId(e.target.value)} className="bg-canvas">
+            {!hasDefaultRules && <option value="">{loading ? t("common.loading") : "—"}</option>}
+            {(snapshot?.defaultRules ?? []).map((r) => <option key={r.id} value={r.id}>{r.id}</option>)}
+          </Select>
           <input value={exScope} onChange={(e) => setExScope(e.target.value)} placeholder={t("rules.exceptionScopePlaceholder")} className={`${INPUT_CLS} font-mono`} />
           <div className="flex items-center gap-2">
             <input value={exNote} onChange={(e) => setExNote(e.target.value)} placeholder={t("rules.exceptionNotePlaceholder")} className={`flex-1 ${INPUT_CLS}`} />
-            <Button size="xs" variant="outline" disabled={busy || !exScope.trim()} onClick={() => void handleAddException()}>
+            <Button size="xs" variant="outline" disabled={busy || !hasDefaultRules || !exScope.trim()} onClick={() => void handleAddException()}>
               <Plus className="h-3 w-3" />{t("rules.addException")}
             </Button>
           </div>
@@ -105,13 +107,13 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
           <input value={ruleName} onChange={(e) => setRuleName(e.target.value)} placeholder={t("rules.ruleNamePlaceholder")} className={INPUT_CLS} />
           <input value={rulePattern} onChange={(e) => setRulePattern(e.target.value)} placeholder={t("rules.rulePatternPlaceholder")} className={`${INPUT_CLS} font-mono`} />
           <div className="flex items-center gap-2 flex-wrap">
-            <select value={ruleTarget} onChange={(e) => { if (isRuleTarget(e.target.value)) setRuleTarget(e.target.value); }} className={INPUT_CLS}>
-              {RULE_TARGETS.map((tgt) => <option key={tgt} value={tgt} className="bg-surface">{t(`rules.target.${tgt}`)}</option>)}
-            </select>
-            <select value={ruleAction} onChange={(e) => { if (isUserRuleAction(e.target.value)) setRuleAction(e.target.value); }} className={INPUT_CLS}>
-              <option value="ask" className="bg-surface">{t("rules.action.ask")}</option>
-              <option value="deny" className="bg-surface">{t("rules.action.deny")}</option>
-            </select>
+            <Select value={ruleTarget} onChange={(e) => { if (isRuleTarget(e.target.value)) setRuleTarget(e.target.value); }} className="bg-canvas">
+              {RULE_TARGETS.map((tgt) => <option key={tgt} value={tgt}>{t(`rules.target.${tgt}`)}</option>)}
+            </Select>
+            <Select value={ruleAction} onChange={(e) => { if (isUserRuleAction(e.target.value)) setRuleAction(e.target.value); }} className="bg-canvas">
+              <option value="ask">{t("rules.action.ask")}</option>
+              <option value="deny">{t("rules.action.deny")}</option>
+            </Select>
             <Button size="xs" variant="accent" disabled={busy || !ruleName.trim() || !rulePattern.trim()} onClick={() => void handleAddRule()}>
               <Plus className="h-3 w-3" />{t("rules.addRule")}
             </Button>
@@ -136,11 +138,10 @@ export function RulesDrawer({ open, onClose, onNotice }: RulesDrawerProps) {
         )}
       </section>
 
-      <div className="pt-2 flex items-center justify-between border-t border-hairline">
+      <div className="pt-2 flex items-center justify-start border-t border-hairline">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void resetAll().then((ok) => { if (ok) onNotice?.(t("rules.resetDone")); })}>
           <RotateCcw className="h-3.5 w-3.5" />{t("rules.resetDefaults")}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onClose}>{t("common.close")}</Button>
       </div>
 
       <ConfirmDeleteModal

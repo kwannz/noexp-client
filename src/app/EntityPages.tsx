@@ -3,14 +3,17 @@
  * 边界与依赖：仅在应用组装层组合各 feature；URL 与布局状态共享一个切换入口。
  * 核心不变量：前进/后退和直接地址可恢复页面，切换页面不销毁管理表单状态。
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useLayoutStore } from "@/core/layoutStore";
-import { ENTITY_TOOLS, closeTool } from "./toolRegistry";
+import { ENTITY_TOOLS } from "./toolRegistry";
 
 export function useEntityNavigation(sessionReady: boolean) {
   const active = useLayoutStore((state) => state.activePage);
+  const readyRef = useRef(false);
+  if (sessionReady) readyRef.current = true;
+  const ready = readyRef.current;
   useEffect(() => {
-    if (!sessionReady) return;
+    if (!ready) return;
     let navigatingHistory = false;
     const fromUrl = () => {
       navigatingHistory = true;
@@ -35,7 +38,7 @@ export function useEntityNavigation(sessionReady: boolean) {
       unsubscribe();
       window.removeEventListener("popstate", fromUrl);
     };
-  }, [sessionReady]);
+  }, [ready]);
   return ENTITY_TOOLS.some((tool) => tool.id === active);
 }
 
@@ -44,7 +47,7 @@ export function EntityPages() {
   return (
     <>
       {ENTITY_TOOLS.map(({ id, component: Tool }) => (
-        <Tool key={id} open={active === id} onClose={closeTool} />
+        <Tool key={id} open={active === id} onClose={() => useLayoutStore.getState().setActivePage(null)} />
       ))}
     </>
   );

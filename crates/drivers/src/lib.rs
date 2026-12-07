@@ -13,6 +13,7 @@ mod open;
 pub mod pi;
 mod process;
 pub mod ssh;
+mod system_proxy;
 pub mod terminal;
 pub mod transcription;
 pub mod video_export;
@@ -35,6 +36,7 @@ pub use pi::{
     VerifiedPiBinary, MAX_PI_POOL_PROCESSES,
 };
 pub use ssh::{resolve_ssh_binary, SystemSshExecutor, DEFAULT_SSH_TIMEOUT_SECS};
+pub use system_proxy::hydrate_system_proxy;
 pub use terminal::{
     build_macos_sandbox_profile, probe_sandbox_availability, resolve_shell_invocation,
     spawn_sandboxed, strip_verbatim_prefix, ManagedTerminal, DEFAULT_MAX_CAPTURE_BYTES,

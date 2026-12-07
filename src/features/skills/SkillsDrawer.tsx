@@ -15,7 +15,7 @@ import { triggerTextDownload } from "@/ui/download";
 import { ConfirmDeleteModal, TagListInput } from "@/ui/EntityDrawer";
 import { EntityView } from "@/ui/EntityView";
 import { PRESS_TRANSITION } from "@/ui/motion";
-import { Badge, Button } from "@/ui/primitives";
+import { Badge, Button, Select } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
   collectAllSkillTags, createBlankSkillDraft, duplicateSkillAsCustom,
@@ -76,6 +76,16 @@ function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
   if (locale === "zh-CN") return zhCN;
   if (locale === "zh-TW") return zhTW;
   return en;
+}
+
+function localizeSkillValidationError(locale: string, err: string): string {
+  if (err === "Skill title is required") {
+    return tr(locale, err, "请输入技能标题", "請輸入技能標題");
+  }
+  if (err === "System instructions are required") {
+    return tr(locale, err, "请输入系统指令", "請輸入系統指令");
+  }
+  return err;
 }
 
 export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill }: SkillsDrawerProps) {
@@ -198,7 +208,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
       checklist: checklistText.split("\n").map((l) => l.trim()).filter(Boolean),
     };
     const errMsg = validateSkillDraft(candidate);
-    if (errMsg) { setFormError(errMsg); return; }
+    if (errMsg) { setFormError(localizeSkillValidationError(locale, errMsg)); return; }
     if (await saveSkill(candidate)) {
       setEditingDraft(null);
       setFormError(null);
@@ -212,7 +222,6 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
       setSelected({ kind: "skill", id: existing.id });
       if (alsoApply && onApplySkill) {
         onApplySkill(existing);
-        onClose();
       }
       return;
     }
@@ -221,7 +230,6 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
       setSelected({ kind: "skill", id: next.id });
       if (alsoApply && onApplySkill) {
         onApplySkill(next);
-        onClose();
       }
     }
   };
@@ -307,17 +315,17 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
             <label className="space-y-1"><span className="text-ink-secondary">{t("skills.fieldSubtitle")}</span><input type="text" value={editingDraft.subtitle} onChange={(e) => setEditingDraft({ ...editingDraft, subtitle: e.target.value })} className={INPUT} /></label>
             <label className="space-y-1">
               <span className="text-ink-secondary">{t("skills.fieldCategory")}</span>
-              <select value={editingDraft.category} onChange={(e) => { if (isSkillCategory(e.target.value)) setEditingDraft({ ...editingDraft, category: e.target.value }); }} className={INPUT}>
+              <Select wrapperClassName="flex w-full" value={editingDraft.category} onChange={(e) => { if (isSkillCategory(e.target.value)) setEditingDraft({ ...editingDraft, category: e.target.value }); }} className="border-[#e5e2dc] dark:border-hairline bg-canvas">
                 {EDITABLE_SKILL_CATEGORIES.map((c) => <option key={c} value={c}>{t(`skills.category.${c}`)}</option>)}
-              </select>
+              </Select>
             </label>
             <label className="space-y-1"><span className="text-ink-secondary">{t("skills.fieldVersion")}</span><input type="text" value={editingDraft.version} onChange={(e) => setEditingDraft({ ...editingDraft, version: e.target.value })} className={`${INPUT} font-mono`} /></label>
             <label className="space-y-1 sm:col-span-2">
               <span className="text-ink-secondary">{t("skills.fieldRole")}</span>
-              <select value={editingDraft.recommendedRole ?? ""} onChange={(e) => setEditingDraft({ ...editingDraft, recommendedRole: e.target.value || null })} className={INPUT}>
+              <Select wrapperClassName="flex w-full" value={editingDraft.recommendedRole ?? ""} onChange={(e) => setEditingDraft({ ...editingDraft, recommendedRole: e.target.value || null })} className="border-[#e5e2dc] dark:border-hairline bg-canvas">
                 <option value="">{t("schedules.fieldRoleNone")}</option>
                 {SPECIALIST_ROLE_IDS.map((roleId) => <option key={roleId} value={roleId}>{t(`schedules.role.${roleId}`)}</option>)}
-              </select>
+              </Select>
             </label>
           </div>
           <div className="space-y-1">
@@ -493,7 +501,7 @@ export function SkillsDrawer({ open, onClose, activeSkillId = null, onApplySkill
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {onApplySkill && (
-                        <button type="button" className={CHARCOAL_XS} onClick={() => { onApplySkill(selectedSkill); onClose(); }}>
+                        <button type="button" className={CHARCOAL_XS} onClick={() => onApplySkill(selectedSkill)}>
                           <Play className="h-3 w-3" />{t("skills.tryInChat")}
                         </button>
                       )}

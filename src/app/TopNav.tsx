@@ -3,7 +3,7 @@
  * 边界与依赖：归属 `src/app/`，依赖 `@/core/account/accountFlow`、`@/core/layoutStore`、`@/core/transport` 与 `./toolRegistry`。
  * 核心不变量/约束：欢迎页未登录态不重复展示登录/状态胶囊；顶部图标保持低饱和单色；桌面与 390px 窄屏均常驻展示真实余额或显式不可用态。
  */
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ChevronDown, Film, Image as ImageIcon, Moon, PanelLeft, PanelRight, Presentation, Sun, Users } from "lucide-react";
 import { canSignInHere, formatAccountMoney, resolveAccountDisplayState, type AccountState } from "@/core/account/accountFlow";
 import type { GlobalConfig, ModelSpec, RunUsagePayload } from "@/core/bindings";
@@ -16,7 +16,7 @@ import type { ResolvedTheme } from "@/core/theme";
 import { ipc, isTauriRuntime } from "@/core/transport";
 import { BrandMark } from "@/ui/BrandMark";
 import { PRESS_TRANSITION } from "@/ui/motion";
-import { Badge, Button, Tooltip } from "@/ui/primitives";
+import { Badge, Button, Tooltip, useDismissPopover } from "@/ui/primitives";
 import { cn, formatShortcut } from "@/ui/utils";
 import { NotificationsPopover } from "./NotificationsPopover";
 import { TOPNAV_BUTTON_TOOLS, openTool, toggleTool } from "@/app/toolRegistry";
@@ -54,16 +54,7 @@ export function TopNav({
   const [mediaOpen, setMediaOpen] = useState(false);
   const mediaRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!mediaOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (e.target instanceof Node && !mediaRef.current?.contains(e.target)) setMediaOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMediaOpen(false); };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
-  }, [mediaOpen]);
+  useDismissPopover(mediaOpen, () => setMediaOpen(false), mediaRef, activeDrawer !== null || modelPaletteOpen);
 
   const gatewayHost = formatGatewayHost(config?.gatewayBaseUrl) || t("common.live");
   // U-04: the empty-chat home has its own "connect" prompt, so the bar does not repeat it there.
@@ -92,7 +83,7 @@ export function TopNav({
   const calmIconBtn = "shrink-0 text-neutral-600 hover:text-neutral-900 hover:bg-black/5 dark:text-ink-secondary dark:hover:text-ink-primary dark:hover:bg-subtle";
 
   return (
-    <header className="relative z-30 h-12 shrink-0 flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 bg-canvas select-none">
+    <header className="relative z-[45] h-12 shrink-0 flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 bg-canvas select-none">
       <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
         <Tooltip label={sidebarOpen ? t("nav.hideSidebar") : t("nav.showSidebar")} align="start">
           <Button variant="ghost" size="icon" data-testid="topnav-sidebar-toggle" onClick={onToggleSidebar}
@@ -213,7 +204,7 @@ export function TopNav({
           </div>
         )}
 
-        {!hideWelcomeSignedOutPills && accountView?.kind !== "signed_out" && (showGateway || directoryLabel) && (
+        {!hideWelcomeSignedOutPills && (accountView?.kind !== "signed_out" || gatewayConnected) && (showGateway || directoryLabel) && (
           <div data-testid="topnav-status-pill" className="hidden md:inline-flex items-center h-8 rounded-full border border-[#e8e5df] dark:border-hairline bg-surface text-xs text-neutral-600 dark:text-ink-secondary overflow-hidden">
             {showGateway && (
               <Tooltip align="end" label={!gatewayConnected ? t("nav.gatewayNotConfigured") : t("nav.gatewayConnected", { host: config?.gatewayBaseUrl || t("common.live") })}>

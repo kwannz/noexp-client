@@ -163,9 +163,13 @@ export function Composer({
     return () => { cancelAnimationFrame(fitFrame); observer.disconnect(); };
   }, [value, resolvedRef]);
 
+  const isGroup = groupBots.length > 0;
   const commands = useMemo(
-    () => composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow }),
-    [onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow],
+    () => composerCommands({
+      onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow,
+      isGroup, workspaceFolder, permissionMode,
+    }),
+    [onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow, isGroup, workspaceFolder, permissionMode],
   );
   const mcp = useMcpMentionTools(trigger?.marker === "@");
   const workspace = useWorkspaceMentions(conversationId, workspaceFolder, trigger?.marker === "@");
@@ -187,7 +191,8 @@ export function Composer({
     });
     if (trigger.marker === "/") {
       return [
-        ...commands.filter((c) => (c.run || c.sentWithDraft?.(`${value.slice(0, trigger.start)}${c.name} ${value.slice(trigger.end)}`)) && c.name.startsWith(`/${q}`))
+        ...commands.filter((c) => (c.run || c.sentWithDraft?.(`${value.slice(0, trigger.start)}${c.name} ${value.slice(trigger.end)}`))
+          && (c.name.startsWith(`/${q}`) || Boolean(c.aliases?.some((a) => a.startsWith(`/${q}`)))))
           .map((c): MentionItem => ({
             id: `command:${c.name}`, group: "commands", kind: "command", label: c.name, subtitle: t(c.description),
             badge: t("composer.mentionGroup.commands"), run: c.run, insertText: c.sentWithDraft ? c.name : undefined,
@@ -300,7 +305,7 @@ export function Composer({
       if (!enableBrowser) onToggleBrowser();
       onSelectSpace?.(item.spaceId);
     }
-    requestAnimationFrame(() => el?.focus());
+    focusAt(strippedBefore.length);
   };
 
   const attachItems = async <T extends FileLike>(items: T[], read: (item: T) => Promise<Attachment>) => {
@@ -349,7 +354,14 @@ export function Composer({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
     if (menuShown && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setTrigger(null); return; }
-    if (menuShown && mentionItems.length === 0 && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); return; }
+    if (menuShown && mentionItems.length === 0 && e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (findDraftCommand(value, commands, resolvedRef.current?.selectionStart ?? value.length)) {
+        setTrigger(null);
+        submitPrimaryDraft();
+      }
+      return;
+    }
     if (trigger && mentionItems.length > 0) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -387,13 +399,19 @@ export function Composer({
     }
   };
 
+  const atMenuOpenBelow =
+    typeof window !== "undefined" &&
+    resolvedRef.current !== null &&
+    resolvedRef.current.getBoundingClientRect().top < window.innerHeight * 0.48;
+
   return (
     <div className="workspace-composer relative z-20 shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
       <div className="mx-auto w-full max-w-thread relative">
         {menuShown && trigger && (
           <AtMentionMenu id={menuId} title={t(trigger.marker === "/" ? "composer.slashHeader" : "composer.mentionHeader")}
             emptyLabel={trigger.marker === "/" ? t("composer.slashEmpty") : undefined}
-            items={mentionItems} activeIndex={mentionIndex} onHoverIndex={setMentionIndex} onSelect={applyMentionItem} status={workspaceStatus ?? mcpStatus} />
+            items={mentionItems} activeIndex={mentionIndex} onHoverIndex={setMentionIndex} onSelect={applyMentionItem}
+            status={workspaceStatus ?? mcpStatus} openBelow={atMenuOpenBelow} />
         )}
 
         <ComposerBanners
@@ -542,10 +560,15 @@ export function Composer({
               <Tooltip label={t("composer.mentionTooltip")} side="top" align="start">
                 <Button type="button" variant="ghost" size="icon"
                   onClick={() => {
-                    const next = value && !value.endsWith(" ") ? `${value} @` : `${value}@`;
+                    const next = value && !/\s$/.test(value) ? `${value} @` : `${value}@`;
                     onChange(next);
-                    updateMentionFromText(next);
-                    requestAnimationFrame(() => resolvedRef.current?.focus());
+                    updateMentionFromText(next, next.length);
+                    requestAnimationFrame(() => {
+                      const el = resolvedRef.current;
+                      if (!el) return;
+                      el.focus();
+                      el.setSelectionRange(next.length, next.length);
+                    });
                   }}
                   className="h-7 w-7 rounded-full text-ink-secondary hover:text-ink-primary"
                   aria-label={t("composer.mentionAria")}

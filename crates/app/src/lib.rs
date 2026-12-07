@@ -39,6 +39,7 @@ mod workspace_context;
 mod dispatch_tests;
 
 pub use background_tracker::BackgroundTaskTracker;
+pub use drivers::hydrate_system_proxy;
 pub use event_log::{EventReplayBatch, EventReplayLog, EventSubscription, SequencedStreamEvent};
 pub use logging::{
     enforce_log_retention, init_logging, process_reporter_token, REPORTER_TOKEN_HEADER,

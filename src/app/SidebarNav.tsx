@@ -8,6 +8,7 @@ import { ChevronRight, Languages, MoreHorizontal, PanelLeft, PanelRight, RotateC
 import { LOCALE_OPTIONS, useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { isTauriRuntime } from "@/core/transport";
+import { useDismissPopover } from "@/ui/primitives";
 import { sidebarRowClass } from "@/ui/sidebarRow";
 import { cn } from "@/ui/utils";
 import { SIDEBAR_FOOTER_TOOLS, toggleTool, toolsWithEntry } from "@/app/toolRegistry";
@@ -60,39 +61,34 @@ interface SidebarMoreProps extends SidebarNavProps {
 
 export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }: SidebarMoreProps) {
   const { t, locale, setLocale } = useI18n();
-  const activeDrawer = useLayoutStore((s) => s.activeDrawer ?? s.activePage);
+  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
+  const activePage = useLayoutStore((s) => s.activePage);
+  const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
+  const activeTool = activeDrawer ?? activePage;
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const tools = toolsWithEntry("sidebar-more");
-  const lit = tools.some((tool) => tool.id === activeDrawer);
-
-  useEffect(() => {
-    if (!open) return;
-    requestAnimationFrame(() => menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus());
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target;
-      if (!(target instanceof Node)) return;
-      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [open]);
+  const lit = tools.some((tool) => tool.id === activeTool);
 
   const close = () => {
     setOpen(false);
     triggerRef.current?.focus({ preventScroll: true });
   };
+
+  useDismissPopover(open, close, wrapRef, activeDrawer !== null || modelPaletteOpen);
+
+  useEffect(() => {
+    if (!open) return;
+    requestAnimationFrame(() => menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus());
+  }, [open]);
+
   const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
     const at = document.activeElement instanceof HTMLElement ? items.indexOf(document.activeElement) : -1;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
     } else if (e.key === "Home" || e.key === "End") {
@@ -104,7 +100,7 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
   const FlipIcon = side === "right" ? PanelLeft : PanelRight;
 
   return (
-    <div className="relative">
+    <div ref={wrapRef} className="relative">
       <button ref={triggerRef} type="button" data-testid="sidebar-more-trigger" aria-haspopup="menu"
         aria-expanded={open} aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)} className={sidebarRowClass(open || lit)}>
@@ -119,7 +115,7 @@ export function SidebarMoreMenu({ beforeOpen, onFlipSide, onResetLayout, side }:
             const Icon = tool.icon;
             return (
               <button key={tool.id} type="button" role="menuitem" data-tool-entry={tool.id}
-                onClick={() => { close(); beforeOpen(); toggleTool(tool.id); }} className={itemClass(activeDrawer === tool.id)}>
+                onClick={() => { close(); beforeOpen(); toggleTool(tool.id); }} className={itemClass(activeTool === tool.id)}>
                 <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">{t(tool.labelKey)}</span>
               </button>

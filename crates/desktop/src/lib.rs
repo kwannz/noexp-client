@@ -47,6 +47,7 @@ pub fn run() {
                 })
             })?;
             init_logging(profile.root())?;
+            app::hydrate_system_proxy();
             let (instance_lock, ctx) = profile.open(SecretBackendMode::from_entrypoint_env)?;
             let scheduler = tauri::async_runtime::handle().block_on(async {
                 // Forward `BackgroundTaskUpdated` plus scheduler-emitted `AskRequired`,

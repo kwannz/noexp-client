@@ -39,6 +39,13 @@ const isReasoningEffort = (val: string): val is ReasoningEffort => REASONING_EFF
 const FIELD = "h-8 rounded-lg border border-hairline bg-canvas px-2 text-xs text-ink-primary focus:border-strong focus:outline-none";
 const SELECT_CLS = `${FIELD} appearance-none pr-7 w-full cursor-pointer`;
 
+function nextUniqueBotName(existing: readonly GroupBot[]): string {
+  const used = new Set(existing.map((b) => b.name.trim().toLowerCase()));
+  let n = 1;
+  while (used.has(`bot ${n}`)) n += 1;
+  return `Bot ${n}`;
+}
+
 function StyledSelect({
   ariaLabel, value, onChange, className, children,
 }: {
@@ -130,8 +137,14 @@ export function GroupRoomModal({
     }));
   };
 
+  const isSavedBotInRoom = (profile: SavedBotProfile) => rows.some((row) => {
+    const rowMeta = parseBotProfileMeta(row.role);
+    const rowKey = rowMeta.botKey?.trim() || row.id;
+    return rowKey === profile.botKey || row.name.trim().toLowerCase() === profile.name.trim().toLowerCase();
+  });
+
   const addFromSavedBot = (profile: SavedBotProfile) => {
-    if (rows.length >= 8) return;
+    if (rows.length >= 8 || isSavedBotInRoom(profile)) return;
     const modelValid = chatModels.some((m) => m.id === profile.modelId);
     const bot = createOrcaBot(
       models,
@@ -156,16 +169,48 @@ export function GroupRoomModal({
     setSavedBots(deleteSavedBotProfile(botKey));
   };
 
-  const handleSubmit = async () => {
-    if (rows.length === 0) return;
-    setSaving(true);
-    setError(null);
-    const cleaned = rows.map((bot) => {
+  const buildCleanedRows = () =>
+    rows.map((bot) => {
       const meta = parseBotProfileMeta(bot.role);
       const withKey: BotProfileMeta = meta.botKey ? meta : { ...meta, botKey: bot.id };
       const encoded = encodeBotProfileMeta(withKey);
       return { ...(isStale(bot) ? { ...bot, palaceId: null } : bot), role: encoded };
     });
+
+  const handleOpenBotHomeChat = async (botIndex: number) => {
+    if (!onOpenBotHomeChat || saving) return;
+    const cleaned = buildCleanedRows();
+    const target = cleaned[botIndex];
+    if (!target) return;
+    if (mode === "manage" && onSaveBots && cleaned.length > 0) {
+      setSaving(true);
+      setError(null);
+      try {
+        const trimmedTitle = title.trim();
+        if (onRenameRoom && trimmedTitle && trimmedTitle !== initialTitle.trim()) {
+          await onRenameRoom(trimmedTitle);
+        }
+        await onSaveBots(cleaned);
+        for (const item of cleaned) {
+          upsertSavedBotProfile(savedBotProfileFromGroupBot(item));
+        }
+        setSavedBots(loadSavedBotProfiles());
+      } catch (err) {
+        setError(describeAppError(err, t).summary);
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    onOpenBotHomeChat(target);
+    onClose();
+  };
+
+  const handleSubmit = async () => {
+    if (rows.length === 0) return;
+    setSaving(true);
+    setError(null);
+    const cleaned = buildCleanedRows();
     try {
       const trimmedTitle = title.trim();
       if (mode === "create") {
@@ -200,7 +245,7 @@ export function GroupRoomModal({
           <h2 className="text-sm font-semibold text-ink-primary">{t(mode === "create" ? "group.createTitle" : "group.manageTitle")}</h2>
         </div>
         <div className="flex items-center gap-1.5">
-          {mode === "manage" && onDeleteRoom && (
+          {mode === "manage" && initialBots.length > 0 && onDeleteRoom && (
             confirmDelete ? (
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-accent-rose">{t("group.deleteRoomConfirm")}</span>
@@ -251,14 +296,15 @@ export function GroupRoomModal({
                     paused: false,
                   }),
                 });
+                const alreadyInRoom = isSavedBotInRoom(profile);
                 return (
                   <div key={profile.botKey} className="inline-flex items-center rounded-full border border-hairline bg-surface pl-1 pr-1 py-0.5 text-[11.5px]">
                     <button
                       type="button"
-                      disabled={rows.length >= 8}
+                      disabled={rows.length >= 8 || alreadyInRoom}
                       title={t("group.savedBotsAddTooltip", { name: profile.name })}
                       onClick={() => addFromSavedBot(profile)}
-                      className="inline-flex items-center gap-1.5 pr-1.5 text-ink-primary hover:opacity-80 disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 pr-1.5 text-ink-primary hover:opacity-80 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <span className={cn("grid h-4 w-4 shrink-0 place-items-center rounded-full text-[9px] font-semibold", palette.bg, palette.text)}>
                         {botInitials(profile.name)}
@@ -312,7 +358,7 @@ export function GroupRoomModal({
                   </div>
                   <div className="ml-auto flex items-center gap-1">
                     {mode === "manage" && onOpenBotHomeChat && (
-                      <Button size="xs" variant="ghost" title={t("group.openHomeChat")} onClick={() => { onOpenBotHomeChat(bot); onClose(); }}>
+                      <Button size="xs" variant="ghost" disabled={saving} title={t("group.openHomeChat")} onClick={() => void handleOpenBotHomeChat(index)}>
                         <MessageSquare className="h-3 w-3" /><span>{t("group.homeChatShort")}</span>
                       </Button>
                     )}
@@ -398,7 +444,7 @@ export function GroupRoomModal({
         </div>
 
         <Button size="xs" variant="outline" disabled={rows.length >= 8 || (chatModels.length === 0 && !defaultModelId)}
-          onClick={() => setRows((cur) => [...cur, createOrcaBot(models, cur.length, undefined, defaultModelId)])}>
+          onClick={() => setRows((cur) => [...cur, createOrcaBot(models, cur.length, { name: nextUniqueBotName(cur) }, defaultModelId)])}>
           <Plus className="h-3 w-3" />{t("group.add")}
         </Button>
 

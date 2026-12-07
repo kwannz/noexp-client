@@ -49,6 +49,7 @@ export interface TopNavButtonProps {
   active: boolean;
   onClick: () => void;
   tooltipSide?: "top" | "bottom";
+  tooltipAlign?: "start" | "center" | "end";
 }
 
 interface ToolBase {
@@ -213,12 +214,12 @@ function TasksButton({ tool, active, onClick }: TopNavButtonProps) {
   return <BackgroundTasksPill toolEntry={tool.id} onClick={onClick} active={active} />;
 }
 
-function SettingsButton({ tool, active, onClick, tooltipSide }: TopNavButtonProps) {
+function SettingsButton({ tool, active, onClick, tooltipSide, tooltipAlign = "end" }: TopNavButtonProps) {
   const { t } = useI18n();
   const shortcut = tool.shortcut ? formatShortcut(tool.shortcut.mac, tool.shortcut.other) : null;
   const Icon = tool.icon;
   return (
-    <Tooltip label={shortcut ? `${t(tool.labelKey)} (${shortcut})` : t(tool.labelKey)} align="end" side={tooltipSide}>
+    <Tooltip label={shortcut ? `${t(tool.labelKey)} (${shortcut})` : t(tool.labelKey)} align={tooltipAlign} side={tooltipSide}>
       <Button variant="ghost" size="icon" data-tool-entry={tool.id} onClick={onClick}
         className={cn("text-ink-sidebar", active && "text-ink-sidebar-active bg-sidebar-active")}
         aria-label={t("nav.toggleSettingsAria")}>
@@ -290,10 +291,12 @@ export function openTool(id: ToolId) {
   const tool = TOOL_REGISTRY.find((candidate) => candidate.id === id);
   if (!tool) return;
   if (tool.opens === "tool-area") {
+    layout.setActivePage(null);
     layout.setSplitTab(tool.id);
     layout.setSplitOpen(true);
     return;
   }
+  tool.onEntry?.();
   layout.collapseCompactSidebar();
   if (tool.opens === "page") layout.setActivePage(tool.id);
   else layout.openDrawer(tool.id);
@@ -326,7 +329,6 @@ export function toggleTool(id: DrawerId | EntityPageId) {
     requestCloseTool();
     return;
   }
-  SURFACE_TOOLS.find((tool) => tool.id === id)?.onEntry?.();
   openTool(id);
 }
 

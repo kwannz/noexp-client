@@ -40,8 +40,14 @@ const STATUS_KEY: Record<PluginStatus, TranslationKey> = {
 };
 const INPUT_CLS = "w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary";
 
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
+}
+
 export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [plugins, setPlugins] = useState<Array<ListedPlugin | PluginRecord>>([]);
   const [loading, setLoading] = useState(false);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
@@ -88,6 +94,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       setDraft(createEmptyManifestDraft());
       setRawJsonInput("");
       setShowRegister(false);
+      onNotice?.(tr(locale, `Plugin "${validated.manifest.name}" registered`, `已注册插件「${validated.manifest.name}」`, `已註冊外掛「${validated.manifest.name}」`));
     } catch (err) {
       logWarn("plugins", "register_manifest_failed", err);
       setErrorBanner(describeAppError(err, t).summary);
@@ -241,21 +248,30 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
                   <div className="flex items-center gap-2">
                     {primaryStep === "approve_start" && (
                       <Button variant="accent" size="xs" disabled={isBusy}
-                        onClick={() => void runPluginOp(id, "approve_start_failed", async () => upsertLocalRecord(await ipc.approvePluginStart(id)))}>
+                        onClick={() => void runPluginOp(id, "approve_start_failed", async () => {
+                          upsertLocalRecord(await ipc.approvePluginStart(id));
+                          onNotice?.(tr(locale, `Plugin "${record.manifest.name}" started for tool review`, `已启动插件「${record.manifest.name}」并等待工具放行`, `已啟動外掛「${record.manifest.name}」並等待工具放行`));
+                        })}>
                         {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3 fill-current" />}
                         {t("plugins.step1ApproveButton")}
                       </Button>
                     )}
                     {primaryStep === "enable_tools" && (
                       <Button variant="accent" size="xs" disabled={isBusy}
-                        onClick={() => void runPluginOp(id, "enable_tools_failed", async () => upsertLocalRecord(await ipc.enablePluginTools(id)))}>
+                        onClick={() => void runPluginOp(id, "enable_tools_failed", async () => {
+                          upsertLocalRecord(await ipc.enablePluginTools(id));
+                          onNotice?.(tr(locale, `Plugin "${record.manifest.name}" enabled`, `已启用插件「${record.manifest.name}」`, `已啟用外掛「${record.manifest.name}」`));
+                        })}>
                         {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
                         {t("plugins.step2EnableButton")}
                       </Button>
                     )}
                     {primaryStep === "disable" && (
                       <Button variant="outline" size="xs" disabled={isBusy}
-                        onClick={() => void runPluginOp(id, "disable_failed", async () => upsertLocalRecord(await ipc.disablePlugin(id)))}>
+                        onClick={() => void runPluginOp(id, "disable_failed", async () => {
+                          upsertLocalRecord(await ipc.disablePlugin(id));
+                          onNotice?.(tr(locale, `Plugin "${record.manifest.name}" disabled`, `已停用插件「${record.manifest.name}」`, `已停用外掛「${record.manifest.name}」`));
+                        })}>
                         <PowerOff className="h-3 w-3" />{t("plugins.disableButton")}
                       </Button>
                     )}
@@ -281,7 +297,10 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
           const id = pendingDeleteId;
           setPendingDeleteId(null);
           void runPluginOp(id, "delete_failed", async () => {
-            if (await ipc.deletePlugin(id)) setPlugins((prev) => prev.filter((p) => p.manifest.id !== id));
+            if (await ipc.deletePlugin(id)) {
+              setPlugins((prev) => prev.filter((p) => p.manifest.id !== id));
+              onNotice?.(tr(locale, `Plugin "${id}" deleted`, `已删除插件「${id}」`, `已刪除外掛「${id}」`));
+            }
           });
         }} />
     </EntityView>

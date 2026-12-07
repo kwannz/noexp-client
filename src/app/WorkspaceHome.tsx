@@ -3,7 +3,7 @@
  * 边界与依赖：归属 `src/app/`，连接 `@/core/account/*`、`@/features/workspace/store`、`@/features/skills/skillLogic` 与 `@/features/schedules/scheduleLogic`。
  * 核心不变量/约束：群聊房间（`isGroupRoom` 或 `groupBotCount > 0`）绝不渲染欢迎首屏；余额与能力状态 100% 取自后端实时响应；零 `as` 断言。
  */
-import { useRef, useState, type ChangeEvent, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ComponentType } from "react";
 import { ArrowRight, Check, ChevronDown, ChevronUp, Copy, Download, Eye, EyeOff, FolderOpen, GitBranch, Globe, KeyRound, ListChecks, Loader2, Monitor, MousePointerClick, Play, RefreshCw, ShieldCheck, Terminal, Upload, type LucideProps } from "lucide-react";
 import { describeBetaCredit, formatAccountMoney, resolveAccountDisplayState, SIGN_IN_PHASE_KEYS } from "@/core/account/accountFlow";
 import { useCapabilityReadiness, type CapabilityId, type CapabilityReadinessItem } from "@/core/account/readiness";
@@ -102,12 +102,13 @@ export interface WorkspaceHomeActionsProps {
   isGroupRoom?: boolean; groupBotCount?: number;
   onSaveConfig: (next: GlobalConfig) => Promise<true | { error: unknown }>; onApplySkill: (skill: Skill) => void;
   onFiles: () => void; onBrowser: () => void; onComputer: () => void; onWorkflow: () => void;
+  onOpenSsh?: () => void;
   onOpenDiagnostics: () => void; onOpenSettings: () => void; showToast: ShowToast;
 }
 
 export function WorkspaceHomeActions({
   conversationId, bound, account, config, activeSkill, isGroupRoom = false, groupBotCount = 0,
-  onSaveConfig, onApplySkill, onFiles, onBrowser, onComputer, onWorkflow, onOpenDiagnostics, onOpenSettings, showToast,
+  onSaveConfig, onApplySkill, onFiles, onBrowser, onComputer, onWorkflow, onOpenSsh, onOpenDiagnostics, onOpenSettings, showToast,
 }: WorkspaceHomeActionsProps) {
   const { t, locale } = useI18n();
   const desktop = isTauriRuntime();
@@ -123,6 +124,13 @@ export function WorkspaceHomeActions({
   const [readinessCollapsed, setReadinessCollapsed] = useState(() => readStoredFlag(READINESS_COLLAPSED_KEY));
   const [cardsHidden, setCardsHidden] = useState(() => readStoredFlag(CARDS_HIDDEN_KEY));
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const manualKeyDetailsRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    if (config?.hasApiKey && manualKeyDetailsRef.current) {
+      manualKeyDetailsRef.current.open = false;
+    }
+  }, [config?.hasApiKey]);
 
   const { status: workspaceStatus, error: workspaceError } = useWorkspaceSnapshot(conversationId);
   const readiness = useCapabilityReadiness(!isGroupRoom && groupBotCount === 0, workspaceStatus, workspaceError);
@@ -148,11 +156,15 @@ export function WorkspaceHomeActions({
 
   const handleSaveManualKey = async () => {
     const trimmed = keyUi.value.trim();
-    if (!trimmed || !config || keyUi.saving) return;
+    if (!trimmed || !config || keyUi.saving || account?.credentialsBusy) return;
     setKeyUi((s) => ({ ...s, saving: true, error: null }));
     try {
       const next = { ...config, apiKey: trimmed, hasApiKey: true, gatewayMigrationNotice: false };
-      const res = (await account.saveSettings(() => onSaveConfig(next))) ?? (await onSaveConfig(next));
+      const res = account ? await account.saveSettings(() => onSaveConfig(next)) : await onSaveConfig(next);
+      if (res === null) {
+        setKeyUi((s) => ({ ...s, saving: false }));
+        return;
+      }
       setKeyUi(res === true ? { value: "", saving: false, error: null } : { value: keyUi.value, saving: false, error: describeAppError(res.error, t).summary });
     } catch (err) { setKeyUi((s) => ({ ...s, saving: false, error: describeAppError(err, t).summary })); }
   };
@@ -213,7 +225,7 @@ export function WorkspaceHomeActions({
   ];
   const activeError = account.actionError ?? (view.kind === "signed_out" || view.kind === "balance_unavailable" ? view.error : null);
   const capAction = (item: CapabilityReadinessItem) =>
-    item.id === "ego" ? onBrowser() : item.id === "computer" ? (desktop ? onComputer() : onOpenDiagnostics()) : item.id === "ssh" ? onWorkflow() : onFiles();
+    item.id === "ego" ? onBrowser() : item.id === "computer" ? (desktop ? onComputer() : onOpenDiagnostics()) : item.id === "ssh" ? (onOpenSsh ?? onWorkflow)() : onFiles();
 
   const signedOutSummary = tr(
     locale,
@@ -283,16 +295,19 @@ export function WorkspaceHomeActions({
               </button>
             </div>
           </div>
-          <details data-testid="home-manual-key-disclosure" className="pt-1.5 border-t border-hairline/60 text-xs">
+          <details ref={manualKeyDetailsRef} data-testid="home-manual-key-disclosure" className="pt-1.5 border-t border-hairline/60 text-xs">
             <summary className="cursor-pointer select-none text-ink-muted hover:text-ink-secondary list-none inline-flex items-center gap-1.5">
               <KeyRound className="h-3 w-3" /><span>{t("account.manualKeyDisclosure")}</span>
+              {config?.hasApiKey && (
+                <Badge variant="neutral" className="ml-1">{tr(locale, "Configured", "已配置", "已配置")}</Badge>
+              )}
             </summary>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+            <form onSubmit={(e) => { e.preventDefault(); void handleSaveManualKey(); }} className="mt-2 flex flex-wrap items-center gap-2">
               <input type="password" value={keyUi.value} onChange={(e) => setKeyUi((s) => ({ ...s, value: e.target.value }))} placeholder={t("account.manualKeyPlaceholder")} autoComplete="off"
                 className="h-8 min-w-0 flex-1 rounded-lg border border-hairline bg-canvas px-2.5 font-mono text-xs text-ink-primary focus:border-strong focus:outline-none" />
-              <Button size="sm" variant="outline" disabled={keyUi.saving || !keyUi.value.trim() || !config} onClick={() => void handleSaveManualKey()}>{t(keyUi.saving ? "common.saving" : "common.save")}</Button>
-              <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("settings.title")}</Button>
-            </div>
+              <Button type="submit" size="sm" variant="outline" disabled={keyUi.saving || account?.credentialsBusy || !keyUi.value.trim() || !config}>{t(keyUi.saving ? "common.saving" : "common.save")}</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={onOpenSettings}>{t("settings.title")}</Button>
+            </form>
             {keyUi.error && <p role="alert" className="mt-1 text-xs text-accent-rose">{keyUi.error}</p>}
           </details>
         </div>

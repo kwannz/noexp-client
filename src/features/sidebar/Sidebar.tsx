@@ -17,7 +17,7 @@ import { BrandMark } from "@/ui/BrandMark";
 import { isImeComposing } from "@/ui/ime";
 import { PRESS_TRANSITION } from "@/ui/motion";
 import { formatShortcut } from "@/ui/platform";
-import { Button } from "@/ui/primitives";
+import { Button, useDismissPopover } from "@/ui/primitives";
 import { sidebarRowClass } from "@/ui/sidebarRow";
 import { cn } from "@/ui/utils";
 import { createRenameGuard } from "@/features/sidebar/renameGuard";
@@ -88,6 +88,7 @@ export function Sidebar({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const renameGuardRef = useRef(createRenameGuard());
+  const tagEditorRef = useRef<HTMLDivElement>(null);
   const sidebarContainerRef = useRef<HTMLElement | null>(null);
   const [roomsCollapsed, setRoomsCollapsed] = useState(false);
   const [threadsCollapsed, setThreadsCollapsed] = useState(false);
@@ -102,6 +103,8 @@ export function Sidebar({
   useEffect(() => {
     if (sidebarContainerRef.current) sidebarContainerRef.current.inert = !open;
   }, [open, isOverlay]);
+
+  useDismissPopover(editingTagsId !== null, () => { setEditingTagsId(null); setTagInput(""); }, tagEditorRef);
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -125,28 +128,38 @@ export function Sidebar({
     return Array.from(set).sort();
   }, [listedConversations, tagOverrides]);
 
-  const visibleConversations = useMemo(
-    () => (activeTagFilter ? listedConversations.filter((c) => (tagOverrides[c.id] ?? c.tags ?? []).includes(activeTagFilter)) : listedConversations),
-    [listedConversations, activeTagFilter, tagOverrides],
-  );
   const groupConversations = useMemo(
-    () => visibleConversations.filter((c) => (c.groupBotCount ?? 0) > 0),
-    [visibleConversations],
+    () => listedConversations.filter((c) => (c.groupBotCount ?? 0) > 0),
+    [listedConversations],
   );
-  const directConversations = useMemo(
-    () => visibleConversations.filter((c) => (c.groupBotCount ?? 0) === 0),
-    [visibleConversations],
-  );
+  const directConversations = useMemo(() => {
+    const direct = listedConversations.filter((c) => (c.groupBotCount ?? 0) === 0);
+    return activeTagFilter ? direct.filter((c) => (tagOverrides[c.id] ?? c.tags ?? []).includes(activeTagFilter)) : direct;
+  }, [listedConversations, activeTagFilter, tagOverrides]);
   const workspaceGroups = useMemo(() => groupByWorkspace(directConversations), [directConversations]);
   const showWorkspaceHeaders = workspaceGroups.some((group) => group.root !== null);
 
   const persistConvTags = async (convId: string, nextTags: string[]) => {
+    const hadPrevious = Object.prototype.hasOwnProperty.call(tagOverrides, convId);
+    const previousTags = tagOverrides[convId];
     setTagOverrides((prev) => ({ ...prev, [convId]: nextTags }));
-    if (onUpdateConversationTags) {
-      await onUpdateConversationTags(convId, nextTags);
-    } else {
-      try { await ipc.updateConversationTags(convId, nextTags); }
-      catch (err) { logWarn("sidebar", "update_conversation_tags_failed", err); }
+    const rollback = () => {
+      setTagOverrides((prev) => {
+        if (hadPrevious && previousTags !== undefined) return { ...prev, [convId]: previousTags };
+        const next = { ...prev };
+        delete next[convId];
+        return next;
+      });
+    };
+    try {
+      if (onUpdateConversationTags) {
+        await onUpdateConversationTags(convId, nextTags);
+      } else {
+        await ipc.updateConversationTags(convId, nextTags);
+      }
+    } catch (err) {
+      rollback();
+      logWarn("sidebar", "update_conversation_tags_failed", err);
     }
   };
 
@@ -458,7 +471,7 @@ export function Sidebar({
                           </div>
 
                           {(convTags.length > 0 || isEditingTags) && (
-                            <div className="mt-1 pl-5 flex flex-wrap items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            <div ref={isEditingTags ? tagEditorRef : undefined} className="mt-1 pl-5 flex flex-wrap items-center gap-1" onClick={(e) => e.stopPropagation()}>
                               {convTags.map((tag) => (
                                 <span key={tag} className="inline-flex items-center gap-0.5 rounded-[4px] bg-surface border border-hairline px-1 py-0.2 font-mono text-[9.5px] text-ink-secondary">
                                   <span>#{tag}</span>
@@ -498,7 +511,7 @@ export function Sidebar({
                           </div>
                         ) : (
                           <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0" onClick={(e) => e.stopPropagation()}>
-                            <button type="button" onClick={() => { setEditingTagsId(isEditingTags ? null : conv.id); setTagInput(""); }}
+                            <button type="button" onMouseDown={(e) => e.stopPropagation()} onClick={() => { setEditingTagsId(isEditingTags ? null : conv.id); setTagInput(""); }}
                               title={t("sidebarTags.manageAria")} aria-label={t("sidebarTags.manageAria")}
                               className="p-1 rounded-[4px] hover:bg-subtle text-ink-muted hover:text-ink-primary transition-colors">
                               <Tag className="h-3 w-3" strokeWidth={1.5} />

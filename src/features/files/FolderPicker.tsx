@@ -103,7 +103,7 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
         {!creating && isTauriRuntime() && <Button size="sm" variant="ghost" disabled={selecting || loading} onClick={() => {
           void select(async () => {
             const chosen = await ipc.pickNativeFolder();
-            if (chosen && mounted.current) await browse(chosen);
+            if (chosen && mounted.current) return await onSelect(chosen);
             return false;
           });
         }}>{t("files.nativePicker")}</Button>}

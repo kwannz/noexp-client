@@ -169,7 +169,6 @@ export function DiagnosticsDrawer({ open, onClose, embedded = false, onReportIss
           {onReportIssue && (
             <Button size="xs" variant="outline" onClick={() => {
               const firstErr = events.find((e) => e.errorCode);
-              onClose();
               onReportIssue({
                 runId: firstErr?.runId ?? selectedRunId,
                 conversationId: firstErr?.conversationId ?? selectedConversationId ?? events.find((e) => e.runId === selectedRunId)?.conversationId ?? null,

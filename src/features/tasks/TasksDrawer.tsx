@@ -10,7 +10,7 @@ import { useI18n } from "@/core/i18n";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ConfirmDeleteModal, EntityDrawer, TagListInput } from "@/ui/EntityDrawer";
 import { isImeComposing } from "@/ui/ime";
-import { Badge, Button, Meter } from "@/ui/primitives";
+import { Badge, Button, Meter, Select } from "@/ui/primitives";
 import {
   ASSIGNABLE_ROLE_IDS, buildWorkTaskTree, collectTagsFromItems, computeTodoProgress,
   createBlankWorkTask, filterTodos, filterWorkTaskTree, isTodoPriority, isWorkTaskStatus,
@@ -32,6 +32,12 @@ const STATUS_VARIANT: Record<WorkTaskStatus, "emerald" | "cool" | "warm" | "dang
   done: "emerald", review: "warm", in_progress: "cool", blocked: "danger", todo: "neutral",
 };
 const INPUT = "h-8 w-full rounded-lg border border-hairline bg-elevated px-2.5 text-xs text-ink-primary";
+
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
+}
 
 function TaskTreeBranch({
   node, skillsWithChecklist, onStatusChange, onEdit, onAddSubtask, onSplitFromSkill, onDelete, onInspectRun,
@@ -77,11 +83,11 @@ function TaskTreeBranch({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <select aria-label={task.title} value={task.status}
+            <Select aria-label={task.title} value={task.status}
               onChange={(e) => { if (isWorkTaskStatus(e.target.value)) onStatusChange(task, e.target.value); }}
-              className="h-6 rounded-md border border-hairline bg-elevated px-1.5 text-[10.5px] text-ink-primary focus:border-accent-warm focus:outline-none">
+              className="h-6 rounded-md bg-elevated pl-2 pr-7 text-[10.5px]">
               {WORK_TASK_STATUSES.map((st) => <option key={st} value={st}>{t(`tasks.status.${st}`)}</option>)}
-            </select>
+            </Select>
             <Button size="xs" variant="ghost" onClick={() => onAddSubtask(task.id)}>
               <Plus className="h-3 w-3" />{t("tasks.addSubtask")}
             </Button>
@@ -103,11 +109,11 @@ function TaskTreeBranch({
 
         {showSkillSplit && (
           <div className="flex items-center gap-1.5 rounded-lg border border-hairline bg-subtle/50 p-2">
-            <select defaultValue="" onChange={(e) => { if (e.target.value) { onSplitFromSkill(task, e.target.value); setShowSkillSplit(false); } }}
-              className="h-7 flex-1 rounded-md border border-hairline bg-surface px-2 text-[11px] text-ink-primary">
+            <Select wrapperClassName="flex-1" defaultValue="" onChange={(e) => { if (e.target.value) { onSplitFromSkill(task, e.target.value); setShowSkillSplit(false); } }}
+              className="h-7 rounded-md text-[11px]">
               <option value="" disabled>{t("tasks.selectSkillPlaceholder")}</option>
               {skillsWithChecklist.map((sk) => <option key={sk.id} value={sk.id}>{sk.title}</option>)}
-            </select>
+            </Select>
             <Button size="xs" variant="ghost" onClick={() => setShowSkillSplit(false)}><X className="h-3 w-3" /></Button>
           </div>
         )}
@@ -123,7 +129,7 @@ function TaskTreeBranch({
 }
 
 export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: TasksDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     activeTab, todos, workTasks, loading, saving, error, notice, includeDone,
     todoTagFilter, workTaskStatusFilter, workTaskRoleFilter, workTaskTagFilter,
@@ -171,7 +177,7 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
 
   const handleSaveTask = async () => {
     if (!editingTask) return;
-    if (!editingTask.title.trim()) { setFormError("Task title is required"); return; }
+    if (!editingTask.title.trim()) { setFormError(tr(locale, "Task title is required", "请输入任务标题", "請輸入任務標題")); return; }
     if (wouldCreateTaskCycle(workTasks, editingTask.id, editingTask.parentId)) { setFormError(t("tasks.cycleError")); return; }
     const saved = await saveWorkTask({
       ...editingTask,
@@ -202,7 +208,7 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
           ] as const).map(([tab, label]) => (
             <button key={tab} type="button" onClick={() => setActiveTab(tab)}
               className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === tab ? "border-accent-warm/40 bg-[var(--accent-warm-soft)] text-accent-warm"
+                activeTab === tab ? "border-primary/40 bg-primary/10 text-ink-primary"
                   : "border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary"
               }`}>
               {label}
@@ -217,10 +223,9 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
               <input type="text" value={todoTitle} onChange={(e) => setTodoTitle(e.target.value)} onKeyDown={onEnterAddTodo}
                 placeholder={t("tasks.todoPlaceholder")}
                 className="h-8 flex-1 rounded-lg border border-hairline bg-surface px-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none" />
-              <select value={todoPriority} onChange={(e) => { if (isTodoPriority(e.target.value)) setTodoPriority(e.target.value); }}
-                className="h-8 rounded-lg border border-hairline bg-surface px-2 text-xs text-ink-primary">
+              <Select value={todoPriority} onChange={(e) => { if (isTodoPriority(e.target.value)) setTodoPriority(e.target.value); }}>
                 {TODO_PRIORITIES.map((p) => <option key={p} value={p}>{t(`tasks.priority.${p}`)}</option>)}
-              </select>
+              </Select>
               <Button size="sm" variant="accent" disabled={saving || !todoTitle.trim()} onClick={() => void handleAddTodo()}>
                 <Plus className="h-3 w-3" />{t("common.add")}
               </Button>
@@ -285,17 +290,17 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
               <Plus className="h-3 w-3" />{t("tasks.newTask")}
             </Button>
             <div className="flex flex-wrap items-center gap-1.5">
-              <select value={workTaskStatusFilter}
+              <Select value={workTaskStatusFilter}
                 onChange={(e) => { const v = e.target.value; if (v === "all" || isWorkTaskStatus(v)) setWorkTaskStatusFilter(v); }}
-                className="h-7 rounded-lg border border-hairline bg-surface px-2 text-[11px] text-ink-primary">
+                className="h-7 text-[11px]">
                 <option value="all">{t("tasks.status.all")}</option>
                 {WORK_TASK_STATUSES.map((st) => <option key={st} value={st}>{t(`tasks.status.${st}`)}</option>)}
-              </select>
-              <select value={workTaskRoleFilter} onChange={(e) => setWorkTaskRoleFilter(e.target.value)}
-                className="h-7 rounded-lg border border-hairline bg-surface px-2 text-[11px] text-ink-primary">
+              </Select>
+              <Select value={workTaskRoleFilter} onChange={(e) => setWorkTaskRoleFilter(e.target.value)}
+                className="h-7 text-[11px]">
                 <option value="all">{t("common.allRoles")}</option>
                 {ASSIGNABLE_ROLE_IDS.map((r) => <option key={r} value={r}>{r}</option>)}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -326,18 +331,18 @@ export function TasksDrawer({ open, onClose, embedded = false, onInspectRun }: T
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className="text-ink-secondary">{t("tasks.fieldParent")}</span>
-                  <select value={editingTask.parentId ?? ""} onChange={(e) => setEditingTask({ ...editingTask, parentId: e.target.value || null })} className={INPUT}>
+                  <Select wrapperClassName="flex w-full" value={editingTask.parentId ?? ""} onChange={(e) => setEditingTask({ ...editingTask, parentId: e.target.value || null })} className="bg-elevated">
                     <option value="">{t("tasks.fieldParentNone")}</option>
                     {workTasks.filter((c) => c.id !== editingTask.id && !wouldCreateTaskCycle(workTasks, editingTask.id, c.id))
                       .map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-                  </select>
+                  </Select>
                 </label>
                 <label className="space-y-1">
                   <span className="text-ink-secondary">{t("tasks.fieldRole")}</span>
-                  <select value={editingTask.assignedRole ?? ""} onChange={(e) => setEditingTask({ ...editingTask, assignedRole: e.target.value || null })} className={INPUT}>
+                  <Select wrapperClassName="flex w-full" value={editingTask.assignedRole ?? ""} onChange={(e) => setEditingTask({ ...editingTask, assignedRole: e.target.value || null })} className="bg-elevated">
                     <option value="">{t("tasks.roleNone")}</option>
                     {ASSIGNABLE_ROLE_IDS.map((r) => <option key={r} value={r}>{r}</option>)}
-                  </select>
+                  </Select>
                 </label>
               </div>
               <label className="block space-y-1">

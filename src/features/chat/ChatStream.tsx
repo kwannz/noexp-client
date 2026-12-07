@@ -78,6 +78,7 @@ export function ChatStream({
 }: ChatStreamProps) {
   const { t, locale } = useI18n();
   const groupBots = useGroupStore((state) => (conversationId ? state.groups[conversationId]?.bots : undefined));
+  const groupActiveRoundId = useGroupStore((state) => (conversationId ? state.groups[conversationId]?.activeRoundId : undefined));
   const activeBufferedKey = useStreamingBufferStore((s) => Object.keys(s.byMessageId).sort().join("\0"));
   const activeBufferedIds = useMemo(
     () => new Set(activeBufferedKey ? activeBufferedKey.split("\0") : []),
@@ -404,6 +405,9 @@ export function ChatStream({
   }
 
   const isPhaseActive = !["completed", "cancelled", "failed", "interrupted", "idle"].includes(harnessPhase);
+  const canDeleteLeaf = Boolean(
+    onDeleteMessage && !isPhaseActive && streamingMessageId === null && activeBufferedIds.size === 0 && !groupActiveRoundId,
+  );
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
@@ -450,7 +454,7 @@ export function ChatStream({
                     onForkFromMessage={onForkFromMessage && handleForkFromMessage}
                     referenceOnly={referenceIds.has(msg.id)} onReturnToParent={onReturnToParent}
                     onToggleMute={handleToggleMute}
-                    onDeleteMessage={onDeleteMessage ? handleDeleteMessage : undefined}
+                    onDeleteMessage={canDeleteLeaf ? handleDeleteMessage : undefined}
                     isLeaf={msg.childrenIds.length === 0}
                     onPreviewArtifact={handlePreviewArtifact}
                     onLocateMessage={handleLocateMessage} onMeasureHeight={handleMeasureHeight} />

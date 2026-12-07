@@ -44,14 +44,22 @@ export interface ComposerTrigger {
   end: number;
 }
 
+const MULTI_WORD_SLASH_PREFIXES = new Set(["workflow"]);
+
 /**
  * CREAO-03: a `/` that starts a line (after indentation) opens skills and commands; paths, URLs and
  * inline slashes stay draft text. An `@` after whitespace opens mentions.
  */
 export function findComposerTrigger(text: string, caret = text.length): ComposerTrigger | null {
   const before = text.slice(0, caret);
-  const slash = /(?:^|\n)[\t ]*\/([\p{L}\p{N}_-]*)$/u.exec(before);
-  if (slash) return { marker: "/", query: slash[1], start: caret - slash[1].length - 1, end: caret };
+  const slash = /(?:^|\n)[\t ]*\/([\p{L}\p{N}_-]+ [\p{L}\p{N}_-]*|[\p{L}\p{N}_-]*)$/u.exec(before);
+  if (slash) {
+    const query = slash[1];
+    const spaceIdx = query.indexOf(" ");
+    if (spaceIdx === -1 || MULTI_WORD_SLASH_PREFIXES.has(query.slice(0, spaceIdx).toLowerCase())) {
+      return { marker: "/", query, start: caret - query.length - 1, end: caret };
+    }
+  }
   const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
   if (at) return { marker: "@", query: at[1], start: caret - at[1].length - 1, end: caret };
   return null;

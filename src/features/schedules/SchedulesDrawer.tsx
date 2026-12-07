@@ -14,7 +14,7 @@ import { normalizeEntityTag } from "@/core/skillHelpers";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { ConfirmDeleteModal, EntityDrawer, TagListInput } from "@/ui/EntityDrawer";
-import { Badge, Button, Switch } from "@/ui/primitives";
+import { Badge, Button, Select, Switch } from "@/ui/primitives";
 import {
   createBlankScheduleJob, createScheduleFromRequest, CRON_PRESETS, exportScheduleDefinition,
   formatTriggerSummary, fromIntervalSeconds, importScheduleDefinition, isIntervalUnit,
@@ -36,10 +36,33 @@ export interface SchedulesDrawerProps {
 
 const INPUT = "h-8 w-full rounded-lg border border-hairline bg-elevated px-2.5 text-xs text-ink-primary focus:border-accent-warm focus:outline-none";
 
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
+}
+
+function localizeScheduleValidationError(locale: string, err: string): string {
+  if (err === "Job name is required") return tr(locale, err, "请输入任务名称", "請輸入任務名稱");
+  if (err === "Prompt is required") return tr(locale, err, "请输入提示词", "請輸入提示詞");
+  if (err === "Interval must be at least 10 seconds") return tr(locale, err, "执行间隔不能少于 10 秒", "執行間隔不能少於 10 秒");
+  if (err === "Invalid Cron expression") return tr(locale, err, "Cron 表达式无效", "Cron 表達式無效");
+  if (err === "Cron expression is required") return tr(locale, err, "请输入 Cron 表达式", "請輸入 Cron 表達式");
+  if (err === "Valid ISO timestamp is required for one-shot schedule") {
+    return tr(locale, err, "单次定时任务需要有效的 ISO 时间戳", "單次排程任務需要有效的 ISO 時間戳");
+  }
+  const fieldsMatch = err.match(/^Expected 5 space-separated fields \(got (\d+)\)$/);
+  if (fieldsMatch) {
+    const count = fieldsMatch[1];
+    return tr(locale, err, `需要 5 段以空格分隔的 Cron 字段（当前 ${count} 段）`, `需要 5 段以空格分隔的 Cron 欄位（目前 ${count} 段）`);
+  }
+  return err;
+}
+
 export function SchedulesDrawer({
   open, onClose, embedded = false, activeConversationId = null, activeTree = null, models = [], onInspectRun,
 }: SchedulesDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     jobs, customRoles, runsByJob, loading, saving, runningJobId, error, notice,
     clearFeedback, refresh, saveJob, deleteJob, toggleJob, runNow, loadRuns,
@@ -102,7 +125,7 @@ export function SchedulesDrawer({
       : editingJob.trigger.kind === "cron" ? { kind: "cron", expr: cronExpr.trim() } : { kind: "once", runAt: onceAt.trim() };
     const candidate: ScheduleJob = { ...editingJob, name: editingJob.name.trim(), prompt: editingJob.prompt.trim(), trigger };
     const errMsg = validateScheduleJob(candidate);
-    if (errMsg) { setFormError(errMsg); return; }
+    if (errMsg) { setFormError(localizeScheduleValidationError(locale, errMsg)); return; }
     const missing = candidate.skillId && !skills.some((s) => s.id === candidate.skillId) ? candidate.skillId
       : candidate.roleId && !roleOptions.some((r) => r.id === candidate.roleId) ? candidate.roleId : null;
     if (missing) { setFormError(t("schedules.missingReferenceSave", { id: missing })); return; }
@@ -155,14 +178,14 @@ export function SchedulesDrawer({
       {activeTree && requests.length > 0 && !editingJob && (
         <label className="block space-y-1 text-xs text-ink-secondary">
           <span>{t("schedules.reuseRequest")}</span>
-          <select value="" className={INPUT} onChange={(e) => {
+          <Select wrapperClassName="flex w-full" value="" className="bg-elevated" onChange={(e) => {
             const request = requests.find((msg) => msg.id === e.target.value);
             const job = request && createScheduleFromRequest(activeTree.conversation, request);
             if (job) openEditor(job);
           }}>
             <option value="">{t("schedules.chooseRequest")}</option>
             {requests.map((msg) => <option key={msg.id} value={msg.id}>{msg.content.trim().slice(0, 140)}</option>)}
-          </select>
+          </Select>
         </label>
       )}
 
@@ -182,35 +205,35 @@ export function SchedulesDrawer({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <label className="space-y-1">
               <span className="text-ink-secondary">{t("schedules.fieldSkill")}</span>
-              <select value={editingJob.skillId ?? ""} onChange={(e) => setEditingJob({ ...editingJob, skillId: e.target.value || null })} className={INPUT}>
+              <Select wrapperClassName="flex w-full" value={editingJob.skillId ?? ""} onChange={(e) => setEditingJob({ ...editingJob, skillId: e.target.value || null })} className="bg-elevated">
                 <option value="">{t("schedules.fieldSkillNone")}</option>
                 {editingJob.skillId && !skills.some((s) => s.id === editingJob.skillId) && (
                   <option value={editingJob.skillId}>{t("schedules.missingReference", { id: editingJob.skillId })}</option>
                 )}
                 {skills.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
-              </select>
+              </Select>
             </label>
             <label className="space-y-1">
               <span className="text-ink-secondary">{t("schedules.fieldRole")}</span>
-              <select value={editingJob.roleId ?? ""} onChange={(e) => setEditingJob({ ...editingJob, roleId: e.target.value || null })} className={INPUT}>
+              <Select wrapperClassName="flex w-full" value={editingJob.roleId ?? ""} onChange={(e) => setEditingJob({ ...editingJob, roleId: e.target.value || null })} className="bg-elevated">
                 <option value="">{t("schedules.fieldRoleNone")}</option>
                 {editingJob.roleId && !roleOptions.some((r) => r.id === editingJob.roleId) && (
                   <option value={editingJob.roleId}>{t("schedules.missingReference", { id: editingJob.roleId })}</option>
                 )}
                 {roleOptions.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-              </select>
+              </Select>
             </label>
           </div>
 
           <label className="block space-y-1">
             <span className="text-ink-secondary">{t("schedules.fieldModel")}</span>
-            <select value={editingJob.model ?? ""} onChange={(e) => setEditingJob({ ...editingJob, model: e.target.value || null })} className={INPUT}>
+            <Select wrapperClassName="flex w-full" value={editingJob.model ?? ""} onChange={(e) => setEditingJob({ ...editingJob, model: e.target.value || null })} className="bg-elevated">
               <option value="">{t("schedules.fieldModelConversation")}</option>
               {editingJob.model && !models.some((m) => m.id === editingJob.model && m.kind !== "image") && (
                 <option value={editingJob.model}>{t("schedules.missingReference", { id: editingJob.model })}</option>
               )}
               {models.filter((m) => m.kind !== "image").map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
-            </select>
+            </Select>
           </label>
 
           <div className="flex items-center gap-2 text-ink-secondary">
@@ -224,7 +247,7 @@ export function SchedulesDrawer({
               {(["interval", "cron", "once"] as const).map((kind) => (
                 <button key={kind} type="button" onClick={() => setTriggerKind(kind)}
                   className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    editingJob.trigger.kind === kind ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-accent-warm" : "border-hairline bg-surface text-ink-secondary"
+                    editingJob.trigger.kind === kind ? "border-primary/40 bg-primary/10 text-ink-primary" : "border-hairline bg-surface text-ink-secondary"
                   }`}>
                   {t(`schedules.trigger.${kind}`)}
                 </button>
@@ -236,12 +259,12 @@ export function SchedulesDrawer({
                 <span className="text-ink-secondary">{t("schedules.fieldIntervalValue")}</span>
                 <input type="number" min={1} value={intervalVal} onChange={(e) => setIntervalVal(Math.max(1, Number(e.target.value) || 1))}
                   className="h-7 w-20 rounded-lg border border-hairline bg-surface px-2 font-mono text-xs text-ink-primary" />
-                <select value={intervalUnit} onChange={(e) => { if (isIntervalUnit(e.target.value)) setIntervalUnit(e.target.value); }}
-                  className="h-7 rounded-lg border border-hairline bg-surface px-2 text-xs text-ink-primary">
+                <Select value={intervalUnit} onChange={(e) => { if (isIntervalUnit(e.target.value)) setIntervalUnit(e.target.value); }}
+                  className="h-7">
                   <option value="seconds">{t("schedules.unit.seconds")}</option>
                   <option value="minutes">{t("schedules.unit.minutes")}</option>
                   <option value="hours">{t("schedules.unit.hours")}</option>
-                </select>
+                </Select>
               </div>
             )}
 
@@ -252,7 +275,7 @@ export function SchedulesDrawer({
                   <input type="text" value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} placeholder="0 9 * * 1-5"
                     className="h-8 w-full rounded-lg border border-hairline bg-surface px-2.5 font-mono text-xs text-ink-primary focus:border-accent-warm focus:outline-none" />
                 </label>
-                {!cronValidation.valid && cronValidation.reason && <p className="text-[11px] text-accent-rose">{cronValidation.reason}</p>}
+                {!cronValidation.valid && cronValidation.reason && <p className="text-[11px] text-accent-rose">{localizeScheduleValidationError(locale, cronValidation.reason)}</p>}
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-[10.5px] text-ink-muted">{t("schedules.cronPresetsLabel")}</span>
                   {CRON_PRESETS.map((preset) => (

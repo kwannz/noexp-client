@@ -3,7 +3,7 @@
  * 边界与依赖：依赖 `@/ui/EntityDrawer`（`EntityDrawer`、`FilterSearchBar`、`TagListInput`）、`@/ui/primitives` 与 `./store`。
  * 核心不变量/约束：所有输入回车均经 `isImeComposing` 保护；收件箱支持按状态与标签筛选并原地流转状态。
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bug, Check, ChevronDown, ChevronRight, Copy, FileCode2, Loader2, RefreshCw, Send, ShieldCheck, Trash2 } from "lucide-react";
 import type { FeedbackReport, FeedbackStatus } from "@/core/bindings";
 import { describeErrorSummary } from "@/core/errors";
@@ -19,12 +19,20 @@ const STATUS_BADGE: Record<FeedbackStatus, "danger" | "warm" | "emerald"> = {
   open: "danger", triaged: "warm", resolved: "emerald",
 };
 
+const CONTACT_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
+}
+
 export function FeedbackDrawer({ open, onClose, embedded = false }: {
   open: boolean;
   onClose: () => void;
   embedded?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     activeTab, draft, submitting, submitError, lastSubmittedReport, reports,
     loadingReports, listError, statusFilter, tagFilter, updatingId, retryingId, deletingId,
@@ -42,9 +50,28 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
   const hasErrorContext = Boolean(draft.errorCode || sourceLocation || draft.modulePath || draft.runId);
   const diagnosticPreview = useMemo(() => buildRedactedDiagnosticPreview(draft), [draft]);
 
+  const prevTagFilterRef = useRef(tagFilter);
+  useEffect(() => {
+    if (prevTagFilterRef.current === tagFilter) return;
+    prevTagFilterRef.current = tagFilter;
+    if (!open || activeTab !== "inbox") return;
+    if (tagFilter === "") {
+      void loadReports({ tag: "" });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void loadReports({ tag: tagFilter });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [open, activeTab, tagFilter, loadReports]);
+
   const handleSubmit = async () => {
     if (!draft.title.trim()) return setValidationError(t("feedback.validationTitleRequired"));
     if (!draft.description.trim()) return setValidationError(t("feedback.validationDescRequired"));
+    const trimmedEmail = draft.contactEmail.trim();
+    if (draft.uploadToGateway && trimmedEmail && !CONTACT_EMAIL_RE.test(trimmedEmail)) {
+      return setValidationError(tr(locale, "Please enter a valid contact email", "请输入有效的联系邮箱", "請輸入有效的聯絡電子郵件"));
+    }
     setValidationError(null);
     await submit();
   };
@@ -64,7 +91,7 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
           {(["compose", "inbox"] as const).map((tab) => (
             <button key={tab} type="button" onClick={() => { setActiveTab(tab); if (tab === "inbox") void loadReports(); }}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === tab ? "bg-[var(--accent-warm-soft)] text-accent-warm border border-accent-warm/40"
+                activeTab === tab ? "bg-primary/10 text-ink-primary border border-primary/40"
                   : "text-ink-secondary hover:bg-subtle hover:text-ink-primary border border-transparent"
               }`}>
               {tab === "compose" ? t("feedback.tabCompose") : t("feedback.tabInbox", { count: reports.length })}
@@ -151,7 +178,7 @@ export function FeedbackDrawer({ open, onClose, embedded = false }: {
                   id="feedback-email-input"
                   type="email"
                   value={draft.contactEmail}
-                  onChange={(e) => updateDraft({ contactEmail: e.target.value })}
+                  onChange={(e) => { updateDraft({ contactEmail: e.target.value }); if (validationError) setValidationError(null); }}
                   placeholder={t("feedback.contactEmailPlaceholder")}
                   className="h-8 w-full rounded-lg border border-hairline bg-elevated px-3 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
                 />

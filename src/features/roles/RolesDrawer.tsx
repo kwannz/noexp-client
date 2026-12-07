@@ -3,8 +3,8 @@
  * 边界与依赖：依赖 `@/ui/EntityDrawer`、`@/ui/primitives` 与 `./store`，严守 `features/` 零互引。
  * 核心不变量/约束：内置角色只读不可删，仅允许复制为新自定义角色；删除操作经确认弹窗兜底。
  */
-import { useMemo, useState } from "react";
-import { Bot, Copy, Plus, Save, Search, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Bot, Copy, Pencil, Plus, Save, Search, Trash2 } from "lucide-react";
 import type { AgentRoleInfo } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ConfirmDeleteModal } from "@/ui/EntityDrawer";
@@ -16,6 +16,18 @@ const BUILTIN_TOOL_OPTIONS = ["ego_browser_run", "ssh_exec", "fetch_ref", "retri
 const BUILTIN_TOOL_SET = new Set<string>(BUILTIN_TOOL_OPTIONS);
 const INPUT_CLS = "w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted";
 
+function clampInt(raw: string, min: number, max: number, fallback: number): number {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function tr(locale: string, en: string, zhCN: string, zhTW: string): string {
+  if (locale === "zh-CN") return zhCN;
+  if (locale === "zh-TW") return zhTW;
+  return en;
+}
+
 export interface RolesDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -23,20 +35,22 @@ export interface RolesDrawerProps {
 }
 
 export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { roles, loading, saving, error, load, saveCustomRole, deleteCustomRole } = useRolesStore();
 
-  const [editId, setEditId] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [selectedTools, setSelectedTools] = useState<string[]>(["fetch_ref", "retrieve"]);
   const [extraToolsText, setExtraToolsText] = useState("");
-  const [maxToolSteps, setMaxToolSteps] = useState(8);
-  const [maxDurationSecs, setMaxDurationSecs] = useState(120);
+  const [maxStepsText, setMaxStepsText] = useState("8");
+  const [maxSecsText, setMaxSecsText] = useState("120");
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [roleTab, setRoleTab] = useState<"all" | "custom" | "builtin">("all");
   const [query, setQuery] = useState("");
+  const formSectionRef = useRef<HTMLElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   const matchesQuery = (r: AgentRoleInfo) => {
     const q = query.trim().toLowerCase();
@@ -46,25 +60,45 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
   const builtinRoles = useMemo(() => roles.filter((r) => r.isBuiltin && matchesQuery(r)), [roles, query]);
   const customRoles = useMemo(() => roles.filter((r) => !r.isBuiltin && matchesQuery(r)), [roles, query]);
 
+  const resetForm = () => {
+    setEditId(null);
+    setName("");
+    setDescription("");
+    setSystemPrompt("");
+    setSelectedTools(["fetch_ref", "retrieve"]);
+    setExtraToolsText("");
+    setMaxStepsText("8");
+    setMaxSecsText("120");
+  };
+
   const populateForm = (source: AgentRoleInfo, asCopy: boolean) => {
-    setEditId(asCopy ? "" : source.id);
+    setEditId(asCopy ? null : source.id);
     setName(asCopy ? `${source.name} Custom` : source.name);
     setDescription(source.description);
     setSystemPrompt(source.systemPrompt);
     setSelectedTools(source.allowedTools.filter((tool) => BUILTIN_TOOL_SET.has(tool)));
     setExtraToolsText(source.allowedTools.filter((tool) => !BUILTIN_TOOL_SET.has(tool)).join(", "));
-    setMaxToolSteps(source.maxToolSteps);
-    setMaxDurationSecs(source.maxDurationSecs);
+    setMaxStepsText(String(source.maxToolSteps));
+    setMaxSecsText(String(source.maxDurationSecs));
+    requestAnimationFrame(() => {
+      formSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      nameInputRef.current?.focus();
+    });
   };
 
   const handleSave = async () => {
     const extras = extraToolsText.split(",").map((s) => s.trim()).filter(Boolean);
+    const maxToolSteps = clampInt(maxStepsText, 1, 32, 8);
+    const maxDurationSecs = clampInt(maxSecsText, 5, 600, 120);
+    setMaxStepsText(String(maxToolSteps));
+    setMaxSecsText(String(maxDurationSecs));
     const ok = await saveCustomRole({
-      id: editId, name: name.trim(), description: description.trim(), systemPrompt: systemPrompt.trim(),
+      id: editId ?? "", name: name.trim(), description: description.trim(), systemPrompt: systemPrompt.trim(),
       allowedTools: Array.from(new Set([...selectedTools, ...extras])), maxToolSteps, maxDurationSecs, updatedAt: "",
     });
     if (ok) {
-      setEditId(""); setName(""); setDescription(""); setSystemPrompt(""); setExtraToolsText("");
+      resetForm();
+      if (roleTab === "builtin") setRoleTab("all");
       onNotice?.(t("roles.saved"));
     }
   };
@@ -74,7 +108,7 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
     const roleId = pendingDeleteId;
     setPendingDeleteId(null);
     if (await deleteCustomRole(roleId)) {
-      if (editId === roleId) setEditId("");
+      if (editId === roleId) resetForm();
       onNotice?.(t("roles.deleted"));
     }
   };
@@ -152,9 +186,21 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
       </section>
       )}
 
-      <section className="space-y-2.5 rounded-xl border border-hairline bg-elevated/40 p-3.5">
-        <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5"><Plus className="h-3.5 w-3.5 text-accent-emerald" />{t("roles.newCustomRole")}</h3>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("roles.nameLabel")} className={INPUT_CLS} />
+      <section ref={formSectionRef} className="space-y-2.5 rounded-xl border border-hairline bg-elevated/40 p-3.5">
+        <h3 className="text-[12.5px] font-semibold text-ink-primary flex items-center gap-1.5">
+          {editId !== null ? (
+            <>
+              <Pencil className="h-3.5 w-3.5 text-accent-cool" />
+              {tr(locale, "Edit custom role", "编辑自定义角色", "編輯自訂角色")}
+            </>
+          ) : (
+            <>
+              <Plus className="h-3.5 w-3.5 text-accent-emerald" />
+              {t("roles.newCustomRole")}
+            </>
+          )}
+        </h3>
+        <input ref={nameInputRef} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("roles.nameLabel")} className={INPUT_CLS} />
         <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("roles.descLabel")} className={INPUT_CLS} />
         <textarea rows={4} value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} placeholder={t("roles.promptLabel")}
           className="w-full p-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted resize-y" />
@@ -179,14 +225,35 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
         <div className="grid grid-cols-2 gap-2 text-[11.5px] text-ink-secondary">
           <label className="space-y-1">
             <span>{t("roles.maxStepsLabel")}</span>
-            <input type="number" min={1} max={32} value={maxToolSteps} onChange={(e) => setMaxToolSteps(Number(e.target.value) || 1)} className={`${INPUT_CLS} font-mono`} />
+            <input
+              type="number"
+              min={1}
+              max={32}
+              value={maxStepsText}
+              onChange={(e) => setMaxStepsText(e.target.value)}
+              onBlur={() => setMaxStepsText(String(clampInt(maxStepsText, 1, 32, 8)))}
+              className={`${INPUT_CLS} font-mono`}
+            />
           </label>
           <label className="space-y-1">
             <span>{t("roles.maxDurationLabel")}</span>
-            <input type="number" min={5} max={600} value={maxDurationSecs} onChange={(e) => setMaxDurationSecs(Number(e.target.value) || 5)} className={`${INPUT_CLS} font-mono`} />
+            <input
+              type="number"
+              min={5}
+              max={600}
+              value={maxSecsText}
+              onChange={(e) => setMaxSecsText(e.target.value)}
+              onBlur={() => setMaxSecsText(String(clampInt(maxSecsText, 5, 600, 120)))}
+              className={`${INPUT_CLS} font-mono`}
+            />
           </label>
         </div>
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-2">
+          {editId !== null && (
+            <Button size="sm" variant="ghost" disabled={saving} onClick={resetForm}>
+              {t("common.cancel")}
+            </Button>
+          )}
           <Button size="sm" variant="accent" disabled={loading || saving || !name.trim() || !systemPrompt.trim()} onClick={() => void handleSave()}>
             <Save className="h-3.5 w-3.5" />{t("roles.saveRole")}
           </Button>

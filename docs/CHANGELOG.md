@@ -2,6 +2,12 @@
 
 Project version **0.1.0** remains fixed. Entries record changes made or requirements accepted on the stated date. The integration status table identifies the checkout and the evidence for each acceptance decision. [Current scope](repair-plan.md#current-scope) · [Implementation contract](repair-plan.md#current-contract) · [Acceptance criteria](integration-progress.md#current-acceptance) · [Integration status](integration-progress.md#current-status)
 
+## [v0.1.0] - 2026-12-07 UI-BUTTON-AUDIT-01
+
+- **桌面端 `ACC-034` 一键登录断连根治与 Tauri 壳层修复**：[outbound.rs](file:///Users/leon/Desktop/noexp-client-src-2026-12-03/crates/net/src/outbound.rs) 与 [websocket.rs](file:///Users/leon/Desktop/noexp-client-src-2026-12-03/crates/net/src/responses/websocket.rs) 对公网域名 DNS 解析返回的 Clash/Surge Fake-IP（`198.18.0.0/15`）放行，同时保持直连 IP 字面量与私网/IMDS 严格拦截；新增 [system_proxy.rs](file:///Users/leon/Desktop/noexp-client-src-2026-12-03/crates/drivers/src/system_proxy.rs) 在 macOS 桌面端冷启动时自动继承 `scutil --proxy` 系统代理；修复 macOS 原生文件夹选择器被主窗遮挡与选完不自动绑定的问题；桌面默认背景改回 `#F8F6F3` 消除冷启动黑闪并收紧外部 Google Fonts CSP。
+- **全壳层导航、浮层裁切与交互闭环修复**：顶栏 `<header>` 提升至 `z-[45]` 防止通知与媒体菜单被抽屉和最大化工作区遮挡；首屏 `/`、`@` 与底部胶囊自动向下翻转防顶边裁切且拖拽滚动条不失焦；修复实体页切分栏/搜索/试用技能卡死、媒体菜单空会话与 Video 空白面板、50px 窄栏 Tooltip 裁切、侧栏标签误清群聊房间、手动 Key 保存锁与回车、`SplitWorkspace` 最大化退出、`/slide`/`/slides`/`/workflow run`/`/undo`/`/redo`/`/compact` 边界与桌面端 Markdown 外链死点击。
+- **全站主题色统一与 9 大抽屉精修**：[primitives.tsx](file:///Users/leon/Desktop/noexp-client-src-2026-12-03/src/ui/primitives.tsx) 将 `Button(accent)` 与 `Switch` 统一切换为 `bg-primary`（Paper 主题全站炭黑）并抽出统一 `Select` 原语；修复角色编辑取消态与数字钳制、诊断切反馈闪烁、监控双刷新按钮、反馈收件箱标签实时筛选与邮箱校验、规则空态禁用、未签名构建隐藏无效更新源输入框、记忆条目确认删除与回车提交、插件操作成功提示及中文表单校验本地化。
+
 ## [v0.1.0] - 2026-12-07 CREAO-ORCA-UI-03
 
 - **CREAO 1:1 最终像素齐边与顶栏减重**：解除欢迎页输入框内层 `max-w-thread` 约束，使输入框与下方 820px 账户横幅、本机能力状态条及 4 列卡片严格左右齐平；群聊房间在非面板互换态隐藏冗余 `WorkspacePanelHeader`，避免与 `GroupMembersBar` 重复堆叠；技能详情右上角「隐藏模板」升级为统一描边次级按钮。

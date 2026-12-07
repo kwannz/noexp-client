@@ -19,6 +19,7 @@ interface GroupMembersBarProps {
   conversationId: string | null;
   roomTitle?: string;
   models: ModelSpec[];
+  defaultModelId?: string | null;
   className?: string;
   onMentionBot?: (name: string) => void;
   onRenameRoom?: (title: string) => Promise<void> | void;
@@ -51,7 +52,7 @@ function stopLabel(round: GroupRoundPayload, t: ReturnType<typeof useI18n>["t"])
 }
 
 export function GroupMembersBar({
-  conversationId, roomTitle, models, className, onMentionBot, onRenameRoom, onDeleteGroupRoom, onOpenBotHomeChat, onBotsSaved,
+  conversationId, roomTitle, models, defaultModelId = null, className, onMentionBot, onRenameRoom, onDeleteGroupRoom, onOpenBotHomeChat, onBotsSaved,
 }: GroupMembersBarProps) {
   const { t } = useI18n();
   const group = useGroupStore((state) => (conversationId ? state.groups[conversationId] : undefined));
@@ -187,6 +188,7 @@ export function GroupMembersBar({
         initialTitle={roomTitle}
         initialBots={bots}
         models={models}
+        defaultModelId={defaultModelId}
         onClose={() => patch(conversationId, { editing: false })}
         onSaveBots={handleSaveBots}
         onRenameRoom={onRenameRoom}

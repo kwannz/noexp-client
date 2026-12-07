@@ -195,6 +195,18 @@ export function SplitWorkspace({
   }, [isOverlay]);
 
   useEffect(() => { if (isDragging && isMaximized) setIsMaximized(false); }, [isDragging, isMaximized]);
+  useEffect(() => { if (!open && isMaximized) setIsMaximized(false); }, [open, isMaximized]);
+  useEffect(() => {
+    if (!open || !isMaximized) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsMaximized(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, isMaximized]);
 
   const tabMarks: Partial<Record<SplitWorkspaceTab, { label?: string; dotColor?: string }>> = {
     review: { dotColor: dirtyCount > 0 ? "bg-accent-warm" : undefined },
@@ -205,12 +217,12 @@ export function SplitWorkspace({
   const panelBody = (
     <div ref={containerRef} data-workbench=""
       className={cn("w-full h-full flex flex-col bg-surface border-hairline", !isOverlay && (region === "a" ? "border-r" : "border-l"))}>
-      <WorkspacePanelHeader canSwap={canSwap} onSwap={onSwapPanels} onPointerDown={onHeaderPointerDown} swapTestId="workspace-swap-btn"
+      <WorkspacePanelHeader canSwap={canSwap} onSwap={onSwapPanels ? () => { setIsMaximized(false); onSwapPanels(); } : undefined} onPointerDown={onHeaderPointerDown} swapTestId="workspace-swap-btn"
         actions={
           <>
             {canSwap && onResetLayout && (
               <Tooltip label={t("layout.resetLayout")} align="end">
-                <Button variant="ghost" size="icon" onClick={onResetLayout} aria-label={t("layout.resetLayout")}><RotateCcw className="h-3.5 w-3.5" /></Button>
+                <Button variant="ghost" size="icon" onClick={() => { setIsMaximized(false); onResetLayout(); }} aria-label={t("layout.resetLayout")}><RotateCcw className="h-3.5 w-3.5" /></Button>
               </Tooltip>
             )}
             {!isOverlay && (

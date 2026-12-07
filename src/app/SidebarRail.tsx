@@ -3,7 +3,7 @@
  * 边界与依赖：仅消费现有工具注册表与布局状态，不另建功能入口清单。
  * 核心不变量：宽度恒定 50px；只在桌面折叠态挂载，与展开侧栏互斥；每个工具仅挂载唯一 `data-tool-entry`。
  */
-import { PanelLeft, Plus, Search, User, Users } from "lucide-react";
+import { PanelLeft, PanelRight, Plus, Search, User, Users } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { BrandMark } from "@/ui/BrandMark";
@@ -13,12 +13,14 @@ import { SIDEBAR_FOOTER_TOOLS, toggleTool, toolsWithEntry } from "./toolRegistry
 import type { SidebarAccountSummary } from "./SidebarNav";
 
 export function SidebarRail({
+  side = "left",
   onExpand,
   onNewChat,
   onOpenSearch,
   onCreateGroupRoom,
   accountSummary,
 }: {
+  side?: "left" | "right";
   onExpand: () => void;
   onNewChat: () => void;
   onOpenSearch?: () => void;
@@ -27,6 +29,8 @@ export function SidebarRail({
 }) {
   const { t } = useI18n();
   const active = useLayoutStore((state) => state.activeDrawer ?? state.activePage);
+  const tooltipAlign = side === "right" ? "end" : "start";
+  const ExpandIcon = side === "right" ? PanelRight : PanelLeft;
   const accountInitial = accountSummary?.signedIn && accountSummary.email?.trim()
     ? accountSummary.email.trim().charAt(0).toUpperCase()
     : null;
@@ -40,7 +44,7 @@ export function SidebarRail({
       data-testid="sidebar-rail"
       className="flex w-[50px] min-w-[50px] shrink-0 flex-col items-center gap-1.5 border-x border-hairline bg-sidebar py-3"
     >
-      <Tooltip label={t("nav.showSidebar")}>
+      <Tooltip label={t("nav.showSidebar")} align={tooltipAlign}>
         <button
           type="button"
           onClick={onExpand}
@@ -51,7 +55,7 @@ export function SidebarRail({
         </button>
       </Tooltip>
 
-      <Tooltip label={t("sidebar.newChat")}>
+      <Tooltip label={t("sidebar.newChat")} align={tooltipAlign}>
         <Button
           size="icon"
           variant="ghost"
@@ -64,7 +68,7 @@ export function SidebarRail({
       </Tooltip>
 
       {onOpenSearch && (
-        <Tooltip label={t("sidebar.searchAria")}>
+        <Tooltip label={t("sidebar.searchAria")} align={tooltipAlign}>
           <Button
             size="icon"
             variant="ghost"
@@ -78,7 +82,7 @@ export function SidebarRail({
       )}
 
       {onCreateGroupRoom && (
-        <Tooltip label={t("sidebar.createRoom")}>
+        <Tooltip label={t("sidebar.createRoom")} align={tooltipAlign}>
           <Button
             size="icon"
             variant="ghost"
@@ -91,9 +95,9 @@ export function SidebarRail({
         </Tooltip>
       )}
 
-      <div className="mt-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+      <div className="mt-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-visible">
         {[...toolsWithEntry("sidebar"), ...toolsWithEntry("sidebar-more")].map((tool) => (
-          <Tooltip key={tool.id} label={t(tool.labelKey)}>
+          <Tooltip key={tool.id} label={t(tool.labelKey)} align={tooltipAlign}>
             <Button
               size="icon"
               variant="ghost"
@@ -112,7 +116,7 @@ export function SidebarRail({
         ))}
       </div>
 
-      <Tooltip label={t("nav.showSidebar")}>
+      <Tooltip label={t("nav.showSidebar")} align={tooltipAlign}>
         <Button
           size="icon"
           variant="ghost"
@@ -120,11 +124,11 @@ export function SidebarRail({
           aria-label={t("nav.showSidebar")}
           className="text-neutral-500 hover:text-neutral-900 hover:bg-black/5 dark:text-ink-muted dark:hover:text-ink-primary"
         >
-          <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.6} />
+          <ExpandIcon className="h-3.5 w-3.5" strokeWidth={1.6} />
         </Button>
       </Tooltip>
 
-      <Tooltip label={accountLabel}>
+      <Tooltip label={accountLabel} align={tooltipAlign} side="top">
         <button
           type="button"
           onClick={() => toggleTool("settings")}
@@ -146,6 +150,7 @@ export function SidebarRail({
           tool={tool}
           active={active === tool.id}
           tooltipSide="top"
+          tooltipAlign={tooltipAlign}
           onClick={() => toggleTool(tool.id)}
         />
       ))}

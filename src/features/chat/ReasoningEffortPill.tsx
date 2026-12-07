@@ -1,3 +1,8 @@
+/**
+ * 职责：底部编辑栏推理强度切换胶囊（`ReasoningEffortPill`）。
+ * 边界与依赖：归属 `src/features/chat/`，依赖 `@/core/models`、`@/ui/ReasoningMetadataNotice` 与 `@/ui/primitives`。
+ * 核心不变量/约束：视口上半区自动向下展开防顶裁；外部点击或 `Escape` 自动收起；零 `as` 断言。
+ */
 import { useRef, useState } from "react";
 import { Brain, ChevronDown } from "lucide-react";
 import type { ModelSpec, ReasoningEffort } from "@/core/bindings";
@@ -25,6 +30,10 @@ export function ReasoningEffortPill({
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useDismissPopover(open, () => setOpen(false), wrapRef, dismissSignal);
+  const openBelow =
+    typeof window !== "undefined" &&
+    wrapRef.current !== null &&
+    wrapRef.current.getBoundingClientRect().top < window.innerHeight * 0.48;
 
   return (
     <div ref={wrapRef} className="relative">
@@ -54,7 +63,10 @@ export function ReasoningEffortPill({
       {open && (
         <div
           data-testid="reasoning-effort-menu"
-          className="fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:bottom-9 sm:left-0 sm:z-30 sm:w-44 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-1.5 shadow-popover space-y-0.5"
+          className={cn(
+            "fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:left-0 sm:z-30 sm:w-44 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-1.5 shadow-popover space-y-0.5",
+            openBelow ? "sm:bottom-auto sm:top-9" : "sm:top-auto sm:bottom-9",
+          )}
         >
           <div className="px-2 py-1 text-[10.5px] font-semibold text-ink-muted">
             {t("effort.selectorTitle")}

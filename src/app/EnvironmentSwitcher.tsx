@@ -83,6 +83,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
       setConnecting(target.id);
       try { await ssh.connect(target.id, target.readOnlyMode); } finally { setConnecting(null); }
     }
+    onOpenChange(false);
   });
   const unsavedAliases = ssh.aliases.filter((entry) => !ssh.profiles.some((p) => p.alias === entry.alias));
 
@@ -133,7 +134,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
           <section aria-label={t("env.local")}>
             <h3 className="px-2 py-1 text-[11px] text-ink-muted">{t("env.local")}</h3>
             {host && localPath && (
-              <button type="button" className={ROW} title={localPath} onClick={() => void step("use_local_failed", (id) => bind(id, null))}>
+              <button type="button" className={ROW} title={localPath} onClick={() => void step("use_local_failed", async (id) => { await bind(id, null); onOpenChange(false); })}>
                 <Laptop className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{baseName(localPath)}</span>
               </button>
             )}
@@ -143,7 +144,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
             {!host && localPath && props.localTools && <div className="my-1">{props.localTools}</div>}
             {recent.filter((path) => host || path !== localPath).slice(0, 5).map((path) => (
               <button key={path} type="button" className={ROW} title={path}
-                onClick={() => void step("use_recent_folder_failed", (id) => props.onSelectLocalFolder(id, path))}>
+                onClick={() => void step("use_recent_folder_failed", async (id) => { await props.onSelectLocalFolder(id, path); onOpenChange(false); })}>
                 <span className="w-3.5 shrink-0" /><span className="truncate">{path}</span>
               </button>
             ))}
@@ -169,6 +170,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
                     const saved = await ssh.connectServer({ alias: entry.alias, label: entry.alias, readOnlyMode: true, remoteDir: "" });
                     await bind(id, saved.id);
                     props.onRemoteSelected();
+                    onOpenChange(false);
                   } finally { setConnecting(null); }
                 })}>
                 <Server className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
@@ -180,7 +182,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
             <details className="mt-1 rounded-lg px-2">
               <summary className="flex cursor-pointer items-center gap-2 py-1.5 text-[12px] text-ink-secondary"><Plus className="h-3.5 w-3.5" />{t("env.connectServer")}</summary>
               <div className="pb-2">
-                <ConnectServerForm onConnected={(saved) => void step("bind_server_failed", async (id) => { await bind(id, saved.id); props.onRemoteSelected(); })} />
+                <ConnectServerForm onConnected={(saved) => void step("bind_server_failed", async (id) => { await bind(id, saved.id); props.onRemoteSelected(); onOpenChange(false); })} />
               </div>
             </details>
           </section>

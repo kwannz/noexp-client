@@ -121,18 +121,22 @@ function UpdateSettings({ editor, savingSettings }: { editor: Editor; savingSett
           {sourceError && <div role="alert" className="space-y-1 break-words text-accent-rose">
             <p>{t("update.repairSource")}</p><p>{sourceError}</p>
           </div>}
-          <label className="block font-medium" htmlFor={fieldId}>{t("update.source")}</label>
-          <div className="flex flex-wrap items-center gap-2">
-            <input id={fieldId} type="url" value={draft} placeholder={state.info.defaultEndpoint ?? undefined} disabled={saving || savingSettings || installing}
-              spellCheck={false} autoCapitalize="none" autoCorrect="off" aria-invalid={invalid}
-              onChange={e => updater.dispatch({ type: "edit", value: e.target.value })}
-              className="min-w-28 flex-1 rounded-md border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink-primary" />
-            {sourceError && !(editor.edited && !draft.trim()) && <Button type="button" size="sm" variant="ghost"
-              disabled={saving || savingSettings || installing} onClick={() => updater.dispatch({ type: "edit", value: "" })}>{t("common.clear")}</Button>}
-            {editor.edited && <span role="status" className="text-ink-muted">{t("common.unsaved")}</span>}
-          </div>
-          {(invalid || (!draft && state.info.defaultEndpoint && !isUpdateEndpoint(state.info.defaultEndpoint))) && <p role="alert" className="text-accent-rose">{t("update.invalidSource")}</p>}
-          {state.info.defaultEndpoint && <p className="text-ink-muted">{t("update.sourceDefault")}</p>}
+          {(!noKey || sourceError) && (
+            <>
+              <label className="block font-medium" htmlFor={fieldId}>{t("update.source")}</label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input id={fieldId} type="url" value={draft} placeholder={state.info.defaultEndpoint ?? undefined} disabled={saving || savingSettings || installing}
+                  spellCheck={false} autoCapitalize="none" autoCorrect="off" aria-invalid={invalid}
+                  onChange={e => updater.dispatch({ type: "edit", value: e.target.value })}
+                  className="min-w-28 flex-1 rounded-md border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink-primary" />
+                {sourceError && !(editor.edited && !draft.trim()) && <Button type="button" size="sm" variant="ghost"
+                  disabled={saving || savingSettings || installing} onClick={() => updater.dispatch({ type: "edit", value: "" })}>{t("common.clear")}</Button>}
+                {editor.edited && <span role="status" className="text-ink-muted">{t("common.unsaved")}</span>}
+              </div>
+              {(invalid || (!draft && state.info.defaultEndpoint && !isUpdateEndpoint(state.info.defaultEndpoint))) && <p role="alert" className="text-accent-rose">{t("update.invalidSource")}</p>}
+              {state.info.defaultEndpoint && <p className="text-ink-muted">{t("update.sourceDefault")}</p>}
+            </>
+          )}
           {!noKey && !sourceError && !updateEndpoint(state) && <p className="text-ink-secondary">{t("update.missingSource")}</p>}
         </>
       )}

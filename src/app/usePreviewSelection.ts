@@ -62,22 +62,25 @@ export function usePreviewSelection(root: string | null, onError: (error: unknow
     memoryFailed.current = true;
     showToast(t("app.tabMemoryFailed"));
   }, [pins, previewOpen, showToast, t]);
+  const rootRef = useRef(root);
+  rootRef.current = root;
   const active = pins.find(pin => pin.root === root);
   const owner = active?.owner ?? root;
   const path = useChatStore(state => owner ? state.trees[owner]?.activePath : undefined);
 
   const choose = useCallback((artifact: ArtifactPreview) => {
-    const owner = artifact.conversationId ?? root;
-    if (!root || !owner) return;
+    const effectiveRoot = rootRef.current ?? artifact.conversationId ?? null;
+    const owner = artifact.conversationId ?? effectiveRoot;
+    if (!effectiveRoot || !owner) return;
     const chat = useChatStore.getState().trees[owner]?.conversation;
-    if (owner !== root && chat?.parentConversationId !== root) return;
-    const pin: PreviewPin = { root, owner, artifactId: artifact.id };
+    if (owner !== effectiveRoot && chat?.parentConversationId !== effectiveRoot) return;
+    const pin: PreviewPin = { root: effectiveRoot, owner, artifactId: artifact.id };
     // Offloaded artifacts, reply decks, reply narrations and the local tools (video studio, transcription)
     // are not fenced blocks of a reply, so the pin keeps them.
     if (artifact.offloadRefId || artifact.wholeReply || artifact.localTool) pin.offloaded = artifact;
     setPins(previous => [pin, ...previous.filter(item => item.owner !== owner)]);
     if (artifact.localTool && artifact.language === "video") setStudios(previous => previous.includes(owner) ? previous : [...previous, owner]);
-  }, [root]);
+  }, []);
 
   // A deleted conversation's pins and studio go with it, so its studio's images and export are released.
   const forget = useCallback((id: string) => {

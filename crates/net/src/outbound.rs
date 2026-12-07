@@ -127,7 +127,7 @@ impl PinnedResolver {
                     format!("Malformed IPv6 host in URL: '{trimmed}'"),
                 )
             })?;
-            if let Some(reason) = check_blocked_ipv6(v6) {
+            if let Some(reason) = check_blocked_ipv6(v6, false) {
                 let canonical_loopback =
                     v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback());
                 if !(allow_loopback && canonical_loopback) {
@@ -147,8 +147,8 @@ impl PinnedResolver {
         }
 
         if let Some(non_canon_v4) = parse_non_canonical_ipv4(&host) {
-            let reason =
-                check_blocked_ipv4(non_canon_v4).unwrap_or("non-canonical IPv4 host encoding");
+            let reason = check_blocked_ipv4(non_canon_v4, false)
+                .unwrap_or("non-canonical IPv4 host encoding");
             return Err(blocked_err(&host, reason));
         }
 
@@ -185,7 +185,7 @@ impl PinnedResolver {
             }
         } else {
             for &ip in &ips {
-                if let Some(reason) = check_blocked_ip(ip) {
+                if let Some(reason) = check_blocked_resolved_ip(ip) {
                     return Err(blocked_err(&host, reason));
                 }
             }
@@ -284,7 +284,7 @@ impl Resolve for PinnedResolver {
                         ))
                             as Box<dyn std::error::Error + Send + Sync>);
                     }
-                } else if let Some(reason) = check_blocked_ip(ip) {
+                } else if let Some(reason) = check_blocked_resolved_ip(ip) {
                     return Err(Box::new(io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         format!("blocked resolved IP {ip} for '{host}': {reason}"),
@@ -391,13 +391,26 @@ fn is_canonical_loopback_ip(ip: IpAddr) -> bool {
 }
 
 pub(crate) fn check_blocked_ip(ip: IpAddr) -> Option<&'static str> {
+    check_blocked_ip_inner(ip, false)
+}
+
+/// Validates a DNS-resolved IP address for a verified non-IP public hostname.
+///
+/// Allows RFC 2544 Fake-IP TUN addresses (`198.18.0.0/15` and IPv4-mapped `::ffff:198.18.0.0/15`)
+/// used by local transparent proxy stacks (Clash/Surge/Mihomo) while continuing to block all
+/// loopback, RFC1918, link-local/IMDS, CGNAT, ULA, Teredo, site-local, and reserved ranges.
+pub(crate) fn check_blocked_resolved_ip(ip: IpAddr) -> Option<&'static str> {
+    check_blocked_ip_inner(ip, true)
+}
+
+fn check_blocked_ip_inner(ip: IpAddr, allow_fake_ip_tun: bool) -> Option<&'static str> {
     match ip {
-        IpAddr::V4(v4) => check_blocked_ipv4(v4),
-        IpAddr::V6(v6) => check_blocked_ipv6(v6),
+        IpAddr::V4(v4) => check_blocked_ipv4(v4, allow_fake_ip_tun),
+        IpAddr::V6(v6) => check_blocked_ipv6(v6, allow_fake_ip_tun),
     }
 }
 
-fn check_blocked_ipv4(v4: Ipv4Addr) -> Option<&'static str> {
+fn check_blocked_ipv4(v4: Ipv4Addr, allow_fake_ip_tun: bool) -> Option<&'static str> {
     let [a, b, _, _] = v4.octets();
     if v4.is_loopback() {
         return Some("loopback IPv4 address (127.0.0.0/8)");
@@ -417,7 +430,7 @@ fn check_blocked_ipv4(v4: Ipv4Addr) -> Option<&'static str> {
     if v4.is_broadcast() || v4.is_multicast() || a >= 240 {
         return Some("broadcast, multicast, or reserved IPv4 address");
     }
-    if a == 198 && (b == 18 || b == 19) {
+    if !allow_fake_ip_tun && a == 198 && (b == 18 || b == 19) {
         return Some("benchmarking private IPv4 address (198.18.0.0/15)");
     }
     None
@@ -448,7 +461,7 @@ fn extract_embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
     None
 }
 
-fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
+fn check_blocked_ipv6(v6: Ipv6Addr, allow_fake_ip_tun: bool) -> Option<&'static str> {
     if v6.is_loopback() {
         return Some("loopback IPv6 address (::1)");
     }
@@ -459,7 +472,8 @@ fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
         return Some("multicast IPv6 address");
     }
     if let Some(embedded_v4) = extract_embedded_ipv4(v6) {
-        if let Some(reason) = check_blocked_ipv4(embedded_v4) {
+        let allow_embedded_fake_ip = allow_fake_ip_tun && v6.to_ipv4_mapped().is_some();
+        if let Some(reason) = check_blocked_ipv4(embedded_v4, allow_embedded_fake_ip) {
             return Some(reason);
         }
     }
@@ -517,4 +531,88 @@ fn parse_non_canonical_ipv4(host: &str) -> Option<Ipv4Addr> {
         _ => return None,
     };
     Some(Ipv4Addr::from(ip_u32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub_lookup(ips: Vec<IpAddr>) -> DnsLookup {
+        Arc::new(move |_host: &str| {
+            let ips = ips.clone();
+            Box::pin(async move { Ok(ips) })
+        })
+    }
+
+    #[tokio::test]
+    async fn fake_ip_tun_is_allowed_for_dns_resolved_public_hostname() {
+        let fake_v4: IpAddr = "198.18.0.47".parse().expect("valid ipv4");
+        let fake_v6_mapped: IpAddr = "::ffff:198.18.0.47".parse().expect("valid ipv6");
+
+        let resolver_v4 = PinnedResolver::new(stub_lookup(vec![fake_v4]), false);
+        let (url, lease) = resolver_v4
+            .prepare_base_url("https://ai.noexp.net/v1", false)
+            .await
+            .expect("public hostname resolving to 198.18.0.47 must be allowed");
+        assert_eq!(url, "https://ai.noexp.net/v1");
+        assert!(lease.is_some());
+
+        let resolver_v6 = PinnedResolver::new(stub_lookup(vec![fake_v6_mapped]), false);
+        let (url_v6, lease_v6) = resolver_v6
+            .prepare_base_url("https://ai.noexp.net/v1", false)
+            .await
+            .expect("public hostname resolving to ::ffff:198.18.0.47 must be allowed");
+        assert_eq!(url_v6, "https://ai.noexp.net/v1");
+        assert!(lease_v6.is_some());
+    }
+
+    #[tokio::test]
+    async fn direct_fake_ip_literal_is_still_rejected_with_net_041() {
+        let resolver = PinnedResolver::new(stub_lookup(vec![]), false);
+
+        for literal in [
+            "https://198.18.0.47/",
+            "https://198.19.255.1/v1",
+            "https://[::ffff:198.18.0.47]/",
+        ] {
+            let err = resolver
+                .prepare_base_url(literal, false)
+                .await
+                .err()
+                .expect("direct 198.18.0.0/15 literal must be rejected");
+            assert_eq!(
+                err.code(),
+                "NET-041",
+                "literal {literal} must return NET-041"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn dns_resolved_private_and_internal_ips_remain_blocked_fail_closed() {
+        let blocked_ips = [
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.169.254",
+            "192.168.1.1",
+            "100.64.0.1",
+            "fc00::1",
+            "fe80::1",
+        ];
+
+        for raw in blocked_ips {
+            let ip: IpAddr = raw.parse().expect("valid ip");
+            let resolver = PinnedResolver::new(stub_lookup(vec![ip]), false);
+            let err = resolver
+                .prepare_base_url("https://ai.noexp.net/v1", false)
+                .await
+                .err()
+                .expect("public hostname resolving to private/internal IP must be rejected");
+            assert_eq!(
+                err.code(),
+                "NET-041",
+                "resolved IP {raw} must be rejected with NET-041"
+            );
+        }
+    }
 }

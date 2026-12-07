@@ -34,6 +34,7 @@ interface AtMentionMenuProps {
   onHoverIndex: (idx: number) => void;
   onSelect: (item: MentionItem) => void;
   status?: { text: string; onRetry?: () => void } | null;
+  openBelow?: boolean;
 }
 
 const KIND_ICON: Record<MentionItem["kind"], { Icon: typeof Bot; color: string }> = {
@@ -48,14 +49,20 @@ const KIND_ICON: Record<MentionItem["kind"], { Icon: typeof Bot; color: string }
   space: { Icon: Globe, color: "text-accent-emerald" },
 };
 
-export function AtMentionMenu({ id, title, emptyLabel, items, activeIndex, onHoverIndex, onSelect, status }: AtMentionMenuProps) {
+export function AtMentionMenu({ id, title, emptyLabel, items, activeIndex, onHoverIndex, onSelect, status, openBelow = false }: AtMentionMenuProps) {
   const { t } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [activeIndex]);
   if (items.length === 0 && !emptyLabel && !status) return null;
 
   return (
-    <div className="absolute bottom-full left-0 mb-2 z-40 w-[340px] max-w-full rounded-xl bg-surface border border-strong shadow-popover animate-surface-enter">
+    <div
+      onMouseDown={(e) => e.preventDefault()}
+      className={cn(
+        "absolute left-0 z-40 w-[340px] max-w-full rounded-xl bg-surface border border-strong shadow-popover animate-surface-enter",
+        openBelow ? "top-full mt-2" : "bottom-full mb-2",
+      )}
+    >
       <div ref={listRef} id={id} role="listbox" aria-label={title} data-testid="composer-mention-menu" className="max-h-[320px] overflow-y-auto p-1.5 space-y-0.5">
         <div className="px-2 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-ink-muted">
           <span>{title}</span><span aria-hidden="true" className="font-mono">↑↓ · ↵</span>

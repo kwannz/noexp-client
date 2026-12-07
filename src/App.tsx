@@ -4,6 +4,7 @@
  * 核心不变量/约束：零固定左侧聊天假设（M17）；语言切换不重跑启动引导；同一标签页刷新恢复当前会话（CREAO-11）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { formatAccountMoney } from "@/core/account/accountFlow";
 import { useNoexpAccount } from "@/core/account/useNoexpAccount";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { Attachment, Conversation, ConversationTreeView, GlobalConfig, GroupBot, Skill } from "@/core/bindings";
@@ -50,6 +51,7 @@ import { WorktreeCleanupNotice } from "@/app/WorktreeCleanupNotice";
 import { AskLoadError } from "@/features/ask/AskLoadError";
 import { usePendingAsks } from "@/features/ask/store";
 import { keepAttachmentCountsOf } from "@/features/chat/attachmentsAtReload";
+import { extractDelegateCardsFromContent, replyDeckArtifact } from "@/features/chat/delegateEvidence";
 import { GroupMembersBar } from "@/features/chat/GroupMembersBar";
 import { GroupRoomModal } from "@/features/chat/GroupRoomModal";
 import { encodeBotProfileMeta, parseBotProfileMeta, savedBotProfileFromGroupBot, upsertSavedBotProfile } from "@/features/chat/groupBotMeta";
@@ -67,7 +69,7 @@ import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 const OPEN_CHAT_KEY = "noexp-tab-open-chat";
 
 export function App() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { theme, resolvedTheme, preset, setTheme, setPreset, toggleQuickTheme } = useTheme();
 
   const config = useShellStore((s) => s.config);
@@ -140,7 +142,15 @@ export function App() {
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [groupCreateOpen, setGroupCreateOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const focusComposer = useCallback(() => { requestAnimationFrame(() => composerInputRef.current?.focus()); }, []);
+  const focusComposer = useCallback(() => {
+    requestAnimationFrame(() => {
+      const el = composerInputRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
+  }, []);
   const showToast = useShowToast();
 
   const handOffSidebarFocus = useCallback(() => {
@@ -214,10 +224,11 @@ export function App() {
   }, [activePage, skillsOwnerIsCurrent]);
 
   const handleApplySkillFromDrawer = (skill: Skill) => {
-    if (!skillsOwnerIsCurrent) return;
-    void actions.handleSelectPreset(skill, skillsOwner);
-    closeTool();
-    if (skillsOwner && skillsOwner === sideId && isCompactViewport) setNarrowActivePane("side");
+    const targetOwner = skillsOwnerIsCurrent ? skillsOwner : activeConvId;
+    if (mainSelection.phase !== "ready") return;
+    void actions.handleSelectPreset(skill, targetOwner);
+    useLayoutStore.getState().setActivePage(null);
+    if (targetOwner && targetOwner === sideId && isCompactViewport) setNarrowActivePane("side");
   };
 
   const patchConversation = useCallback((updated: Conversation) => {
@@ -225,8 +236,8 @@ export function App() {
     setTreeView((prev) => (prev && prev.conversation.id === updated.id ? { ...prev, conversation: updated } : prev));
   }, [setTreeView]);
 
-  const handleSelectModel = useCallback(async (modelId: string) => {
-    const convId = activeConvIdRef.current;
+  const handleSelectModel = useCallback(async (modelId: string, convIdOverride?: string | null) => {
+    const convId = convIdOverride ?? activeConvIdRef.current;
     if (!convId) return;
     try {
       const updated = await ipc.updateConversationModel(convId, modelId);
@@ -338,7 +349,7 @@ export function App() {
     searchOpen, onOpenSearch: openSearch, modelPaletteOpen, setModelPaletteOpen,
     activeDrawer, activePage, onCloseDrawer: requestCloseTool, isCompactViewport,
     splitOpen: isCompactViewport ? pane !== "chat" && !sidebarOpen : dockOpen,
-    setSplitOpen: () => { setNarrowActivePane("chat"); focusComposer(); },
+    setSplitOpen: () => { setSplitOpen(false); setNarrowActivePane("chat"); focusComposer(); },
     sidebarOpen, setSidebarOpen, toggleModelPalette, toggleSidebar,
     onNewChat: useCallback(async () => { await actions.handleNewChat(null); }, [actions.handleNewChat]),
     onSwapPanels: swapPanels,
@@ -420,73 +431,90 @@ export function App() {
     const status = account.status;
     if (!status?.signedIn) return { signedIn: false, email: null, balanceLabel: null };
     const usd = account.summary?.balance;
-    const balanceLabel = typeof usd === "number" && Number.isFinite(usd) ? `$${usd.toFixed(2)}` : null;
-    return { signedIn: true, email: status.suggestedDeviceName ?? null, balanceLabel };
-  }, [account.status, account.summary]);
+    const balanceLabel = typeof usd === "number" && Number.isFinite(usd)
+      ? formatAccountMoney(usd, account.summary?.currency ?? "USD", locale)
+      : null;
+    return { signedIn: true, email: null, balanceLabel };
+  }, [account.status, account.summary, locale]);
 
   const handleCreateGroupRoom = useCallback(async (title: string, bots: GroupBot[]) => {
     const primaryModel = bots[0]?.modelId || activeModelId || undefined;
     const conv = await ipc.createConversation({ title, model: primaryModel });
-    const saved = await ipc.saveGroupBots(conv.id, bots);
-    useGroupStore.getState().patch(conv.id, { bots: saved, loaded: true, editing: false });
-    useLayoutStore.getState().setActivePage(null);
-    await actions.refreshConversations();
-    await actions.loadConversationTree(conv.id);
+    try {
+      const saved = await ipc.saveGroupBots(conv.id, bots);
+      useGroupStore.getState().patch(conv.id, { bots: saved, loaded: true, editing: false });
+      useLayoutStore.getState().setActivePage(null);
+      await actions.refreshConversations();
+      await actions.loadConversationTree(conv.id);
+    } catch (err) {
+      try { await ipc.deleteConversation(conv.id); } catch (cleanupErr) { logError("group", "rollback_orphan_room_failed", cleanupErr); }
+      throw err;
+    }
   }, [activeModelId, actions]);
 
   const handleOpenBotHomeChat = useCallback(async (bot: GroupBot) => {
-    const meta = parseBotProfileMeta(bot.role);
-    const existingHomeId = meta.homeConversationId?.trim();
-    if (existingHomeId) {
-      const known = conversations.some((item) => item.id === existingHomeId);
-      if (known) {
-        useLayoutStore.getState().setActivePage(null);
-        await actions.loadConversationTree(existingHomeId);
-        return;
-      }
-      try {
-        await ipc.getConversationTree(existingHomeId);
-        useLayoutStore.getState().setActivePage(null);
-        await actions.loadConversationTree(existingHomeId);
-        return;
-      } catch (err) {
-        logError("group", "bot_home_chat_missing", err);
-      }
-    }
-    const conv = await ipc.createConversation({
-      title: `${bot.name} · Home`,
-      model: bot.modelId || activeModelId || undefined,
-    });
-    if (activeConvId) {
-      const currentBots = useGroupStore.getState().groups[activeConvId]?.bots ?? [];
-      if (currentBots.some((item) => item.id === bot.id)) {
-        const nextBots = currentBots.map((item) => item.id === bot.id
-          ? { ...item, role: encodeBotProfileMeta({ ...parseBotProfileMeta(item.role), homeConversationId: conv.id }) }
-          : item);
-        const updatedTarget = nextBots.find((item) => item.id === bot.id);
-        if (updatedTarget) {
-          upsertSavedBotProfile(savedBotProfileFromGroupBot(updatedTarget));
+    try {
+      const meta = parseBotProfileMeta(bot.role);
+      const existingHomeId = meta.homeConversationId?.trim();
+      if (existingHomeId) {
+        const known = conversations.some((item) => item.id === existingHomeId);
+        if (known) {
+          useLayoutStore.getState().setActivePage(null);
+          await actions.loadConversationTree(existingHomeId);
+          return;
         }
         try {
-          const saved = await ipc.saveGroupBots(activeConvId, nextBots);
-          useGroupStore.getState().patch(activeConvId, { bots: saved, loaded: true });
+          await ipc.getConversationTree(existingHomeId);
+          useLayoutStore.getState().setActivePage(null);
+          await actions.loadConversationTree(existingHomeId);
+          return;
         } catch (err) {
-          logError("group", "persist_bot_home_chat_failed", err);
+          logError("group", "bot_home_chat_missing", err);
         }
       }
+      const conv = await ipc.createConversation({
+        title: `${bot.name} · Home`,
+        model: bot.modelId || activeModelId || undefined,
+      });
+      if (activeConvId) {
+        const currentBots = useGroupStore.getState().groups[activeConvId]?.bots ?? [];
+        if (currentBots.some((item) => item.id === bot.id)) {
+          const nextBots = currentBots.map((item) => item.id === bot.id
+            ? { ...item, role: encodeBotProfileMeta({ ...parseBotProfileMeta(item.role), homeConversationId: conv.id }) }
+            : item);
+          const updatedTarget = nextBots.find((item) => item.id === bot.id);
+          if (updatedTarget) {
+            upsertSavedBotProfile(savedBotProfileFromGroupBot(updatedTarget));
+          }
+          try {
+            const saved = await ipc.saveGroupBots(activeConvId, nextBots);
+            useGroupStore.getState().patch(activeConvId, { bots: saved, loaded: true });
+          } catch (err) {
+            logError("group", "persist_bot_home_chat_failed", err);
+          }
+        }
+      }
+      useLayoutStore.getState().setActivePage(null);
+      await actions.refreshConversations();
+      await actions.loadConversationTree(conv.id);
+    } catch (err) {
+      showToast(err, "error");
     }
-    useLayoutStore.getState().setActivePage(null);
-    await actions.refreshConversations();
-    await actions.loadConversationTree(conv.id);
-  }, [activeConvId, activeModelId, actions, conversations]);
+  }, [activeConvId, activeModelId, actions, conversations, showToast]);
 
   const handleSelectMediaAction = useCallback((action: "image" | "video" | "slides") => {
     useLayoutStore.getState().setActivePage(null);
     if (action === "image") {
-      const firstImage = models.find((m) => m.kind === "image");
-      if (firstImage) void handleSelectModel(firstImage.id);
-      else toggleModelPalette();
-      focusComposer();
+      void (async () => {
+        const targetId = (!activeConvId || isGroupRoom) ? await actions.handleNewChat() : activeConvId;
+        const firstImage = models.find((m) => m.kind === "image");
+        if (firstImage && targetId) {
+          await handleSelectModel(firstImage.id, targetId);
+          focusComposer();
+        } else {
+          toggleModelPalette();
+        }
+      })();
       return;
     }
     if (action === "video") {
@@ -498,14 +526,28 @@ export function App() {
       })();
       return;
     }
-    updateDraft(activeConvId, (d) => ({
-      text: d.text.trim() ? d.text : t("composer.commandSlides"),
-    }));
+    const latestReply = [...(treeView?.activePath ?? [])].reverse().find((m) => m.role === "assistant");
+    const latestReplyText = latestReply ? extractDelegateCardsFromContent(latestReply.content, latestReply.id).remainingText : "";
+    if (latestReply && latestReplyText.trim()) {
+      setLocalPreview(null);
+      actions.handlePreviewArtifact(replyDeckArtifact(latestReply, latestReplyText, t("slides.title")));
+      return;
+    }
+    actions.handleAppendToDraft(t("composer.commandSlides"), activeConvId);
     focusComposer();
-  }, [activeConvId, actions, focusComposer, handleSelectModel, models, t, toggleModelPalette, updateDraft]);
+  }, [activeConvId, actions, focusComposer, handleSelectModel, isGroupRoom, models, t, toggleModelPalette, treeView]);
+
+  const insertBotMention = useCallback((name: string) => {
+    updateDraft(activeConvId, (d) => {
+      const prefix = d.text.length === 0 ? "" : /\s$/.test(d.text) ? d.text : `${d.text} `;
+      return { text: `${prefix}@${name} ` };
+    });
+    focusComposer();
+  }, [activeConvId, focusComposer, updateDraft]);
 
   const sidebarNode = !isCompactViewport && !sidebarOpen ? (
     <SidebarRail
+      side={sidebarSide}
       onExpand={() => setSidebarOpen(true)}
       onNewChat={() => { closeTool(); void actions.handleNewChat(); }}
       onOpenSearch={openSearch}
@@ -561,17 +603,21 @@ export function App() {
           conversationId={activeConvId}
           roomTitle={treeView?.conversation.title}
           models={models}
+          defaultModelId={activeModelId}
           className="mx-3 mt-2"
-          onMentionBot={(name) => {
-            updateDraft(activeConvId, (d) => ({ text: d.text ? `${d.text} @${name} ` : `@${name} ` }));
-            focusComposer();
-          }}
-          onRenameRoom={(title) => {
-            if (activeConvId) void actions.handleRenameConversation(activeConvId, title);
-          }}
+          onMentionBot={insertBotMention}
+          onRenameRoom={(title) => (activeConvId ? actions.handleRenameConversation(activeConvId, title) : Promise.resolve())}
           onDeleteGroupRoom={(id) => void actions.handleDeleteConversation(id)}
           onOpenBotHomeChat={(bot) => void handleOpenBotHomeChat(bot)}
-          onBotsSaved={() => void actions.refreshConversations()}
+          onBotsSaved={() => {
+            if (activeConvId) {
+              const count = useGroupStore.getState().groups[activeConvId]?.bots.length ?? 0;
+              setTreeView((prev) => (prev && prev.conversation.id === activeConvId
+                ? { ...prev, conversation: { ...prev.conversation, groupBotCount: count } }
+                : prev));
+            }
+            void actions.refreshConversations();
+          }}
         />
       )}
       <WorkspaceEnvironment welcome={welcome} onWorkspaceCreated={actions.handleWorkspaceCreated}
@@ -599,10 +645,7 @@ export function App() {
       ) : (
         <ChatWorkspace key={`chat-${activeConvId ?? ""}`} {...commonChat} conversationId={activeConvId}
           onRunWorkflow={(id) => void actions.handleRunApprovedPlan(id).then((next) => { if (next === "review") commonChat.onOpenWorkflows(); })}
-          onMentionBot={(name) => {
-            updateDraft(activeConvId, (d) => ({ text: d.text ? `${d.text} @${name} ` : `@${name} ` }));
-            focusComposer();
-          }}
+          onMentionBot={insertBotMention}
           onOpenBotHomeChat={(bot) => void handleOpenBotHomeChat(bot)}
           onManageGroupRoom={() => { if (activeConvId) useGroupStore.getState().patch(activeConvId, { editing: true }); }}
           welcomeActions={welcome ? () => (
@@ -694,7 +737,7 @@ export function App() {
           <GlobalSearch query={searchQuery} onQueryChange={setSearchQuery} conversations={conversations}
             loading={listedQuery !== searchQuery} error={searchFailure?.query === searchQuery ? searchFailure.error : null}
             onRetry={() => void actions.refreshConversations()} onClose={closeSearch}
-            onOpenConversation={(id) => { void actions.loadConversationTree(id); if (isCompactViewport) setSidebarOpen(false); }}
+            onOpenConversation={(id) => { useLayoutStore.getState().setActivePage(null); void actions.loadConversationTree(id); if (isCompactViewport) setSidebarOpen(false); }}
             onNewChat={() => { void actions.handleNewChat(); if (isCompactViewport) setSidebarOpen(false); }} />
         )}
 
@@ -711,7 +754,7 @@ export function App() {
               usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
               isWelcomeHome={welcome} isGroupRoom={isGroupRoom}
               onSelectMediaAction={handleSelectMediaAction}
-              onShowAsk={(id) => { closeTool(); void actions.loadConversationTree(id); setSplitOpen(true); }} />
+              onShowAsk={(id) => { closeTool(); useLayoutStore.getState().setActivePage(null); void actions.loadConversationTree(id); if (isCompactViewport) setNarrowActivePane("chat"); }} />
             <div className={entityPageOpen ? "min-h-0 flex-1 overflow-hidden" : "hidden"}><EntityPages /></div>
             <div className={entityPageOpen ? "hidden" : "flex-1 min-h-0 flex overflow-hidden relative"}>
               <DualRegionContainer layout={layout} splitOpen={splitOpen} isCompactViewport={isCompactViewport}
