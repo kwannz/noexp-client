@@ -15,6 +15,9 @@ mod delegate_tests;
 pub(crate) mod fanout;
 mod group;
 mod history;
+#[cfg(test)]
+#[path = "tests/image_projection_props.rs"]
+mod image_projection_props_tests;
 mod image_turn;
 pub(crate) mod mcp;
 pub(crate) mod profile_models;

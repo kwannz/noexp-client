@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use kernel::{AppError, AppResult, ErrorClass};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::{Uuid, Variant};
 
 const SUPPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_CLIENT_EMAIL: &str = "client-feedback@noexp.net";
@@ -70,17 +72,68 @@ fn infer_support_topic(tags: &[String], error_code: Option<&str>) -> &'static st
     "other"
 }
 
+/// Normalizes any caller-provided request ID into a deterministic RFC 4122 UUID v4
+/// matching the production support intake schema (`z.uuidv4()`).
+pub fn normalize_support_request_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    for candidate in [trimmed, trimmed.strip_prefix("fb-").unwrap_or("")] {
+        if !candidate.is_empty() {
+            if let Ok(u) = Uuid::parse_str(candidate) {
+                if u.get_version_num() == 4 && u.get_variant() == Variant::RFC4122 {
+                    return u.hyphenated().to_string();
+                }
+            }
+        }
+    }
+    let digest = Sha256::digest(trimmed.as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes).hyphenated().to_string()
+}
+
+fn is_valid_email_local(local: &str) -> bool {
+    !local.is_empty()
+        && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&b))
+}
+
+fn is_valid_email_domain(domain: &str) -> bool {
+    if domain.is_empty() || domain.len() > 253 || !domain.contains('.') {
+        return false;
+    }
+    let mut labels = domain.split('.');
+    let mut last = "";
+    for label in &mut labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+        last = label;
+    }
+    last.len() >= 2 && last.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
 fn sanitize_contact_email(raw: Option<&str>) -> String {
     let Some(candidate) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return DEFAULT_CLIENT_EMAIL.to_string();
     };
     if candidate.len() <= 254
-        && !candidate.chars().any(char::is_whitespace)
+        && candidate.is_ascii()
         && candidate.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && domain.contains('.')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
+            !domain.contains('@') && is_valid_email_local(local) && is_valid_email_domain(domain)
         })
     {
         candidate.to_string()
@@ -89,12 +142,21 @@ fn sanitize_contact_email(raw: Option<&str>) -> String {
     }
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+fn truncate_utf16_units(text: &str, max_units: usize) -> String {
+    if text.encode_utf16().count() <= max_units {
         return text.to_string();
     }
-    let keep = max_chars.saturating_sub(3);
-    let mut out: String = text.chars().take(keep).collect();
+    let keep = max_units.saturating_sub(3);
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in text.chars() {
+        let len = ch.len_utf16();
+        if units + len > keep {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
     out.push_str("...");
     out
 }
@@ -142,7 +204,7 @@ fn format_support_message(input: &SupportFeedbackInput) -> String {
         header_parts.push(format!("run={}", kernel::redact(run_id)));
     }
 
-    let header = truncate_chars(&header_parts.join(" "), 320);
+    let header = truncate_utf16_units(&header_parts.join(" "), 320);
     let title = kernel::redact(input.title.trim());
     let desc = kernel::redact(input.description.trim());
     let mut body = format!("{header}\n{title}");
@@ -156,15 +218,15 @@ fn format_support_message(input: &SupportFeedbackInput) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let clean = truncate_chars(&kernel::redact(summary), 200);
+        let clean = truncate_utf16_units(&kernel::redact(summary), 200);
         body.push_str("\ntrace: ");
         body.push_str(&clean);
     }
-    let final_msg = truncate_chars(&body, MAX_SUPPORT_MESSAGE_CHARS);
-    if final_msg.chars().count() < 8 {
-        format!("{final_msg} (noexp report)")
+    let final_msg = truncate_utf16_units(body.trim(), MAX_SUPPORT_MESSAGE_CHARS);
+    if final_msg.trim().encode_utf16().count() < 8 {
+        format!("{} (noexp report)", final_msg.trim())
     } else {
-        final_msg
+        final_msg.trim().to_string()
     }
 }
 
@@ -178,7 +240,7 @@ pub async fn submit_support_request(
         topic: infer_support_topic(&input.tags, input.error_code.as_deref()),
         email: sanitize_contact_email(input.contact_email.as_deref()),
         message: format_support_message(input),
-        request_id: input.request_id.clone(),
+        request_id: normalize_support_request_id(&input.request_id),
     };
 
     let response = client
@@ -206,7 +268,7 @@ pub async fn submit_support_request(
     }
     if status == 400 {
         let body = match response.text().await {
-            Ok(text) => truncate_chars(&kernel::redact(text.trim()), 200),
+            Ok(text) => truncate_utf16_units(&kernel::redact(text.trim()), 200),
             Err(_) => String::new(),
         };
         let detail = if body.is_empty() {
@@ -218,7 +280,7 @@ pub async fn submit_support_request(
     }
     if status != 202 && !(200..300).contains(&status) {
         let body = match response.text().await {
-            Ok(text) => truncate_chars(&kernel::redact(text.trim()), 200),
+            Ok(text) => truncate_utf16_units(&kernel::redact(text.trim()), 200),
             Err(_) => String::new(),
         };
         let detail = if body.is_empty() {
@@ -261,7 +323,7 @@ mod tests {
             post(|Json(body): Json<serde_json::Value>| async move {
                 assert_eq!(body["topic"], "api");
                 assert_eq!(body["email"], "dev@example.com");
-                assert_eq!(body["requestId"], "fb-test-1");
+                assert_eq!(body["requestId"], normalize_support_request_id("fb-test-1"));
                 let msg = body["message"].as_str().unwrap();
                 assert!(msg.contains("code=NET-015"));
                 assert!(msg.contains("loc=crates/net/src/sse.rs:42"));
@@ -328,12 +390,39 @@ mod tests {
                 tags: vec![],
                 recent_summary: Some(format!("err {secret}")),
             });
-            let chars = msg.chars().count();
-            prop_assert!((8..=MAX_SUPPORT_MESSAGE_CHARS).contains(&chars));
+            let units = msg.trim().encode_utf16().count();
+            prop_assert!((8..=MAX_SUPPORT_MESSAGE_CHARS).contains(&units));
             prop_assert!(!msg.contains(&secret));
             prop_assert!(msg.contains("code=NET-500"));
             let expected_loc = format!("loc=crates/app/src/dispatch_ops.rs:{line}");
             prop_assert!(msg.contains(&expected_loc));
+        }
+
+        #[test]
+        fn prop_support_request_id_and_email_always_satisfy_zod_contract(
+            raw_id in ".{0,80}",
+            raw_email in prop::option::of(".{0,120}"),
+            uuid_bytes in any::<[u8; 16]>(),
+        ) {
+            let norm = normalize_support_request_id(&raw_id);
+            let parsed = Uuid::parse_str(&norm).expect("valid uuid");
+            prop_assert_eq!(parsed.get_version_num(), 4);
+            prop_assert_eq!(parsed.get_variant(), Variant::RFC4122);
+            prop_assert_eq!(norm.len(), 36);
+            prop_assert_eq!(normalize_support_request_id(&norm), norm);
+
+            let mut v4_bytes = uuid_bytes;
+            v4_bytes[6] = (v4_bytes[6] & 0x0f) | 0x40;
+            v4_bytes[8] = (v4_bytes[8] & 0x3f) | 0x80;
+            let orig = Uuid::from_bytes(v4_bytes);
+            let fb_id = format!("fb-{}", orig.simple());
+            prop_assert_eq!(normalize_support_request_id(&fb_id), orig.hyphenated().to_string());
+
+            let email = sanitize_contact_email(raw_email.as_deref());
+            prop_assert!(email.len() <= 254 && email.is_ascii());
+            let (local, domain) = email.split_once('@').expect("at sign");
+            prop_assert!(is_valid_email_local(local));
+            prop_assert!(is_valid_email_domain(domain));
         }
     }
 }

@@ -151,8 +151,9 @@ pub fn prepare_isolated_branch_pi_session(
             MessageRole::Assistant => {
                 if !node.content.trim().is_empty()
                     || node.reasoning.as_deref().is_some_and(|r| !r.is_empty())
+                    || !node.attachments.is_empty()
                 {
-                    records.push(build_assistant_jsonl_entry(
+                    let mut entry = build_assistant_jsonl_entry(
                         &node.id,
                         prev_id.take(),
                         &node.content,
@@ -162,7 +163,18 @@ pub fn prepare_isolated_branch_pi_session(
                         "stop",
                         &node.created_at,
                         now_ms,
-                    ));
+                    );
+                    enrich_assistant_entry(
+                        &mut entry,
+                        &node.content,
+                        node.reasoning.as_deref(),
+                        node.model.as_deref().unwrap_or(&conv.active_model),
+                        node.token_usage.as_ref(),
+                        node.reasoning_duration_ms,
+                        node.bot_id.as_deref(),
+                        &node.attachments,
+                    );
+                    records.push(entry);
                     prev_id = Some(node.id.clone());
                 }
             }
@@ -366,10 +378,24 @@ pub fn finalize_turn_projection(input: TurnFinalizeInput<'_>) -> AppResult<bool>
         final_asst_idx.and_then(|idx| extract_assistant_thinking(&parsed_tail[idx]))
     };
 
+    let existing_assistant_attachments: Vec<Attachment> =
+        match input.store.get_message_node(input.assistant_message_id) {
+            Ok(node) => node.attachments,
+            Err(err) => {
+                tracing::debug!(
+                    message_id = %input.assistant_message_id,
+                    error = %err,
+                    "No existing assistant node attachments to preserve during turn finalization"
+                );
+                Vec::new()
+            }
+        };
+
     let has_assistant_payload = !effective_content.is_empty()
         || effective_reasoning
             .as_deref()
             .is_some_and(|r| !r.is_empty())
+        || !existing_assistant_attachments.is_empty()
         || has_tool_steps
         || !input.failed_or_cancelled;
 
@@ -474,6 +500,7 @@ pub fn finalize_turn_projection(input: TurnFinalizeInput<'_>) -> AppResult<bool>
                 input.token_usage,
                 input.reasoning_duration_ms,
                 input.bot_id,
+                &existing_assistant_attachments,
             );
         } else {
             let parent_tail_id = parsed_tail
@@ -505,6 +532,7 @@ pub fn finalize_turn_projection(input: TurnFinalizeInput<'_>) -> AppResult<bool>
                 input.token_usage,
                 input.reasoning_duration_ms,
                 input.bot_id,
+                &existing_assistant_attachments,
             );
             parsed_tail.push(synth);
         }
@@ -747,6 +775,7 @@ fn attach_user_meta(entry: &mut Value, attachments: &[Attachment], bot_id: Optio
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn enrich_assistant_entry(
     entry: &mut Value,
     effective_content: &str,
@@ -755,6 +784,7 @@ fn enrich_assistant_entry(
     usage: Option<&TokenUsage>,
     reasoning_duration_ms: Option<u64>,
     bot_id: Option<&str>,
+    attachments: &[Attachment],
 ) {
     if let Some(msg) = entry.get_mut("message").and_then(Value::as_object_mut) {
         let mut blocks = Vec::new();
@@ -776,6 +806,11 @@ fn enrich_assistant_entry(
         }
         if let Some(b) = bot_id {
             meta.insert("botId".to_string(), Value::String(b.to_string()));
+        }
+        if !attachments.is_empty() {
+            if let Ok(att_val) = serde_json::to_value(attachments) {
+                meta.insert("attachments".to_string(), att_val);
+            }
         }
         obj.insert("noexpMeta".to_string(), Value::Object(meta));
     }
