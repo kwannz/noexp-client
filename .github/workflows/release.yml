@@ -86,6 +86,7 @@ jobs:
       - name: Build Tauri desktop installers
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          NO_STRIP: "true"
           NOEXP_CI_SIGNING: "1"
           NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
           # Default update feed offered in Settings, compiled in like the public key.
