@@ -134,12 +134,6 @@ jobs:
         if: matrix.client == 'macos'
         run: codesign --verify --deep --strict "$RELEASE_DIR/bundle/macos/noexp.app"
 
-      - name: Preserve the macOS application's permissions and symlinks
-        if: matrix.client == 'macos'
-        run: |
-          cd "$RELEASE_DIR/bundle/macos"
-          ditto -c -k --sequesterRsrc --keepParent noexp.app noexp.app.zip
-
       - name: Collect installers and verify their updater signatures
         env:
           NOEXP_CI_SIGNING: "1"
@@ -243,11 +237,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN || github.token }}
         run: |
-          mapfile -t assets < <(find release -type f ! -name latest.json | sort)
+          mapfile -t assets < <(find release -type f ! -name latest.json ! -name '*.sig' | sort)
           if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$TARGET_REPO" --clobber "${assets[@]}"
           else
-            flags=(--repo "$TARGET_REPO" --draft --title "noexp $TAG" --notes "Signed desktop installers for macOS (universal), Windows (x64) and Linux (x64, arm64).")
+            flags=(--repo "$TARGET_REPO" --draft --title "NOEXP $TAG" --notes "NOEXP 桌面客户端（macOS / Windows / Linux），请按文件名中的系统标记下载对应安装包。")
             [ "$TARGET_REPO" = "$GITHUB_REPOSITORY" ] && flags+=(--verify-tag)
             gh release create "$TAG" "${flags[@]}" "${assets[@]}"
           fi

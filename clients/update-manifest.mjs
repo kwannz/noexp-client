@@ -1,4 +1,8 @@
-// Validate the signed release directory on disk. Publication is a separate operation.
+/**
+ * 职责：校验已签名桌面发行包目录并生成 Tauri v2 8 目标自动更新清单（`latest.json`）。
+ * 边界与依赖：作为唯一安装包命名权威导出 `expectedInstallerName`，供 `clients/stage-release.mjs` 与 `clients/test-release.mjs` 复用。
+ * 核心不变量/约束：所有发行包统一按 `noexp-<os>-<arch>-<version><suffix>` 命名；强制验证 Ed25519 签名、可信版本号、目标架构与文件名逐字节一致。
+ */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -14,15 +18,24 @@ const requiredTargets = [
 ];
 const osKinds = { linux: ["deb", "appimage"], macos: ["app"], windows: ["nsis", "msi"] };
 const archNames = { arm64: "aarch64", aarch64: "aarch64", amd64: "x86_64", x64: "x86_64", x86_64: "x86_64" };
-const installerNames = {
-  deb: { aarch64: "arm64", x86_64: "amd64", suffix: ".deb" },
-  appimage: { aarch64: "aarch64", x86_64: "amd64", suffix: ".AppImage" },
-  nsis: { aarch64: "arm64", x86_64: "x64", suffix: "-setup.exe" },
-  msi: { aarch64: "arm64", x86_64: "x64", suffix: ".msi" },
+const fileArchLabel = { aarch64: "arm64", arm64: "arm64", x86_64: "x64", x64: "x64", amd64: "x64", universal: "universal" };
+const installerSuffix = {
+  dmg: ".dmg",
+  app: "-updater.app.tar.gz",
+  deb: ".deb",
+  appimage: ".AppImage",
+  nsis: "-setup.exe",
+  msi: ".msi",
 };
+export function expectedInstallerName(os, kind, arch, version) {
+  const label = os === "macos" ? "universal" : fileArchLabel[arch];
+  const suffix = installerSuffix[kind];
+  requireThat(Boolean(os && label && suffix && version), `Invalid installer naming arguments: ${os}/${kind}/${arch}/${version}`);
+  return `noexp-${os}-${label}-${version}${suffix}`;
+}
 const kindOf = name => {
   if (name.endsWith(".app.tar.gz")) return "app";
-  return Object.keys(installerNames).find(kind => name.endsWith(installerNames[kind].suffix));
+  return ["deb", "appimage", "nsis", "msi"].find(kind => name.endsWith(installerSuffix[kind]));
 };
 const matches = (a, b) => Buffer.from(a).equals(Buffer.from(b));
 
@@ -183,14 +196,8 @@ export function generateManifest(dir, base, publicKey, expectedVersion, flat = f
       for (const folder of rel.slice(1, -1)) {
         if (archNames[folder]) requireThat(arches.includes(archNames[folder]), "Release directory has the wrong architecture for " + name);
       }
-      if (kind !== "app") {
-        const format = installerNames[kind];
-        const prefix = "noexp_" + version + "_" + format[arches[0]];
-        const valid = kind === "msi"
-          ? name.startsWith(prefix + "_") && /^[a-z]{2,3}(?:-[A-Za-z]+)?\.msi$/.test(name.slice(prefix.length + 1))
-          : name === prefix + format.suffix;
-        requireThat(valid, "Installer filename has the wrong version or architecture: " + name);
-      }
+      const expectedName = expectedInstallerName(os, kind, os === "macos" ? "universal" : arches[0], version);
+      requireThat(name === expectedName, `Installer filename has the wrong OS, version or architecture: ${name} (expected ${expectedName})`);
       if (flat) {
         requireThat(!assetNames.has(name), "Duplicate release asset name: " + name);
         assetNames.add(name);

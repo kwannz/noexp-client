@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assetUrl, fixBaseUrl, releaseTargets, signedVersion } from "../clients/update-manifest.mjs";
+import { assetUrl, expectedInstallerName, fixBaseUrl, releaseTargets, signedVersion } from "../clients/update-manifest.mjs";
 import { requireUpdatePublicKey, signingOverlay } from "../clients/signing.mjs";
 import { clientArgs } from "../clients/build-args.mjs";
 import { deferCleanup } from "./helpers/cleanup.mjs";
@@ -109,13 +109,54 @@ test("one reader returns the trimmed updater public key and names the variable w
   assert.deepEqual(readdirSync(dir), [], "nothing is written without a public key");
 });
 
-test("[REL-GH-01] a GitHub Release feed links each package by its own file name in the release, not by its build folder", () => {
+test("[REL-GH-01] a GitHub Release feed links each package by its own OS-labeled file name in the release, not by its build folder", () => {
   const base = fixBaseUrl("https://github.com/kwannz/noexp/releases/download/v0.1.0");
-  assert.equal(assetUrl(base, ["macos", "universal", "noexp.app.tar.gz"], true),
-    "https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp.app.tar.gz");
-  assert.equal(assetUrl(base, ["windows", "x86_64", "noexp_0.1.0_x64_en-US.msi"], true),
-    "https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp_0.1.0_x64_en-US.msi");
+  assert.equal(assetUrl(base, ["macos", "universal", "noexp-macos-universal-0.1.0-updater.app.tar.gz"], true),
+    "https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-macos-universal-0.1.0-updater.app.tar.gz");
+  assert.equal(assetUrl(base, ["windows", "x86_64", "noexp-windows-x64-0.1.0.msi"], true),
+    "https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-windows-x64-0.1.0.msi");
   // A plain static host keeps the build folders.
-  assert.equal(assetUrl(fixBaseUrl("https://updates.example.test/desktop"), ["linux", "arm64", "noexp_0.1.0_arm64.deb"], false),
-    "https://updates.example.test/desktop/linux/arm64/noexp_0.1.0_arm64.deb");
+  assert.equal(assetUrl(fixBaseUrl("https://updates.example.test/desktop"), ["linux", "arm64", "noexp-linux-arm64-0.1.0.deb"], false),
+    "https://updates.example.test/desktop/linux/arm64/noexp-linux-arm64-0.1.0.deb");
+});
+
+test("expectedInstallerName labels every OS and architecture clearly and stage-release renames before signing", t => {
+  assert.equal(expectedInstallerName("macos", "dmg", "universal", "0.1.0"), "noexp-macos-universal-0.1.0.dmg");
+  assert.equal(expectedInstallerName("macos", "app", "universal", "0.1.0"), "noexp-macos-universal-0.1.0-updater.app.tar.gz");
+  assert.equal(expectedInstallerName("windows", "nsis", "x86_64", "0.1.0"), "noexp-windows-x64-0.1.0-setup.exe");
+  assert.equal(expectedInstallerName("windows", "msi", "x86_64", "0.1.0"), "noexp-windows-x64-0.1.0.msi");
+  assert.equal(expectedInstallerName("linux", "deb", "x86_64", "0.1.0"), "noexp-linux-x64-0.1.0.deb");
+  assert.equal(expectedInstallerName("linux", "appimage", "x86_64", "0.1.0"), "noexp-linux-x64-0.1.0.AppImage");
+  assert.equal(expectedInstallerName("linux", "deb", "aarch64", "0.1.0"), "noexp-linux-arm64-0.1.0.deb");
+  assert.equal(expectedInstallerName("linux", "appimage", "aarch64", "0.1.0"), "noexp-linux-arm64-0.1.0.AppImage");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "noexp-stage-rename-"));
+  deferCleanup(t, () => rmSync(dir, { recursive: true, force: true }));
+  const key = path.join(dir, "key");
+  execFileSync(process.execPath, [
+    "node_modules/@tauri-apps/cli/tauri.js", "signer", "generate", "--ci", "-w", key, "-p", "",
+  ], { stdio: "pipe", env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: "", TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" } });
+  const pub = readFileSync(key + ".pub", "utf8").trim();
+  const priv = readFileSync(key, "utf8");
+
+  mkdirSync(path.join(dir, "bundle", "deb"), { recursive: true });
+  mkdirSync(path.join(dir, "bundle", "appimage"), { recursive: true });
+  writeFileSync(path.join(dir, "bundle", "deb", "noexp_0.1.0_amd64.deb"), "deb payload");
+  writeFileSync(path.join(dir, "bundle", "appimage", "noexp_0.1.0_amd64.AppImage"), "appimage payload");
+  const outDir = path.join(dir, "release", "linux", "x86_64");
+  const staged = spawnSync(process.execPath, ["clients/stage-release.mjs", "linux", path.join(dir, "bundle"), outDir], {
+    encoding: "utf8",
+    env: { ...process.env, NOEXP_UPDATE_PUBLIC_KEY: pub, TAURI_SIGNING_PRIVATE_KEY: priv, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
+  });
+  assert.equal(staged.status, 0, staged.stderr);
+  assert.deepEqual(readdirSync(outDir).sort(), [
+    "noexp-linux-x64-0.1.0.AppImage",
+    "noexp-linux-x64-0.1.0.AppImage.sig",
+    "noexp-linux-x64-0.1.0.deb",
+    "noexp-linux-x64-0.1.0.deb.sig",
+  ]);
+  for (const name of ["noexp-linux-x64-0.1.0.deb", "noexp-linux-x64-0.1.0.AppImage"]) {
+    const file = path.join(outDir, name);
+    assert.equal(signedVersion(file, readFileSync(file + ".sig", "utf8").trim(), pub), "0.1.0");
+  }
 });

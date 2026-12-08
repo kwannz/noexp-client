@@ -1,35 +1,40 @@
-# noexp
+# NOEXP
 
-Local-first AI agent workspace powered by an 8-crate Rust core and a React + TypeScript frontend (Tauri v2 desktop app & local HTTP shell).
+本地优先 AI 工作区客户端（Rust + React / TypeScript + Tauri v2），支持 **macOS**、**Windows**、**Linux**。官网与控制台：https://ai.noexp.net
 
-MAIN-MERGE-01、PI-V180-PARITY-01 与 MULTI-PROVIDER-DEEPSEEK-01 持续演进主分支成果：升级并固定 Safe pi v1.8.0（含 `codemode`、`tool_search`、`pi.appendUsage()`、便携 `.agents/skills` 与内置 `pstack` 技能包），新增内置 DeepSeek 与 OpenAI 兼容多模型供应商并行路由（`.noexp_secret` 按 origin 分槽 0600 凭据、单代理按回合隔离、Chat Completions 适配与设置页供应商卡片），保留 0600 文件凭据、WS 零进展转 HTTP SSE 的 NET-015 通知、PE10 优化与计算陷阱测试、35 条非空形式化见证及 S001–S100。完整记录见 [修复台账](docs/fix-ledger.md)、[属性与契约映射](docs/fix-ledger-property-map.md) 和 [变更记录](docs/CHANGELOG.md)。版本仍为 0.1.0。
+## 下载客户端（v0.1.0）
 
-本轮各门禁、真机验收限制、最终 HEAD 与产物以 `bench/results/main-merge/MAIN-MERGE-01-report.md` 的实际结果为准。
+完整发布页：https://github.com/kwannz/noexp/releases/latest
 
-## Quick Start
+| 系统 | 适用架构 | 下载链接 |
+| --- | --- | --- |
+| **macOS** | Apple Silicon + Intel 通用 | [noexp-macos-universal-0.1.0.dmg](https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-macos-universal-0.1.0.dmg) |
+| **Windows** | 64 位（推荐安装版） | [noexp-windows-x64-0.1.0-setup.exe](https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-windows-x64-0.1.0-setup.exe) |
+| **Windows** | 64 位（MSI 安装包） | [noexp-windows-x64-0.1.0.msi](https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-windows-x64-0.1.0.msi) |
+| **Linux (x64)** | Ubuntu / Debian | [noexp-linux-x64-0.1.0.deb](https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-linux-x64-0.1.0.deb) |
+| **Linux (x64)** | 免安装单文件 | [noexp-linux-x64-0.1.0.AppImage](https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-linux-x64-0.1.0.AppImage) |
+| **Linux (ARM64)** | Ubuntu / Debian | [noexp-linux-arm64-0.1.0.deb](https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-linux-arm64-0.1.0.deb) |
+| **Linux (ARM64)** | 免安装单文件 | [noexp-linux-arm64-0.1.0.AppImage](https://github.com/kwannz/noexp/releases/download/v0.1.0/noexp-linux-arm64-0.1.0.AppImage) |
 
-Requires Node.js 22+, pnpm 10+, and the Rust stable toolchain (`pnpm install`).
+> **macOS 首次打开提示**：拖入 `/Applications` 后如遇系统拦截，在终端执行一次：`xattr -cr /Applications/noexp.app`
 
-| Command | Purpose |
-|---|---|
-| `pnpm dev` | Start Vite frontend dev server (`http://localhost:1420`) |
-| `pnpm tauri:dev` | Launch Tauri v2 desktop shell in development mode |
-| `pnpm build` | Typecheck (`tsc --noEmit`) and build production frontend (`dist/`) |
-| `pnpm check` | Run all 23 BASE_EXEC gates plus the pinned pi sidecar gate (24 total) |
-| `pnpm test` | Run `typecheck`, Node contract tests, and Rust workspace tests |
-| `pnpm metrics` | Print live workspace LOC, file-size limits, and shared-module reuse |
+## 本地开发
 
-## Verification and packaging
+依赖：Node.js 22+、pnpm 10+、Rust stable（首次执行 `pnpm install`）。
 
-Run `cargo fmt --all -- --check`, `node scripts/gen-bindings.mjs --check`, `pnpm typecheck`, `node scripts/check.mjs --strict`, `RUSTFLAGS="-D warnings" cargo check --workspace --tests --features net/test-gateway --locked`, `pnpm verify:formal`, `pnpm test`, and `pnpm bench:100`. Formal verification reports native Kani/TLC availability separately from bounded Rust tests and JS protocol mirrors.
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm dev` | 启动前端开发服务（`http://localhost:1420`） |
+| `pnpm tauri:dev` | 启动桌面客户端开发模式 |
+| `pnpm build` | 前端类型检查并构建 `dist/` |
+| `pnpm check` | 运行全部 24 项静态门禁检查 |
+| `pnpm test` | 运行 TypeScript、Node 与 Rust 测试 |
+| `cargo run -p server --locked -- --help` | 启动本地 HTTP / Web 服务 |
 
-Start the HTTP shell with `cargo run -p server --locked -- --help` for binding and CLI options. Desktop, Web and CLI credentials share `.noexp_secret` beside their database; Unix permissions are 0600. Runtime never reads or writes the OS keychain.
+工程文档：[变更记录](docs/CHANGELOG.md) · [问题台账](docs/fix-ledger.md)
 
-Build five targets with `node scripts/package-client.mjs --target <target>`: `macos-arm64`, `macos-x64`, `windows-x64`, `linux-x64`, `linux-arm64`. Outputs go to ignored `dist-release/<target>/`; verify each using `node scripts/package-client.mjs --verify dist-release/<target>`. Packages include CLI/server, frontend, pinned pi, a manifest and SHA256SUMS.txt. Cross builds establish CLI/server staging, not native GUI acceptance. Windows pi stays unavailable until an OS filesystem sandbox exists.
-
-## Environment Variables
-
-Declared in `crates/kernel/src/env.rs` and synced via `node scripts/check-env-registry.mjs --write`.
+<details>
+<summary>环境变量参考（Environment Variables，由 <code>crates/kernel/src/env.rs</code> 自动同步）</summary>
 
 <!-- env-registry:start -->
 | Variable | Value | Default | Meaning |
@@ -58,3 +63,5 @@ Declared in `crates/kernel/src/env.rs` and synced via `node scripts/check-env-re
 | `NOEXP_UPDATE_PUBLIC_KEY` | text, read when the app is compiled | none | Build time: updater signature public key; without it the desktop build has no updater. |
 | `NOEXP_UPDATE_ENDPOINT` | text, read when the app is compiled | none | Build time: default update feed URL offered in Settings. |
 <!-- env-registry:end -->
+
+</details>
