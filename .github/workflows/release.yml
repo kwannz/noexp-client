@@ -83,6 +83,27 @@ jobs:
       - name: Prepare verified pi sidecar bundle
         run: node scripts/pi-sidecar.mjs --prepare-bundle
 
+      - name: Guard pinned pi sidecar ELF bytes from linuxdeploy patchelf mutation
+        if: matrix.client == 'linux'
+        run: |
+          test -x /usr/bin/patchelf
+          cat <<'EOF' > /tmp/noexp-patchelf-guard.sh
+          #!/usr/bin/env sh
+          for arg in "$@"; do
+            case "$arg" in
+              */pi/package/*)
+                case "$1" in
+                  --print-*) exec /usr/bin/patchelf "$@" ;;
+                  *) exit 0 ;;
+                esac
+                ;;
+            esac
+          done
+          exec /usr/bin/patchelf "$@"
+          EOF
+          sudo install -m 0755 /tmp/noexp-patchelf-guard.sh /usr/local/bin/patchelf
+          echo "PATCHELF=/usr/local/bin/patchelf" >> "$GITHUB_ENV"
+
       - name: Build Tauri desktop installers
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -93,7 +114,7 @@ jobs:
           NOEXP_UPDATE_ENDPOINT: ${{ vars.NOEXP_UPDATE_ENDPOINT }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri:build --client ${{ matrix.client }} --ci ${{ matrix.client == 'linux' && '--verbose' || '' }} ${{ matrix.client == 'macos' && '--target universal-apple-darwin' || '' }}
+        run: pnpm tauri:build --client ${{ matrix.client }} --ci ${{ matrix.client == 'macos' && '--target universal-apple-darwin' || '' }}
 
       - name: Build the HTTP shell
         run: cargo build --release -p server --locked
